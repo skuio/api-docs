@@ -36639,7 +36639,14 @@ paths:
         : \"and\",\n  \"children\": [\n    {\"type\": \"condition\", \"condition\"\
         : {\"column\": \"reference\", \"operator\": \"contains\", \"value\": \"INV\"\
         }},\n    {\"type\": \"group\", \"group\": {\"conjunction\": \"or\", \"children\"\
-        : [...]}}\n  ]\n}\n```\n**Filterable columns:** `reference`, `description`,\
+        : [...]}}\n  ]\n}\n```\n**Close checklist filters (checkbox, `is` true):**\
+        \ `awaiting_sync` — entries still on their way to the accounting provider\
+        \ (pending sync, update pending, retrying, syncing or awaiting the Web Connector;\
+        \ not batch aggregates, discarded or reversed entries), leaving out entries\
+        \ whose sync was queued in the last 15 minutes when unsynced entries block\
+        \ the close; `xero_awaiting_approval` — current entries whose Xero document\
+        \ is still DRAFT or SUBMITTED on a live link. Each matches what the month-end\
+        \ close counts for its row.\n**Filterable columns:** `reference`, `description`,\
         \ `entry_type`, `entry_status`, `entry_display_status`, `currency_code`, `counterparty`\
         \ (text: is, is_not, contains, does_not_contain, starts_with, ends_with, is_empty,\
         \ is_not_empty, is_one_of); `id`, `total_debit`, `total_credit`, `entry_batch_id`\
@@ -42773,7 +42780,11 @@ paths:
         groups via GroupedFilterSupport (same stack as the entries index).
 
         **Filterable columns:** `batch_type`, `batch_status`, `batch_period_type`,
-        `currency` (text operators); `id`, `members_count` (numeric operators); `period_start`,
+        `currency` (text operators); `overdue`, `not_in_provider` (checkbox, `is`
+        true/false: `overdue` = not closed although its settle window has passed,
+        the batches the month-end close counts as overdue; `not_in_provider` = closing
+        or posted, but its aggregate entry is still a draft that has not reached the
+        accounting provider); `id`, `members_count` (numeric operators); `period_start`,
         `period_end` (date operators); `created_at` (datetime operators). Unregistered
         columns are rejected with HTTP 400.
 
@@ -77190,8 +77201,9 @@ paths:
       - Ledger (Accounting v2)
       summary: Get Close Report
       description: 'One report of the month-end pack. Report keys: income_statement,
-        balance_sheet, trial_balance, inventory_valuation, cogs, ginr, reconciliation_summary.
-        On a closed period this returns the latest signed revision (source: snapshot);
+        balance_sheet, trial_balance, inventory_valuation, cogs, ginr, reconciliation_summary,
+        trial_balance_reconciliation, sync_category_reconciliation, tie_out. On a
+        closed period this returns the latest signed revision (source: snapshot);
         otherwise a live build flagged preliminary. Pass `revision` to open an earlier
         signed revision, whatever state the month is in now; Get Period History lists
         them. Pass `live=1` to build the report from the books now on a closed month
@@ -77229,7 +77241,16 @@ paths:
         payload adds `baseline_carried_from` (date or null), `provider_direct_note`
         (why direct entries could not be set aside, or null) and `legend` (plain-words
         meaning of those columns). Baselines are reporting only: they never change
-        the ledger or anything sent to the provider.'
+        the ledger or anything sent to the provider. Every report carries a live `context`,
+        read when it is opened and never part of the signed payload: `provider_links`
+        (the same report in each connected accounting provider — for Xero the organisation''s
+        own report page, whose dates are picked in Xero since it ignores dates in
+        a link; for QuickBooks Online the report for the period''s dates), `account_ids`
+        (account id by account code, for income_statement and balance_sheet rows),
+        and for inventory_valuation `warehouse_accounts` (the inventory account each
+        warehouse''s on-hand stock posts to), `column_accounts` (the in-transit and
+        prepaid accounts) and `inventory_gl` (each inventory account''s SKU.io inventory
+        value beside its balance in the books, with the difference), as at `inventory_gl_as_of`.'
       parameters:
       - name: period
         in: path
@@ -77255,87 +77276,97 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: Trial balance snapshot
+                  value:
+                    data:
                       report:
-                        type: object
-                        properties:
-                          report_key:
-                            type: string
-                          label:
-                            type: string
-                          source:
-                            type: string
-                          preliminary:
-                            type: boolean
-                          is_stale:
-                            type: boolean
-                          revision:
-                            type: integer
-                          generated_at:
-                            type: string
-                          payload:
-                            type: object
-                            properties:
-                              totals:
-                                type: object
-                                properties:
-                                  total_opening:
-                                    type: integer
-                                  total_debits:
-                                    type: number
-                                  total_credits:
-                                    type: number
-                                  total_closing:
-                                    type: integer
-                              rows:
-                                type: array
-                                items:
-                                  type: object
-                                  properties:
-                                    account_code:
-                                      type: string
-                                    account_name:
-                                      type: string
-                                    opening_balance:
-                                      type: integer
-                                    period_debits:
-                                      type: integer
-                                    period_credits:
-                                      type: integer
-                                    closing_balance:
-                                      type: integer
-                example:
-                  data:
-                    report:
-                      report_key: trial_balance
-                      label: Trial Balance
-                      source: snapshot
-                      preliminary: false
-                      is_stale: false
-                      revision: 1
-                      generated_at: '2026-07-05T14:22:00+00:00'
-                      payload:
-                        totals:
-                          total_opening: 0
-                          total_debits: 633597.98
-                          total_credits: 633597.98
-                          total_closing: 0
-                        rows:
-                        - account_code: '1200'
-                          account_name: Inventory
-                          opening_balance: 700000
-                          period_debits: 45000
-                          period_credits: 38000
-                          closing_balance: 707000
-                        - account_code: '4000'
-                          account_name: Sales
-                          opening_balance: 0
-                          period_debits: 0
-                          period_credits: 80095.74
-                          closing_balance: -80095.74
+                        report_key: trial_balance
+                        label: Trial Balance
+                        source: snapshot
+                        preliminary: false
+                        is_stale: false
+                        revision: 1
+                        generated_at: '2026-07-05T14:22:00+00:00'
+                        payload:
+                          totals:
+                            total_opening: 0
+                            total_debits: 633597.98
+                            total_credits: 633597.98
+                            total_closing: 0
+                          rows:
+                          - account_code: '1200'
+                            account_name: Inventory
+                            opening_balance: 700000
+                            period_debits: 45000
+                            period_credits: 38000
+                            closing_balance: 707000
+                          - account_code: '4000'
+                            account_name: Sales
+                            opening_balance: 0
+                            period_debits: 0
+                            period_credits: 80095.74
+                            closing_balance: -80095.74
+                example-1:
+                  summary: Income statement with context
+                  value:
+                    data:
+                      report:
+                        report_key: income_statement
+                        label: Income Statement
+                        source: live
+                        preliminary: true
+                        snapshot_missing: false
+                        is_stale: false
+                        revision: null
+                        generated_at: '2026-11-30T13:39:00+00:00'
+                        payload:
+                          period: 2026-01
+                          totals:
+                            revenue: 105431.86
+                            direct_costs: 60502.42
+                            expenses: 12348.14
+                            net_income: 32581.3
+                          rows:
+                          - code: '400'
+                            name: Sales
+                            type: Sales
+                            amount: 123619.9
+                          - code: '410'
+                            name: Refunds, Returns and Allowances
+                            type: Revenue
+                            amount: -21315.64
+                          - code: '500'
+                            name: Cost of Goods Sold
+                            type: Directcosts
+                            amount: 44984.25
+                          - code: '525'
+                            name: Receiving Discrepancies
+                            type: Expense
+                            amount: 15360.53
+                          schema_version: 1
+                        context:
+                          provider_links:
+                          - connection_id: 30
+                            connection_name: Xero
+                            provider: xero
+                            provider_label: Xero
+                            report_label: Income Statement (Profit and Loss)
+                            url: https://reporting.xero.com/!AbC12/v1/Run/1116
+                            dates_in_url: false
+                            from_date: '2026-01-01'
+                            to_date: '2026-01-31'
+                            unavailable_reason: null
+                          account_ids:
+                            '400': 12
+                            '410': 15
+                            '500': 21
+                            '525': 27
+                          warehouse_accounts: []
+                          column_accounts: []
+                          inventory_gl: []
+                          inventory_gl_as_of: null
         '422':
           description: Unprocessable Content
           headers:
@@ -289915,7 +289946,12 @@ paths:
         back.
 
 
-        Requires access to the Assortment Explorer report and the `reports` scope.'
+        Requires access to the Assortment Explorer report and the `reports` scope.
+
+
+        Side effect: calling this endpoint switches the tenant''s price-type tracking
+        on (`GET /api/v2/settings/price-types`) if it is off, so the next scheduled
+        run starts classifying orders.'
       parameters:
       - name: group_by[0][dimension]
         in: query
@@ -291533,7 +291569,12 @@ paths:
 
 
         Draft, record-only and dropship orders are excluded. Attribute filters narrow
-        orders only (`commitment_filters_only`).'
+        orders only (`commitment_filters_only`).
+
+
+        Side effect: calling this endpoint switches the tenant''s price-type tracking
+        on (`GET /api/v2/settings/price-types`) if it is off, so the next scheduled
+        run starts classifying orders.'
       parameters: []
       responses:
         '200':
@@ -291837,7 +291878,12 @@ paths:
         uses it for its size columns.
 
 
-        The 400 best-selling sizes in scope are checked (`capped`). Nothing is ordered.'
+        The 400 best-selling sizes in scope are checked (`capped`). Nothing is ordered.
+
+
+        Side effect: calling this endpoint switches the tenant''s price-type tracking
+        on (`GET /api/v2/settings/price-types`) if it is off, so the next scheduled
+        run starts classifying orders.'
       parameters: []
       responses:
         '200':
@@ -292384,7 +292430,12 @@ paths:
 
 
         Requires access to the Sell-Through by Price Type report and the `reports`
-        scope.'
+        scope.
+
+
+        Side effect: calling this endpoint switches the tenant''s price-type tracking
+        on (`GET /api/v2/settings/price-types`) if it is off, so the next scheduled
+        run starts classifying orders.'
       parameters: []
       responses:
         '200':
