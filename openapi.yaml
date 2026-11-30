@@ -48183,7 +48183,18 @@ paths:
 
         The response also reports the live committed-spend bills (`committed_spend_bill_count`,
         `committed_spend_bill_total`, `tenant_currency_code`) so a client can state
-        exactly what switching away from that policy would remove.'
+        exactly what switching away from that policy would remove.
+
+
+        `network_history`: the go-live offer to post the WFS / FBT valuation''s history,
+        or null when it does not apply (the ledger is off, the offer was answered,
+        the books did not go live through the go-live flow after a warehouse''s valuation
+        started, network documents dated before the go-live are still queued for the
+        ledger, or nothing is unposted). `books_start` is the opening balance''s date
+        (the inventory start date when there is no opening balance) and `has_opening_balance`
+        says which; `warehouses[]` gives each warehouse''s `start_date`, `posts_from`
+        (the later of the two) and `unposted_count`. Answer it with Answer Network
+        History Posting.'
       parameters: []
       responses:
         '200':
@@ -48234,6 +48245,9 @@ paths:
                             type: number
                           tenant_currency_code:
                             type: string
+                          network_history:
+                            type: string
+                            nullable: true
                   status:
                     type: string
                 example:
@@ -48253,6 +48267,7 @@ paths:
                       committed_spend_bill_count: 1
                       committed_spend_bill_total: 772.5
                       tenant_currency_code: USD
+                      network_history: null
                   status: success
         '429': *id001
         '401': *id002
@@ -48444,6 +48459,128 @@ paths:
         '403': *id005
       x-required-scope: accounting:write
       operationId: put-api-ledger-settings-generation
+  /api/ledger/settings/generation/network-history:
+    post:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Answer Network History Posting
+      description: 'Answer the go-live offer to post the Walmart WFS / TikTok FBT
+        valuation''s history, made in `network_history` of the generation status when
+        the ledger is on, the books went live through the go-live flow after a warehouse''s
+        valuation started, no network document dated before the go-live is still queued
+        for the ledger and some of its valuation has no entry. The sending side (the
+        dispatches of transfers into those warehouses and the bills on them, from
+        the books'' start) is queued in the same job, ahead of the network documents,
+        so both sides of each transfer post together.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Authentication:** Requires Bearer token + `accounting.manage_settings` permission
+        (403 without it).
+
+
+        **Request body:**
+
+        - `accept` (boolean, required): `true` queues each started warehouse''s network
+        documents for the ledger in a tracked job (`Post WFS and FBT Valuation History`)
+        and returns its `tracked_job_log_id`; `false` declines and nothing posts.
+
+
+        Either answer is kept, so the offer is not made again. History posts from
+        the later of each warehouse''s valuation start and the books'' start: the
+        opening balance''s date (the inventory start date or the accounting start
+        date it is anchored on), or the inventory start date when there is no opening
+        balance. The opening already carries everything before that day, and nothing
+        dated before it is posted.
+
+
+        Returns the refreshed generation status. 422 with a `network_history` error
+        when there is no offer.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                accept:
+                  type: boolean
+              example:
+                accept: true
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 OK — history queued
+                  value:
+                    data:
+                      tracked_job_log_id: 4182
+                      generation:
+                        enabled: true
+                        tenant_enabled: true
+                        environment_override: false
+                        network_history: null
+                    message: Posting the WFS and FBT valuation history. Track it in
+                      the job tray.
+                example-1:
+                  summary: 200 OK — declined
+                  value:
+                    data:
+                      tracked_job_log_id: null
+                      generation:
+                        enabled: true
+                        tenant_enabled: true
+                        environment_override: false
+                        network_history: null
+                    message: The WFS and FBT valuation history will not be posted.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      network_history:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: There is no WFS or FBT valuation history waiting to post.
+                  errors:
+                    network_history:
+                    - There is no WFS or FBT valuation history waiting to post.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:write
+      operationId: post-api-ledger-settings-generation-network-history
   /api/ledger/connections:
     get:
       tags:
@@ -48614,9 +48751,16 @@ paths:
         (403 without it).
 
 
-        Check keys: `product_costs`, `payout_codes_mapped`, `inventory_gl_tie_out`
-        (blocking); `provider_inventory_tracking`, `stale_open_purchase_orders`, `unfinished_receipts`,
-        `foreign_currency_bills`, `accountant_review` (warning). `provider_inventory_tracking`
+        Check keys: `product_costs`, `payout_codes_mapped`, `inventory_gl_tie_out`,
+        `network_valuation_accounts` (blocking); `provider_inventory_tracking`, `stale_open_purchase_orders`,
+        `unfinished_receipts`, `foreign_currency_bills`, `accountant_review` (warning).
+        `network_valuation_accounts` (blocking) fails while a Walmart WFS or TikTok
+        FBT warehouse whose stock is valued lacks its inventory account, Inventory
+        In Transit for a product it values (resolved per product: override, account
+        rule, then the default), its opening offset (only when it started with opening
+        stock), or the network loss or transfer clearing account (each falling back
+        to Receiving Discrepancies); each row names the warehouse and `missing` lists
+        the accounts, and it is skipped when no network warehouse is valued. `provider_inventory_tracking`
         warns when QuickBooks Online or Xero still tracks inventory itself (QuickBooks
         items of type Inventory, Xero items tracked as inventory); its payload lists
         the items and `link.url` points to the guide for switching tracking off. Status
@@ -48842,10 +48986,17 @@ paths:
         without it).
 
 
-        Check keys: `product_costs`, `payout_codes_mapped`, `inventory_gl_tie_out`
-        (blocking); `cost_trust`, `count_trust`, `three_pl_audit_trail`, `provider_inventory_tracking`,
-        `stale_open_purchase_orders`, `unfinished_receipts`, `foreign_currency_bills`,
-        `accountant_review` (warning). The three trust checks carry `payload.group
+        Check keys: `product_costs`, `payout_codes_mapped`, `inventory_gl_tie_out`,
+        `network_valuation_accounts` (blocking); `cost_trust`, `count_trust`, `three_pl_audit_trail`,
+        `provider_inventory_tracking`, `stale_open_purchase_orders`, `unfinished_receipts`,
+        `foreign_currency_bills`, `accountant_review` (warning). `network_valuation_accounts`
+        (blocking) fails while a Walmart WFS or TikTok FBT warehouse whose stock is
+        valued lacks its inventory account, Inventory In Transit for a product it
+        values (resolved per product: override, account rule, then the default), its
+        opening offset (only when it started with opening stock), or the network loss
+        or transfer clearing account (each falling back to Receiving Discrepancies);
+        each row names the warehouse and `missing` lists the accounts, and it is skipped
+        when no network warehouse is valued. The three trust checks carry `payload.group
         = "costs_and_counts"`: `cost_trust` warns when less than 60% of stock value
         has a documented cost or no confidence has been stated, `count_trust` when
         a stocked warehouse''s current month rests on less than a Medium count basis,
@@ -926096,16 +926247,25 @@ paths:
         - `suggestion_ready`: a confident suggestion. Fix `map` with `size` set.
 
         - `ambiguous`: it means different sizes per brand (a bare "3"). Fix `map_brand`,
-        per `brands` row.
+        per `brands` row, when the label''s products span more than one brand group;
+        otherwise a plain `map`.
 
         - `unknown` / `other` (fewer than 50 products): fix `map`, choosing from `candidates`
         or any scale size.
 
         - `not_a_size`: an import placeholder ("N/A"). Fix `ignore`.
 
+        - `needs_scale`: sizes in a domain with no scale at all (shoe sizes with no
+        footwear scale). Listed last with `blocked: {reason: "no_scale", domains:
+        [...]}` and `needs_scale` rows: nothing can be decided until a scale of that
+        domain is added.
 
-        Only labels some product still carries are listed. `summary` counts products
-        per state; `size_attribute_id` is the Size attribute the values come from.
+
+        Only labels some product still carries are listed. Every group has `blocked`
+        (null unless it waits on setup). `summary` counts products per state, `blocked_products`
+        those waiting on setup, and `recommended_cause` names the group to do next
+        (the largest that can be fixed, one-click groups first); `size_attribute_id`
+        is the Size attribute the values come from.
 
 
         Scope: `products:read`.'
@@ -926143,6 +926303,10 @@ paths:
                             type: integer
                           size_attribute_id:
                             type: integer
+                          blocked_products:
+                            type: integer
+                          recommended_cause:
+                            type: string
                       groups:
                         type: array
                         items:
@@ -926207,6 +926371,9 @@ paths:
                                     type: array
                                     items:
                                       type: integer
+                            blocked:
+                              type: string
+                              nullable: true
                 example:
                   data:
                     summary:
@@ -926217,6 +926384,8 @@ paths:
                       no_size: 12106
                       distinct_sizes: 47
                       size_attribute_id: 7
+                      blocked_products: 0
+                      recommended_cause: missing_from_scale
                     groups:
                     - cause: missing_from_scale
                       products: 1399
@@ -926247,6 +926416,7 @@ paths:
                           brand_name: null
                         alias_ids:
                         - 101
+                      blocked: null
                     - cause: spelling_pattern
                       products: 2310
                       sizes: 1
@@ -926274,6 +926444,7 @@ paths:
                         - Apparel · Toddler
                         alias_ids:
                         - 102
+                      blocked: null
                     - cause: ambiguous
                       products: 260
                       sizes: 1
@@ -926300,6 +926471,7 @@ paths:
                           label: 3C
                           scale: footwear_toddler
                           scale_name: Footwear · Baby/Toddler (US)
+                      blocked: null
                     - cause: not_a_size
                       products: 52
                       sizes: 1
@@ -926314,6 +926486,7 @@ paths:
                         products: 52
                         brand_id: 0
                         brand_name: null
+                      blocked: null
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1056706,10 +1056879,13 @@ paths:
       tags:
       - Network Valuation
       summary: Get Network Sale Sold Without Cost
-      description: 'Explain why a sale at a WFS or FBT warehouse left without cost:
-        its order, the likely causes, the product''s layers the day before and its
-        newest receipt. Nothing posts for the uncosted units, and a later layer never
-        back-fills them.
+      description: 'Explain why a sale at a WFS or FBT warehouse left without cost,
+        and how its units were settled since: its order, the likely causes, the product''s
+        layers the day before, its newest receipt, and each settlement. Nothing posts
+        for the uncosted units on the sale''s day; the next delivery of the product
+        (a receipt into the network; a customer return or found units don''t) settles
+        them at its cost, on its day, and the sale posts that settlement (cost of
+        goods sold, out of the network inventory account).
 
 
         :::info[Required scope: `inventory:read`]
@@ -1056724,8 +1056900,15 @@ paths:
         view permission.
 
 
-        `causes[].key`: no_layers, layers_used_up, receipt_counted_later, opening_short.
-        Returns 422 when the event is not a sale or took all its units at cost.'
+        `uncosted_units` is what the sale left without cost on its day; `open_units`
+        what still waits for the next delivery (0 once every unit is settled). `settlements[]`:
+        one per settling layer, oldest first, with `date` (the day it was settled,
+        the delivery''s day), `layer_id`, `layer_date`, `kind_label`, `units`, `unit_cost`,
+        `value`, and `entry` (the journal entry that posted it: `id`, `reference`,
+        `effective_date`, and `original_date` when its day was locked and it posted
+        on the first open day; null until it posts). `causes[].key`: no_layers, layers_used_up,
+        receipt_counted_later, opening_short. Returns 422 when the event is not a
+        sale or never had units without cost.'
       parameters:
       - name: event
         in: path
@@ -1056769,6 +1056952,8 @@ paths:
                         type: integer
                       uncosted_units:
                         type: integer
+                      open_units:
+                        type: integer
                       order:
                         type: object
                         properties:
@@ -1056802,6 +1056987,37 @@ paths:
                             type: integer
                           source:
                             type: string
+                      settlements:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            date:
+                              type: string
+                            layer_id:
+                              type: integer
+                            layer_date:
+                              type: string
+                            kind_label:
+                              type: string
+                            units:
+                              type: integer
+                            unit_cost:
+                              type: number
+                            value:
+                              type: number
+                            entry:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                reference:
+                                  type: string
+                                effective_date:
+                                  type: string
+                                original_date:
+                                  type: string
+                                  nullable: true
                 example:
                   data:
                     event_id: 5520
@@ -1056813,6 +1057029,7 @@ paths:
                     date: '2026-11-14'
                     units: 2
                     uncosted_units: 2
+                    open_units: 0
                     order:
                       id: 20418
                       number: SO-20418
@@ -1056826,14 +1057043,28 @@ paths:
                         sale.
                     - key: receipt_counted_later
                       label: A receipt was counted after the sale
-                      detail: 'The network counted units of this product after it
-                        shipped the sale. A later layer never back-fills a sale: the
-                        units stay sold without cost.'
+                      detail: The network counted units of this product after it shipped
+                        the sale. The first delivery after it settles the units sold
+                        without cost, at its cost, on its day; a return or found units
+                        don't.
                     layers_before: []
                     last_receipt:
                       date: '2026-11-16'
                       units: 8
                       source: Warehouse transfer
+                    settlements:
+                    - date: '2026-11-16'
+                      layer_id: 3307
+                      layer_date: '2026-11-16'
+                      kind_label: Receipt
+                      units: 2
+                      unit_cost: 3.25
+                      value: 6.5
+                      entry:
+                        id: 88214
+                        reference: NV-SALE-5520-S20261116
+                        effective_date: '2026-11-16'
+                        original_date: null
         '422':
           description: Unprocessable Content
           headers:
@@ -1253958,11 +1254189,19 @@ paths:
         while the supplier''s invoice covers everything it shipped), releasing the
         accrual from the settlement date in the same way.
 
-        - `settled_at` (optional, date): the settlement''s effective date. Defaults
-        to now. For `billed_outside_sku` pass the provider bill''s date; for `not_billable`
+        - `settled_at` (optional, date or date-time): the settlement''s effective
+        date. Defaults to now. A date alone (`2026-01-31`) is that day in your account''s
+        time zone. For `billed_outside_sku` pass the provider bill''s date; for `not_billable`
         pass the date the over-count was recognised. The purchase clearing report
         honours this date: the line leaves the goods-received-not-invoiced position
         from that day.
+
+
+        Posting: a `not_billable` settlement books what the line held on goods received
+        not invoiced off that account on the settlement''s day, against your purchase
+        price variance account (cost of goods sold when none is mapped), in a journal
+        referenced `INV-PO-NOTBILLED-{id}`. Clearing the settlement withdraws it.
+        Settlements dated in a locked period book nothing.
 
 
         Stamps `billing_settled_at`, `billing_settlement_kind`, `billing_settled_reason`,
@@ -1253972,7 +1254211,9 @@ paths:
 
         Validation errors (422): an unknown `kind`, an unparseable `settled_at`, or
         a line that cannot be settled — already billing-settled, or already fully
-        invoiced through quantity/credit so settlement is unnecessary.
+        invoiced through quantity/credit so settlement is unnecessary. A line billed
+        for its whole ordered quantity can still be settled as `not_billable` while
+        more units were received than billed.
 
 
         Returns the updated purchase order line billing-settlement view (with `billing_settled_by`
@@ -1254096,14 +1254337,15 @@ paths:
 
         Clears `billing_settled_at`, `billing_settled_reason`, and `billing_settled_by`
         on the line, then re-derives the parent purchase order''s `invoice_status`.
+        Clearing a `not_billable` settlement withdraws the goods-received-not-invoiced
+        release it booked.
 
 
-        Validation errors (422, DomainException): returned when the line is not currently
-        billing-settled.
+        Validation errors (422): returned when the line is not currently billing-settled.
 
 
-        Returns the updated PurchaseOrderLine billing-settlement view (eager-loaded
-        with `billingSettledBy` and `purchaseOrder`).'
+        Returns the updated purchase order line billing-settlement view (with `billing_settled_by`
+        and `purchase_order`).'
       parameters:
       - name: purchase_order_line
         in: path
@@ -1254210,18 +1254452,26 @@ paths:
         while the supplier''s invoice covers everything it shipped), releasing the
         accrual from the settlement date in the same way.
 
-        - `settled_at` (optional, date): the settlement''s effective date. Defaults
-        to now. For `billed_outside_sku` pass the provider bill''s date; for `not_billable`
+        - `settled_at` (optional, date or date-time): the settlement''s effective
+        date. Defaults to now. A date alone (`2026-01-31`) is that day in your account''s
+        time zone. For `billed_outside_sku` pass the provider bill''s date; for `not_billable`
         pass the date the over-count was recognised. The purchase clearing report
         honours this date: the line leaves the goods-received-not-invoiced position
         from that day.
 
+
+        Posting: a `not_billable` settlement books what the line held on goods received
+        not invoiced off that account on the settlement''s day, against your purchase
+        price variance account (cost of goods sold when none is mapped), in a journal
+        referenced `INV-PO-NOTBILLED-{id}`. Clearing the settlement withdraws it.
+        Settlements dated in a locked period book nothing.
+
         - `purchase_order_line_ids` (optional, array of integers, 1–500, distinct):
         settle only these lines. Every id must belong to this purchase order and be
         settleable (a product line that is not already settled and not already fully
-        invoiced); with `kind` = `billed_outside_sku` every line must also have received
-        quantity. Any failing line rejects the whole request with 422 and nothing
-        is settled.
+        invoiced — or, for `not_billable`, one with more units received than billed);
+        with `kind` = `billed_outside_sku` every line must also have received quantity.
+        Any failing line rejects the whole request with 422 and nothing is settled.
 
 
         Each settled line records an activity-log entry (the acting user and the changed
