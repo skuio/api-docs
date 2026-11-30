@@ -289,6 +289,7 @@ tags:
 - name: POS / Register
 - name: Pick Lists
 - name: Packing
+- name: Supplier Packing Slip OCR
 - name: Freight
 - name: Inbound Freight Coverage
 - name: Inbound Freight
@@ -1254213,7 +1254214,10 @@ paths:
         a line that cannot be settled — already billing-settled, or already fully
         invoiced through quantity/credit so settlement is unnecessary. A line billed
         for its whole ordered quantity can still be settled as `not_billable` while
-        more units were received than billed.
+        more units were received than billed. A `not_billable` settlement is refused
+        while any unit received on the line is still in stock on `settled_at`: those
+        units should take a lower stock cost instead (a $0.00 bill), not go to purchase
+        price variance.
 
 
         Returns the updated purchase order line billing-settlement view (with `billing_settled_by`
@@ -1254469,9 +1254473,10 @@ paths:
         - `purchase_order_line_ids` (optional, array of integers, 1–500, distinct):
         settle only these lines. Every id must belong to this purchase order and be
         settleable (a product line that is not already settled and not already fully
-        invoiced — or, for `not_billable`, one with more units received than billed);
-        with `kind` = `billed_outside_sku` every line must also have received quantity.
-        Any failing line rejects the whole request with 422 and nothing is settled.
+        invoiced — or, for `not_billable`, one with more units received than billed
+        and none of them still in stock on `settled_at`); with `kind` = `billed_outside_sku`
+        every line must also have received quantity. Any failing line rejects the
+        whole request with 422 and nothing is settled.
 
 
         Each settled line records an activity-log entry (the acting user and the changed
@@ -1256150,7 +1256155,11 @@ paths:
         receiving_discrepancies_nominal_code_missing`), a line is not on this purchase
         order or is already short-closed, more units than the line still expects (or,
         on a line no shipment carried, more than were billed and never received),
-        or the purchase order is already closed with a receiving discrepancy.
+        or the purchase order is already closed with a receiving discrepancy. An order
+        an Amazon inbound shortage left received for less can still have lost units
+        closed on named lines while no receiving discrepancy has closed or written
+        it off; the entry then covers only those lines, and the shortage and the order''s
+        other lines are left as they are.
 
 
         **Requires permission:** `purchase_orders.receive`'
@@ -1290992,13 +1291001,23 @@ paths:
         every invoice and matched vendor credit on the order, adjusted for short-closes
         and explicit billing settlement — not for this invoice in isolation. A line
         split across multiple invoices, or offset by a credit, reports `qty_match_status`
-        = `match`.
+        = `match`. A line billed beyond what has been received so far (for example
+        36 invoiced, 32 received) reports `over_invoiced`, and its `qty_status_reason`
+        names the received quantity.
 
 
         Per-line fields: `invoiced_all_quantity` (billed across all invoices on the
         PO), `credited_quantity` (matched credits on the line), `effective_ordered_quantity`
         (ordered, after short-close), `net_invoiced_quantity` (invoiced − credited),
-        and `qty_status_reason` (human-readable explanation of the status).'
+        and `qty_status_reason` (human-readable explanation of the status).
+
+
+        Packing slip evidence: each line carries `packing_slip` — `{extraction_id,
+        receipt_id, slip_qty, annotated_qty, received_on_receipt, file_name}` (received_on_receipt
+        = the quantity the slip-backed receipt took for this line) for the latest
+        scanned packing slip filed on one of the line''s receipts, or null. For warehouse
+        receipts, `receipts[]` lists the goods receipts with `has_packing_slip` and
+        `packing_slip_extraction_id`.'
       parameters:
       - name: purchaseInvoice
         in: path
@@ -1291014,112 +1291033,84 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 200 OK
+                  value:
+                    data:
                       lines:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            purchase_order_line_id:
-                              type: integer
-                            product_id:
-                              type: integer
-                            sku:
-                              type: string
-                            product_name:
-                              type: string
-                            po_quantity:
-                              type: integer
-                            po_unit_price:
-                              type: number
-                            received_quantity:
-                              type: integer
-                            receipts:
-                              type: array
-                              items:
-                                type: object
-                                properties:
-                                  id:
-                                    type: integer
-                                  received_at:
-                                    type: string
-                                  quantity:
-                                    type: integer
-                            invoice_quantity:
-                              type: integer
-                            invoice_unit_price:
-                              type: number
-                            price_variance:
-                              type: number
-                            price_variance_percent:
-                              type: number
-                            qty_match_status:
-                              type: string
-                            invoiced_all_quantity:
-                              type: integer
-                            credited_quantity:
-                              type: integer
-                            effective_ordered_quantity:
-                              type: integer
-                            net_invoiced_quantity:
-                              type: integer
-                            qty_status_reason:
-                              type: string
-                            po_extended:
-                              type: integer
-                            invoice_extended:
-                              type: number
+                      - purchase_order_line_id: 101
+                        product_id: 55
+                        sku: SKU-001
+                        product_name: Widget A
+                        po_quantity: 20
+                        po_unit_price: 12.65
+                        received_quantity: 20
+                        receipts:
+                        - id: 9001
+                          received_at: '2024-05-27'
+                          quantity: 20
+                        invoice_quantity: 20
+                        invoice_unit_price: 13.48
+                        price_variance: 0.83
+                        price_variance_percent: 6.56
+                        qty_match_status: match
+                        invoiced_all_quantity: 20
+                        credited_quantity: 0
+                        effective_ordered_quantity: 20
+                        net_invoiced_quantity: 20
+                        qty_status_reason: 'Reconciled: 20 net invoiced matches 20
+                          ordered across all invoices on this PO.'
+                        po_extended: 253
+                        invoice_extended: 269.6
                       financial_lines:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            id:
-                              type: integer
-                            description:
-                              type: string
-                            quantity:
-                              type: integer
-                            invoice_amount:
-                              type: integer
-                      has_receipts:
-                        type: boolean
-                example:
-                  data:
-                    lines:
-                    - purchase_order_line_id: 101
-                      product_id: 55
-                      sku: SKU-001
-                      product_name: Widget A
-                      po_quantity: 20
-                      po_unit_price: 12.65
-                      received_quantity: 20
-                      receipts:
-                      - id: 9001
-                        received_at: '2024-05-27'
-                        quantity: 20
-                      invoice_quantity: 20
-                      invoice_unit_price: 13.48
-                      price_variance: 0.83
-                      price_variance_percent: 6.56
-                      qty_match_status: match
-                      invoiced_all_quantity: 20
-                      credited_quantity: 0
-                      effective_ordered_quantity: 20
-                      net_invoiced_quantity: 20
-                      qty_status_reason: 'Reconciled: 20 net invoiced matches 20 ordered
-                        across all invoices on this PO.'
-                      po_extended: 253
-                      invoice_extended: 269.6
-                    financial_lines:
-                    - id: 33
-                      description: Freight
-                      quantity: 1
-                      invoice_amount: 25
-                    has_receipts: true
+                      - id: 33
+                        description: Freight
+                        quantity: 1
+                        invoice_amount: 25
+                      has_receipts: true
+                example-1:
+                  summary: OK — with packing slip evidence
+                  value:
+                    data:
+                      lines:
+                      - purchase_invoice_line_id: 901
+                        purchase_order_line_id: 5501
+                        product_id: 77
+                        sku: WIDGET-RED
+                        product_name: Red widget
+                        po_quantity: 24
+                        po_unit_price: 4.5
+                        received_quantity: 22
+                        receipts:
+                        - id: 882
+                          inbound_shipment_receipt_id: 882
+                          received_at: '2026-10-20'
+                          quantity: 22
+                          has_packing_slip: true
+                          packing_slip_extraction_id: 42
+                        packing_slip:
+                          extraction_id: 42
+                          receipt_id: 882
+                          slip_qty: 24
+                          annotated_qty: 22
+                          received_on_receipt: 22
+                          file_name: ps-10442.pdf
+                        invoice_quantity: 24
+                        invoice_unit_price: 4.5
+                        invoiced_all_quantity: 24
+                        credited_quantity: 0
+                        effective_ordered_quantity: 24
+                        net_invoiced_quantity: 24
+                        price_variance: 0
+                        price_variance_percent: 0
+                        qty_match_status: match
+                        qty_status_reason: 'Reconciled: 24 net invoiced matches 24
+                          ordered across all invoices on this PO.'
+                        po_extended: 108
+                        invoice_extended: 108
+                      financial_lines: []
+                      has_receipts: true
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1315160,7 +1315151,12 @@ paths:
         its own `purchase_order` reference for per-line attribution.
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        Documents: `attachments_count` is the number of documents filed on the receipt;
+        `source_packing_slip` is `{extraction_id, slip_number}` when the receipt was
+        created from (or filed with) a scanned packing slip, else null.'
       parameters:
       - name: receipt
         in: path
@@ -1316954,6 +1316950,399 @@ paths:
         '404': *id003
       x-required-scope: purchase-orders:write
       operationId: patch-api-inbound-shipment-receipts-receipt-lines-line
+  /api/inbound-shipment-receipts/{receipt}/attachments:
+    get:
+      tags:
+      - Inbound Shipments
+      summary: List Receipt Attachments
+      description: 'List documents filed on a receipt (packing slips, bills of lading,
+        photos), oldest first. `via_ocr` marks documents filed from a scanned packing
+        slip.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: receipt
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Inbound shipment receipt ID
+        example: '881'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        file_name:
+                          type: string
+                        file_size:
+                          type: integer
+                        mime_type:
+                          type: string
+                        category:
+                          type: string
+                        category_label:
+                          type: string
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                        created_at:
+                          type: string
+                        source_extraction_id:
+                          type: integer
+                        via_ocr:
+                          type: boolean
+                        has_handwritten_annotations:
+                          type: boolean
+                        view_url:
+                          type: string
+                        download_url:
+                          type: string
+                example:
+                  data:
+                  - id: 15
+                    file_name: ps-10442.pdf
+                    file_size: 184220
+                    mime_type: application/pdf
+                    category: packing_slip
+                    category_label: Packing Slip
+                    user:
+                      id: 4
+                      name: Dana Lee
+                    created_at: '2026-10-21T14:10:02.000000Z'
+                    source_extraction_id: 42
+                    via_ocr: true
+                    has_handwritten_annotations: true
+                    view_url: /api/inbound-shipment-receipts/881/attachments/15/view
+                    download_url: /api/inbound-shipment-receipts/881/attachments/15/download
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:read
+      operationId: get-api-inbound-shipment-receipts-receipt-attachments
+    post:
+      tags:
+      - Inbound Shipments
+      summary: Upload Receipt Attachment
+      description: 'Upload a document to a receipt. `file`: pdf, jpg, jpeg, png or
+        webp, max 20 MB. `category`: packing_slip (default), bill_of_lading or other.
+        Requires the purchase-order update permission.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  description: Required. pdf, jpg, jpeg, png or webp; max 20 MB.
+                  format: binary
+                category:
+                  type: string
+                  description: Optional. packing_slip (default), bill_of_lading or
+                    other.
+                  example: packing_slip
+      parameters:
+      - name: receipt
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Inbound shipment receipt ID
+        example: '881'
+      responses:
+        '201':
+          description: Created
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      file_name:
+                        type: string
+                      file_size:
+                        type: integer
+                      mime_type:
+                        type: string
+                      category:
+                        type: string
+                      category_label:
+                        type: string
+                      user:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      created_at:
+                        type: string
+                      source_extraction_id:
+                        type: string
+                        nullable: true
+                      via_ocr:
+                        type: boolean
+                      has_handwritten_annotations:
+                        type: boolean
+                      view_url:
+                        type: string
+                      download_url:
+                        type: string
+                example:
+                  data:
+                    id: 15
+                    file_name: ps-10442.pdf
+                    file_size: 184220
+                    mime_type: application/pdf
+                    category: packing_slip
+                    category_label: Packing Slip
+                    user:
+                      id: 4
+                      name: Dana Lee
+                    created_at: '2026-10-21T14:10:02.000000Z'
+                    source_extraction_id: null
+                    via_ocr: false
+                    has_handwritten_annotations: false
+                    view_url: /api/inbound-shipment-receipts/881/attachments/15/view
+                    download_url: /api/inbound-shipment-receipts/881/attachments/15/download
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      file:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Only PDF, JPG, PNG and WEBP files are allowed.
+                  errors:
+                    file:
+                    - Only PDF, JPG, PNG and WEBP files are allowed.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-inbound-shipment-receipts-receipt-attachments
+  /api/inbound-shipment-receipts/{receipt}/attachments/{attachment}:
+    delete:
+      tags:
+      - Inbound Shipments
+      summary: Delete Receipt Attachment
+      description: 'Delete a receipt document and its stored file. 404 when the attachment
+        belongs to another receipt. Requires the purchase-order update permission.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: receipt
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Inbound shipment receipt ID
+        example: '881'
+      - name: attachment
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Attachment ID
+        example: '15'
+      responses:
+        '204':
+          description: No Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {}
+                example: {}
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Not found.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: purchase-orders:write
+      operationId: delete-api-inbound-shipment-receipts-receipt-attachments-attachment
+  /api/inbound-shipment-receipts/{receipt}/attachments/{attachment}/download:
+    get:
+      tags:
+      - Inbound Shipments
+      summary: Download Receipt Attachment
+      description: 'Download a receipt document (Content-Disposition: attachment).
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: receipt
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Inbound shipment receipt ID
+        example: '881'
+      - name: attachment
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Attachment ID
+        example: '15'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/pdf
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: '%PDF-1.4 …'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:read
+      operationId: get-api-inbound-shipment-receipts-receipt-attachments-attachment-download
+  /api/inbound-shipment-receipts/{receipt}/attachments/{attachment}/view:
+    get:
+      tags:
+      - Inbound Shipments
+      summary: View Receipt Attachment
+      description: 'Stream a receipt document inline with its content type, for in-browser
+        viewing.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: receipt
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Inbound shipment receipt ID
+        example: '881'
+      - name: attachment
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Attachment ID
+        example: '15'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/pdf
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: '%PDF-1.4 …'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:read
+      operationId: get-api-inbound-shipment-receipts-receipt-attachments-attachment-view
   /api/inbound-shipments/{inbound_shipment}/duty-estimates:
     get:
       tags:
@@ -1326818,7 +1327207,11 @@ paths:
         \ or landed cost bill (type: `landed_cost_invoice`).\n\nLanded cost invoice\
         \ items (`type: \"landed_cost_invoice\"`) expose `supplier_id`/`supplier_name`\
         \ (the matched supplier, when detected) and always have `customer_id`, `customer_name`,\
-        \ `document_type`, and `detection_signals` as null with `auto_routed` false."
+        \ `document_type`, and `detection_signals` as null with `auto_routed` false.\n\
+        \nDocument types: customer_po, supplier_invoice, vendor_credit, landed_cost_invoice\
+        \ or supplier_packing_slip. A confirmed packing slip links to its receipt:\
+        \ `confirmed_record = {id, type: \"inbound_shipment_receipt\", number: \"\
+        ISR-881\", purchase_order: {id, number}}`."
       parameters: []
       responses:
         '200':
@@ -1326856,7 +1327249,13 @@ paths:
 
         { "data": { "pending_review": 7 } }
 
-        ```'
+        ```
+
+
+        Document types: customer_po, supplier_invoice, vendor_credit, landed_cost_invoice
+        or supplier_packing_slip. A confirmed packing slip links to its receipt: `confirmed_record
+        = {id, type: "inbound_shipment_receipt", number: "ISR-881", purchase_order:
+        {id, number}}`.'
       parameters: []
       responses:
         '200':
@@ -1326910,7 +1327309,13 @@ paths:
 
         { "message": "Retry queued." }
 
-        ```'
+        ```
+
+
+        Document types: customer_po, supplier_invoice, vendor_credit, landed_cost_invoice
+        or supplier_packing_slip. A confirmed packing slip links to its receipt: `confirmed_record
+        = {id, type: "inbound_shipment_receipt", number: "ISR-881", purchase_order:
+        {id, number}}`.'
       requestBody:
         content: {}
       parameters:
@@ -1326957,7 +1327362,10 @@ paths:
         ```json\n{\n  \"deleted\": 2,\n  \"skipped\": [\n    { \"type\": \"customer_po\"\
         , \"id\": 91, \"reason\": \"confirmed\" }\n  ],\n  \"not_found\": [],\n  \"\
         message\": \"2 document(s) deleted successfully. 1 skipped (confirmed).\"\n\
-        }\n```"
+        }\n```\n\nDocument types: customer_po, supplier_invoice, vendor_credit, landed_cost_invoice\
+        \ or supplier_packing_slip. A confirmed packing slip links to its receipt:\
+        \ `confirmed_record = {id, type: \"inbound_shipment_receipt\", number: \"\
+        ISR-881\", purchase_order: {id, number}}`."
       requestBody:
         content:
           application/json:
@@ -1327026,7 +1327434,11 @@ paths:
         , \"id\": 17 },\n    \"next\": { \"type\": \"vendor_credit\", \"id\": 9 },\n\
         \    \"position\": 2,\n    \"total\": 47\n  }\n}\n```\n\nResponse 404: route\
         \ constraint blocks `type` values other than `customer_po`, `supplier_invoice`,\
-        \ `vendor_credit`, or `landed_cost_invoice`."
+        \ `vendor_credit`, or `landed_cost_invoice`.\n\nDocument types: customer_po,\
+        \ supplier_invoice, vendor_credit, landed_cost_invoice or supplier_packing_slip.\
+        \ A confirmed packing slip links to its receipt: `confirmed_record = {id,\
+        \ type: \"inbound_shipment_receipt\", number: \"ISR-881\", purchase_order:\
+        \ {id, number}}`."
       parameters:
       - name: extraction_id
         in: path
@@ -1327081,7 +1327493,10 @@ paths:
         \ error when `target_type` is missing or not one of the four allowed values\n\
         \nResponse 404: route constraint blocks unknown `type` path values; unknown\
         \ `id` returns 404 via findOrFail.\n\nReturns 404 when the source document\
-        \ does not exist."
+        \ does not exist.\n\nDocument types: customer_po, supplier_invoice, vendor_credit,\
+        \ landed_cost_invoice or supplier_packing_slip. A confirmed packing slip links\
+        \ to its receipt: `confirmed_record = {id, type: \"inbound_shipment_receipt\"\
+        , number: \"ISR-881\", purchase_order: {id, number}}`."
       requestBody:
         content:
           application/json:
@@ -1378850,6 +1379265,3501 @@ paths:
         '404': *id003
       x-required-scope: purchase-orders:write
       operationId: post-api-purchase-orders-purchase-order-approval-request-reject
+  /api/supplier-packing-slips/ocr/upload:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Upload Supplier Packing Slip
+      description: 'Upload a supplier packing slip for OCR. Send either one document
+        (`file`: PDF, JPG, PNG or WEBP, max 20 MB) or up to 10 phone photos (`files[]`:
+        JPG/PNG/WEBP, max 20 MB each) which are combined into a single PDF. HEIC photos
+        are rejected with a convert-to-JPG message; documents over 20 pages are rejected.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Extraction runs in the background — the response includes the new extraction
+        (status `processing`) and a `tracked_job_log_id`. Poll **Get Packing Slip
+        Extraction** until the status leaves `processing`.
+
+
+        Returns 422 when packing slip scanning is disabled in settings.'
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  description: 'The slip document: pdf, jpg, jpeg, png or webp, max
+                    20 MB. Required unless files[] is sent.'
+                  format: binary
+                files[]:
+                  type: string
+                  description: Up to 10 photos (jpg, jpeg, png, webp; max 20 MB each)
+                    of a multi-page slip, in page order. Use instead of file.
+                  format: binary
+                supplier_id:
+                  type: integer
+                  description: Optional supplier the slip is from.
+                  example: '12'
+                purchase_order_id:
+                  type: integer
+                  description: Optional purchase order to match the slip against.
+                  example: '1288'
+                has_handwritten_notes_hint:
+                  type: integer
+                  description: Optional boolean. Tells the extraction the slip carries
+                    handwritten receiving notes.
+                  example: '1'
+      parameters: []
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  extraction:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: string
+                        nullable: true
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: string
+                            nullable: true
+                          slip_date:
+                            type: string
+                            nullable: true
+                          supplier_name:
+                            type: string
+                            nullable: true
+                          po_number:
+                            type: string
+                            nullable: true
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: string
+                            nullable: true
+                          total_quantity:
+                            type: string
+                            nullable: true
+                      supplier:
+                        type: string
+                        nullable: true
+                      supplier_matches_slip_name:
+                        type: string
+                        nullable: true
+                      purchase_order:
+                        type: string
+                        nullable: true
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                      candidate_purchase_orders:
+                        type: array
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: string
+                        nullable: true
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                  tracked_job_log_id:
+                    type: integer
+                example:
+                  extraction:
+                    id: 42
+                    status: processing
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: false
+                    confidence_score: null
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number: null
+                      slip_date: null
+                      supplier_name: null
+                      po_number: null
+                      ship_to: null
+                      carrier: null
+                      total_quantity: null
+                    supplier: null
+                    supplier_matches_slip_name: null
+                    purchase_order: null
+                    supplier_mismatch: false
+                    lines: []
+                    candidate_purchase_orders: []
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse: null
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+                  tracked_job_log_id: 9312
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      file:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: HEIC photos are not supported — convert to JPG or PDF.
+                  errors:
+                    file:
+                    - HEIC photos are not supported — convert to JPG or PDF.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-upload
+  /api/supplier-packing-slips/ocr/{extraction}:
+    get:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Get Packing Slip Extraction
+      description: 'Get one packing slip extraction for review: extracted header fields
+        (`{value, confidence}`), lines with their matched PO line (ordered, received
+        and remaining quantity, lot tracking), handwritten quantity annotations, the
+        resolved supplier / purchase order / destination warehouse, a `supplier_mismatch`
+        flag (the slip''s supplier differs from the purchase order''s), `supplier_matches_slip_name`
+        (whether the supplier''s name agrees with the supplier name read off the slip;
+        `null` when there is no supplier or no name on the slip to compare), candidate
+        purchase orders while the slip is pending review or a suspected duplicate
+        (ranked by PO-number match, then by how many of the slip''s products each
+        open PO carries; the resolved PO is included when it qualifies), the original
+        slip when this one is a suspected duplicate, and the review settings.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Status is one of processing, pending_review, duplicate_detected, confirmed,
+        failed, rejected.
+
+
+        `reopened_from_receipt_id` is set when the slip was received and that receipt
+        was later deleted: the slip is back in `pending_review` and the field names
+        the deleted receipt. It is `null` otherwise.
+
+
+        A received slip also returns `apply_audit` (how it was received: mode, over-receipt,
+        who, when, receipt ids) and, per line, `applied` (final quantity and where
+        it came from: `slip_qty`, `annotated_qty` or `manual`). A slip covering several
+        purchase orders returns `parent` (the part it continues), `continuations`
+        (later parts) and `unreceived_lines_count` (slip lines no part has received
+        yet). Lines another part already received have `match_status: already_received`
+        and an `already_received` block. `settings.lock_date` is the accounting lock
+        date; `received_at` must be after it.'
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: number
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          slip_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          total_quantity:
+                            type: object
+                            properties:
+                              value:
+                                type: integer
+                              confidence:
+                                type: number
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      purchase_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          po_number:
+                            type: string
+                          status:
+                            type: string
+                          warehouse_id:
+                            type: integer
+                          warehouse_name:
+                            type: string
+                          supplier_id:
+                            type: integer
+                          supplier_name:
+                            type: string
+                          lines_count:
+                            type: integer
+                          receipts_count:
+                            type: integer
+                      supplier_matches_slip_name:
+                        type: boolean
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            description:
+                              type: string
+                            product_code:
+                              type: string
+                            slip_qty:
+                              type: integer
+                            annotated_qty:
+                              type: integer
+                            annotation_raw:
+                              type: string
+                            annotation_confidence:
+                              type: number
+                            has_unparsed_annotation:
+                              type: boolean
+                            is_handwritten:
+                              type: boolean
+                            page:
+                              type: integer
+                            bbox:
+                              type: string
+                              nullable: true
+                            purchase_order_line_id:
+                              type: integer
+                            match_status:
+                              type: string
+                            confidence:
+                              type: number
+                            unmatched_reason:
+                              type: string
+                              nullable: true
+                            suggested_purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            annotation_prefill:
+                              type: boolean
+                            po_line:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                product_name:
+                                  type: string
+                                quantity:
+                                  type: integer
+                                received_quantity:
+                                  type: integer
+                                remaining_quantity:
+                                  type: integer
+                                is_lot_tracked:
+                                  type: boolean
+                            suggested_po_line:
+                              type: string
+                              nullable: true
+                            applied:
+                              type: string
+                              nullable: true
+                            already_received:
+                              type: string
+                              nullable: true
+                      candidate_purchase_orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            po_number:
+                              type: string
+                            supplier_name:
+                              type: string
+                            status:
+                              type: string
+                            overlap_count:
+                              type: integer
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          is_bin_tracked:
+                            type: boolean
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                          lock_date:
+                            type: string
+                      apply_audit:
+                        type: string
+                        nullable: true
+                      parent:
+                        type: string
+                        nullable: true
+                      continuations:
+                        type: array
+                      unreceived_lines_count:
+                        type: integer
+                example:
+                  data:
+                    id: 42
+                    status: pending_review
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: true
+                    confidence_score: 0.91
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number:
+                        value: PS-10442
+                        confidence: 0.97
+                      slip_date:
+                        value: '2026-10-20'
+                        confidence: 0.95
+                      supplier_name:
+                        value: Acme Supply Co.
+                        confidence: 0.93
+                      po_number:
+                        value: PO-1288
+                        confidence: 0.9
+                      ship_to: null
+                      carrier:
+                        value: UPS
+                        confidence: 0.88
+                      total_quantity:
+                        value: 36
+                        confidence: 0.8
+                    supplier:
+                      id: 12
+                      name: Acme Supply Co.
+                    purchase_order:
+                      id: 1288
+                      po_number: PO-1288
+                      status: open
+                      warehouse_id: 3
+                      warehouse_name: Main Warehouse
+                      supplier_id: 12
+                      supplier_name: Acme Supply Co.
+                      lines_count: 2
+                      receipts_count: 1
+                    supplier_matches_slip_name: true
+                    supplier_mismatch: false
+                    lines:
+                    - description: Red widget
+                      product_code: WIDGET-RED
+                      slip_qty: 24
+                      annotated_qty: 22
+                      annotation_raw: '22'
+                      annotation_confidence: 0.91
+                      has_unparsed_annotation: false
+                      is_handwritten: true
+                      page: 1
+                      bbox: null
+                      purchase_order_line_id: 5501
+                      match_status: matched
+                      confidence: 0.98
+                      unmatched_reason: null
+                      suggested_purchase_order_line_id: null
+                      annotation_prefill: true
+                      po_line:
+                        id: 5501
+                        sku: WIDGET-RED
+                        product_name: Red widget
+                        quantity: 24
+                        received_quantity: 0
+                        remaining_quantity: 24
+                        is_lot_tracked: false
+                      suggested_po_line: null
+                      applied: null
+                      already_received: null
+                    candidate_purchase_orders:
+                    - id: 1288
+                      po_number: PO-1288
+                      supplier_name: Acme Supply Co.
+                      status: open
+                      overlap_count: 2
+                    - id: 1302
+                      po_number: PO-1302
+                      supplier_name: Acme Supply Co.
+                      status: open
+                      overlap_count: 1
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse:
+                      id: 3
+                      name: Main Warehouse
+                      is_bin_tracked: false
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+                      lock_date: '2026-09-30'
+                    apply_audit: null
+                    parent: null
+                    continuations: []
+                    unreceived_lines_count: 2
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Not found.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: purchase-orders:read
+      operationId: get-api-supplier-packing-slips-ocr-extraction
+    delete:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Delete Packing Slip Extraction
+      description: 'Delete a packing slip extraction and its stored document. Confirmed
+        slips are kept (422) — delete their receipt first.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '204':
+          description: No Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: {}
+                example: {}
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: A confirmed packing slip cannot be deleted — delete its
+                    receipt first.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: delete-api-supplier-packing-slips-ocr-extraction
+  /api/supplier-packing-slips/ocr/{extraction}/pdf:
+    get:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Get Packing Slip Document
+      description: 'Stream the original slip document inline with its real content
+        type (application/pdf or image/*). Returns 404 when the file is no longer
+        stored.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/pdf
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: '%PDF-1.4 …'
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Not found.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: purchase-orders:read
+      operationId: get-api-supplier-packing-slips-ocr-extraction-pdf
+  /api/supplier-packing-slips/ocr/{extraction}/receipts:
+    get:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: List Receipts for Packing Slip Purchase Order
+      description: 'List the existing receipts of the slip''s purchase order (newest
+        first) — the choices for **Attach Packing Slip to Receipt**. Empty when no
+        purchase order is resolved. `units` and `lines_count` count only this PO''s
+        lines.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        received_at:
+                          type: string
+                        warehouse_name:
+                          type: string
+                        lines_count:
+                          type: integer
+                        units:
+                          type: integer
+                        documents_count:
+                          type: integer
+                example:
+                  data:
+                  - id: 881
+                    received_at: '2026-10-20T15:00:00.000000Z'
+                    warehouse_name: Main Warehouse
+                    lines_count: 2
+                    units: 30
+                    documents_count: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:read
+      operationId: get-api-supplier-packing-slips-ocr-extraction-receipts
+  /api/supplier-packing-slips/ocr/{extraction}/rescan:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Rescan Packing Slip
+      description: 'Re-run extraction on the currently configured OCR engine. Optionally
+        pin the re-match to a purchase order. Confirmed slips cannot be re-scanned
+        (422).
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                purchase_order_id:
+                  type: integer
+              example:
+                purchase_order_id: 1288
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  extraction:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: number
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          slip_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          total_quantity:
+                            type: object
+                            properties:
+                              value:
+                                type: integer
+                              confidence:
+                                type: number
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      purchase_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          po_number:
+                            type: string
+                          status:
+                            type: string
+                          warehouse_id:
+                            type: integer
+                          warehouse_name:
+                            type: string
+                          supplier_id:
+                            type: integer
+                          supplier_name:
+                            type: string
+                          lines_count:
+                            type: integer
+                          receipts_count:
+                            type: integer
+                      supplier_matches_slip_name:
+                        type: boolean
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            description:
+                              type: string
+                            product_code:
+                              type: string
+                            slip_qty:
+                              type: integer
+                            annotated_qty:
+                              type: integer
+                            annotation_raw:
+                              type: string
+                            annotation_confidence:
+                              type: number
+                            has_unparsed_annotation:
+                              type: boolean
+                            is_handwritten:
+                              type: boolean
+                            page:
+                              type: integer
+                            bbox:
+                              type: string
+                              nullable: true
+                            purchase_order_line_id:
+                              type: integer
+                            match_status:
+                              type: string
+                            confidence:
+                              type: number
+                            unmatched_reason:
+                              type: string
+                              nullable: true
+                            suggested_purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            annotation_prefill:
+                              type: boolean
+                            po_line:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                product_name:
+                                  type: string
+                                quantity:
+                                  type: integer
+                                received_quantity:
+                                  type: integer
+                                remaining_quantity:
+                                  type: integer
+                                is_lot_tracked:
+                                  type: boolean
+                            suggested_po_line:
+                              type: string
+                              nullable: true
+                      candidate_purchase_orders:
+                        type: array
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          is_bin_tracked:
+                            type: boolean
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                  tracked_job_log_id:
+                    type: integer
+                example:
+                  extraction:
+                    id: 42
+                    status: processing
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: true
+                    confidence_score: 0.91
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number:
+                        value: PS-10442
+                        confidence: 0.97
+                      slip_date:
+                        value: '2026-10-20'
+                        confidence: 0.95
+                      supplier_name:
+                        value: Acme Supply Co.
+                        confidence: 0.93
+                      po_number:
+                        value: PO-1288
+                        confidence: 0.9
+                      ship_to: null
+                      carrier:
+                        value: UPS
+                        confidence: 0.88
+                      total_quantity:
+                        value: 36
+                        confidence: 0.8
+                    supplier:
+                      id: 12
+                      name: Acme Supply Co.
+                    purchase_order:
+                      id: 1288
+                      po_number: PO-1288
+                      status: open
+                      warehouse_id: 3
+                      warehouse_name: Main Warehouse
+                      supplier_id: 12
+                      supplier_name: Acme Supply Co.
+                      lines_count: 2
+                      receipts_count: 1
+                    supplier_matches_slip_name: true
+                    supplier_mismatch: false
+                    lines:
+                    - description: Red widget
+                      product_code: WIDGET-RED
+                      slip_qty: 24
+                      annotated_qty: 22
+                      annotation_raw: '22'
+                      annotation_confidence: 0.91
+                      has_unparsed_annotation: false
+                      is_handwritten: true
+                      page: 1
+                      bbox: null
+                      purchase_order_line_id: 5501
+                      match_status: matched
+                      confidence: 0.98
+                      unmatched_reason: null
+                      suggested_purchase_order_line_id: null
+                      annotation_prefill: true
+                      po_line:
+                        id: 5501
+                        sku: WIDGET-RED
+                        product_name: Red widget
+                        quantity: 24
+                        received_quantity: 0
+                        remaining_quantity: 24
+                        is_lot_tracked: false
+                      suggested_po_line: null
+                    candidate_purchase_orders: []
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse:
+                      id: 3
+                      name: Main Warehouse
+                      is_bin_tracked: false
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+                  tracked_job_log_id: 9320
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: A confirmed packing slip cannot be re-scanned.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-rescan
+  /api/supplier-packing-slips/ocr/{extraction}/purchase-order:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Set Packing Slip Purchase Order
+      description: 'Point the slip at a purchase order and re-match every slip line
+        against that PO''s lines. Returns the updated extraction. 409 when the slip
+        is already confirmed; 422 while it is still processing.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                purchase_order_id:
+                  type: integer
+              example:
+                purchase_order_id: 1288
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: number
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          slip_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          total_quantity:
+                            type: object
+                            properties:
+                              value:
+                                type: integer
+                              confidence:
+                                type: number
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      purchase_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          po_number:
+                            type: string
+                          status:
+                            type: string
+                          warehouse_id:
+                            type: integer
+                          warehouse_name:
+                            type: string
+                          supplier_id:
+                            type: integer
+                          supplier_name:
+                            type: string
+                          lines_count:
+                            type: integer
+                          receipts_count:
+                            type: integer
+                      supplier_matches_slip_name:
+                        type: boolean
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            description:
+                              type: string
+                            product_code:
+                              type: string
+                            slip_qty:
+                              type: integer
+                            annotated_qty:
+                              type: integer
+                            annotation_raw:
+                              type: string
+                            annotation_confidence:
+                              type: number
+                            has_unparsed_annotation:
+                              type: boolean
+                            is_handwritten:
+                              type: boolean
+                            page:
+                              type: integer
+                            bbox:
+                              type: string
+                              nullable: true
+                            purchase_order_line_id:
+                              type: integer
+                            match_status:
+                              type: string
+                            confidence:
+                              type: number
+                            unmatched_reason:
+                              type: string
+                              nullable: true
+                            suggested_purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            annotation_prefill:
+                              type: boolean
+                            po_line:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                product_name:
+                                  type: string
+                                quantity:
+                                  type: integer
+                                received_quantity:
+                                  type: integer
+                                remaining_quantity:
+                                  type: integer
+                                is_lot_tracked:
+                                  type: boolean
+                            suggested_po_line:
+                              type: string
+                              nullable: true
+                      candidate_purchase_orders:
+                        type: array
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          is_bin_tracked:
+                            type: boolean
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                example:
+                  data:
+                    id: 42
+                    status: pending_review
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: true
+                    confidence_score: 0.91
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number:
+                        value: PS-10442
+                        confidence: 0.97
+                      slip_date:
+                        value: '2026-10-20'
+                        confidence: 0.95
+                      supplier_name:
+                        value: Acme Supply Co.
+                        confidence: 0.93
+                      po_number:
+                        value: PO-1288
+                        confidence: 0.9
+                      ship_to: null
+                      carrier:
+                        value: UPS
+                        confidence: 0.88
+                      total_quantity:
+                        value: 36
+                        confidence: 0.8
+                    supplier:
+                      id: 12
+                      name: Acme Supply Co.
+                    purchase_order:
+                      id: 1288
+                      po_number: PO-1288
+                      status: open
+                      warehouse_id: 3
+                      warehouse_name: Main Warehouse
+                      supplier_id: 12
+                      supplier_name: Acme Supply Co.
+                      lines_count: 2
+                      receipts_count: 1
+                    supplier_matches_slip_name: true
+                    supplier_mismatch: false
+                    lines:
+                    - description: Red widget
+                      product_code: WIDGET-RED
+                      slip_qty: 24
+                      annotated_qty: 22
+                      annotation_raw: '22'
+                      annotation_confidence: 0.91
+                      has_unparsed_annotation: false
+                      is_handwritten: true
+                      page: 1
+                      bbox: null
+                      purchase_order_line_id: 5501
+                      match_status: matched
+                      confidence: 0.98
+                      unmatched_reason: null
+                      suggested_purchase_order_line_id: null
+                      annotation_prefill: true
+                      po_line:
+                        id: 5501
+                        sku: WIDGET-RED
+                        product_name: Red widget
+                        quantity: 24
+                        received_quantity: 0
+                        remaining_quantity: 24
+                        is_lot_tracked: false
+                      suggested_po_line: null
+                    candidate_purchase_orders: []
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse:
+                      id: 3
+                      name: Main Warehouse
+                      is_bin_tracked: false
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                  receipt_id:
+                    type: integer
+                example:
+                  message: This packing slip was already processed.
+                  code: already_processed
+                  receipt_id: 881
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-purchase-order
+  /api/supplier-packing-slips/ocr/{extraction}/continue:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Continue Packing Slip Against Another Purchase Order
+      description: 'Receive the remaining lines of a slip that covers several purchase
+        orders. The slip must already be received (status `confirmed`). A new extraction
+        of the same document is created for the purchase order you pass, its lines
+        are matched to that order, and every line an earlier part of the slip received
+        is locked (`match_status: already_received`) so it cannot be received twice.
+        The first receipt and its audit are left as they were. Review the new extraction
+        and create its receipt as usual. Asking again for the same purchase order
+        returns the continuation that is still open. Requires the purchase-order receive
+        permission.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Errors (422): the slip is not received yet; the purchase order is the one
+        the slip was already received against; the purchase order is not open; every
+        line on the slip is already received.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                purchase_order_id:
+                  type: integer
+              example:
+                purchase_order_id: 1290
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '201':
+          description: Created
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: number
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          slip_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          total_quantity:
+                            type: object
+                            properties:
+                              value:
+                                type: integer
+                              confidence:
+                                type: number
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      purchase_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          po_number:
+                            type: string
+                          status:
+                            type: string
+                          warehouse_id:
+                            type: integer
+                          warehouse_name:
+                            type: string
+                          supplier_id:
+                            type: integer
+                          supplier_name:
+                            type: string
+                          lines_count:
+                            type: integer
+                          receipts_count:
+                            type: integer
+                      supplier_matches_slip_name:
+                        type: boolean
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            description:
+                              type: string
+                            product_code:
+                              type: string
+                            slip_qty:
+                              type: integer
+                            annotated_qty:
+                              type: integer
+                            annotation_raw:
+                              type: string
+                            annotation_confidence:
+                              type: number
+                            has_unparsed_annotation:
+                              type: boolean
+                            is_handwritten:
+                              type: boolean
+                            page:
+                              type: integer
+                            bbox:
+                              type: string
+                              nullable: true
+                            purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            match_status:
+                              type: string
+                            confidence:
+                              type: number
+                            unmatched_reason:
+                              type: string
+                            suggested_purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            annotation_prefill:
+                              type: boolean
+                            po_line:
+                              type: string
+                              nullable: true
+                            suggested_po_line:
+                              type: string
+                              nullable: true
+                            applied:
+                              type: string
+                              nullable: true
+                            already_received:
+                              type: object
+                              properties:
+                                extraction_id:
+                                  type: integer
+                                receipt_id:
+                                  type: integer
+                                purchase_order_number:
+                                  type: string
+                                quantity:
+                                  type: integer
+                      candidate_purchase_orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            po_number:
+                              type: string
+                            supplier_name:
+                              type: string
+                            status:
+                              type: string
+                            overlap_count:
+                              type: integer
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          is_bin_tracked:
+                            type: boolean
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                          lock_date:
+                            type: string
+                      apply_audit:
+                        type: string
+                        nullable: true
+                      parent:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          slip_number:
+                            type: string
+                          purchase_order_number:
+                            type: string
+                          receipt_id:
+                            type: integer
+                      continuations:
+                        type: array
+                      unreceived_lines_count:
+                        type: integer
+                example:
+                  data:
+                    id: 57
+                    status: pending_review
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: true
+                    confidence_score: 0.91
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number:
+                        value: PS-10442
+                        confidence: 0.97
+                      slip_date:
+                        value: '2026-10-20'
+                        confidence: 0.95
+                      supplier_name:
+                        value: Acme Supply Co.
+                        confidence: 0.93
+                      po_number:
+                        value: PO-1288
+                        confidence: 0.9
+                      ship_to: null
+                      carrier:
+                        value: UPS
+                        confidence: 0.88
+                      total_quantity:
+                        value: 36
+                        confidence: 0.8
+                    supplier:
+                      id: 12
+                      name: Acme Supply Co.
+                    purchase_order:
+                      id: 1290
+                      po_number: PO-1290
+                      status: open
+                      warehouse_id: 3
+                      warehouse_name: Main Warehouse
+                      supplier_id: 12
+                      supplier_name: Acme Supply Co.
+                      lines_count: 2
+                      receipts_count: 1
+                    supplier_matches_slip_name: true
+                    supplier_mismatch: false
+                    lines:
+                    - description: Red widget
+                      product_code: WIDGET-RED
+                      slip_qty: 24
+                      annotated_qty: 22
+                      annotation_raw: '22'
+                      annotation_confidence: 0.91
+                      has_unparsed_annotation: false
+                      is_handwritten: true
+                      page: 1
+                      bbox: null
+                      purchase_order_line_id: null
+                      match_status: already_received
+                      confidence: 0.98
+                      unmatched_reason: Already received on ISR-882 against PO-1288.
+                      suggested_purchase_order_line_id: null
+                      annotation_prefill: true
+                      po_line: null
+                      suggested_po_line: null
+                      applied: null
+                      already_received:
+                        extraction_id: 42
+                        receipt_id: 882
+                        purchase_order_number: PO-1288
+                        quantity: 22
+                    candidate_purchase_orders:
+                    - id: 1288
+                      po_number: PO-1288
+                      supplier_name: Acme Supply Co.
+                      status: open
+                      overlap_count: 2
+                    - id: 1302
+                      po_number: PO-1302
+                      supplier_name: Acme Supply Co.
+                      status: open
+                      overlap_count: 1
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse:
+                      id: 3
+                      name: Main Warehouse
+                      is_bin_tracked: false
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+                      lock_date: '2026-09-30'
+                    apply_audit: null
+                    parent:
+                      id: 42
+                      slip_number: PS-10442
+                      purchase_order_number: PO-1288
+                      receipt_id: 882
+                    continuations: []
+                    unreceived_lines_count: 1
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Create the receipt for this slip first, then receive its
+                    remaining lines against another purchase order.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-continue
+  /api/supplier-packing-slips/ocr/{extraction}/supplier:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Set Packing Slip Supplier
+      description: 'Set the slip''s supplier (emailed slips also remember the sender
+        for next time) and re-resolve products with that supplier''s SKU mappings.
+        Returns the updated extraction. Setting it to the purchase order''s supplier
+        clears `supplier_mismatch`. When the supplier actually changes, the change
+        is recorded in the activity log of the slip''s purchase order (event `packing_slip_supplier_changed`).
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                supplier_id:
+                  type: integer
+              example:
+                supplier_id: 12
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: number
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          slip_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          total_quantity:
+                            type: object
+                            properties:
+                              value:
+                                type: integer
+                              confidence:
+                                type: number
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      purchase_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          po_number:
+                            type: string
+                          status:
+                            type: string
+                          warehouse_id:
+                            type: integer
+                          warehouse_name:
+                            type: string
+                          supplier_id:
+                            type: integer
+                          supplier_name:
+                            type: string
+                          lines_count:
+                            type: integer
+                          receipts_count:
+                            type: integer
+                      supplier_matches_slip_name:
+                        type: boolean
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            description:
+                              type: string
+                            product_code:
+                              type: string
+                            slip_qty:
+                              type: integer
+                            annotated_qty:
+                              type: integer
+                            annotation_raw:
+                              type: string
+                            annotation_confidence:
+                              type: number
+                            has_unparsed_annotation:
+                              type: boolean
+                            is_handwritten:
+                              type: boolean
+                            page:
+                              type: integer
+                            bbox:
+                              type: string
+                              nullable: true
+                            purchase_order_line_id:
+                              type: integer
+                            match_status:
+                              type: string
+                            confidence:
+                              type: number
+                            unmatched_reason:
+                              type: string
+                              nullable: true
+                            suggested_purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            annotation_prefill:
+                              type: boolean
+                            po_line:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                product_name:
+                                  type: string
+                                quantity:
+                                  type: integer
+                                received_quantity:
+                                  type: integer
+                                remaining_quantity:
+                                  type: integer
+                                is_lot_tracked:
+                                  type: boolean
+                            suggested_po_line:
+                              type: string
+                              nullable: true
+                      candidate_purchase_orders:
+                        type: array
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          is_bin_tracked:
+                            type: boolean
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                example:
+                  data:
+                    id: 42
+                    status: pending_review
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: true
+                    confidence_score: 0.91
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number:
+                        value: PS-10442
+                        confidence: 0.97
+                      slip_date:
+                        value: '2026-10-20'
+                        confidence: 0.95
+                      supplier_name:
+                        value: Acme Supply Co.
+                        confidence: 0.93
+                      po_number:
+                        value: PO-1288
+                        confidence: 0.9
+                      ship_to: null
+                      carrier:
+                        value: UPS
+                        confidence: 0.88
+                      total_quantity:
+                        value: 36
+                        confidence: 0.8
+                    supplier:
+                      id: 12
+                      name: Acme Supply Co.
+                    purchase_order:
+                      id: 1288
+                      po_number: PO-1288
+                      status: open
+                      warehouse_id: 3
+                      warehouse_name: Main Warehouse
+                      supplier_id: 12
+                      supplier_name: Acme Supply Co.
+                      lines_count: 2
+                      receipts_count: 1
+                    supplier_matches_slip_name: true
+                    supplier_mismatch: false
+                    lines:
+                    - description: Red widget
+                      product_code: WIDGET-RED
+                      slip_qty: 24
+                      annotated_qty: 22
+                      annotation_raw: '22'
+                      annotation_confidence: 0.91
+                      has_unparsed_annotation: false
+                      is_handwritten: true
+                      page: 1
+                      bbox: null
+                      purchase_order_line_id: 5501
+                      match_status: matched
+                      confidence: 0.98
+                      unmatched_reason: null
+                      suggested_purchase_order_line_id: null
+                      annotation_prefill: true
+                      po_line:
+                        id: 5501
+                        sku: WIDGET-RED
+                        product_name: Red widget
+                        quantity: 24
+                        received_quantity: 0
+                        remaining_quantity: 24
+                        is_lot_tracked: false
+                      suggested_po_line: null
+                    candidate_purchase_orders: []
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse:
+                      id: 3
+                      name: Main Warehouse
+                      is_bin_tracked: false
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      supplier_id:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Select a supplier.
+                  errors:
+                    supplier_id:
+                    - Select a supplier.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-supplier
+  /api/supplier-packing-slips/ocr/{extraction}/create-receipt:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Create Receipt from Packing Slip
+      description: 'Receive the reviewed slip quantities against the purchase order
+        and file the slip document on the new receipt as a `packing_slip` attachment,
+        then confirm the extraction. Requires the purchase-order receive permission.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `received_at` is a date-time in the account timezone; it is stored in UTC.
+
+        - Lines with quantity 0 or `ignored: true` are left out of the receipt.
+
+        - Quantities above a line''s remaining quantity need `allow_over_receipt:
+        true`, otherwise 422 `over_receipt`.
+
+        - If goods were received on the PO after the reviewer loaded the slip (send
+        `expected_remaining_quantity` per line to make this exact), the request fails
+        with 422 `quantities_changed` and the fresh remaining quantity per line.
+
+        - `received_at` must be the date the goods arrived. A date on or before the
+        accounting lock date returns 422 `received_at_locked` and nothing is received.
+
+        - Send `slip_line_index` (zero-based) on each line so the final quantity and
+        its `source` are recorded against the slip line it came from. Without it,
+        each line is paired with the first slip line matched to that purchase order
+        line.
+
+        - A slip line already received through another part of the same slip (see
+        Continue Packing Slip Against Another Purchase Order) returns 422 `line_already_received`.
+
+        - On success the extraction keeps the audit: each slip line gets `applied`
+        (`purchase_order_line_id`, `quantity`, `source`, `receipt_id`, `purchase_order_number`)
+        and the extraction gets `apply_audit` (`mode`, `allow_over_receipt`, `over_received`,
+        `source_counts`, `user_name`, `applied_at`, `receipt_ids`).
+
+        - A slip that is not pending review returns 409 with the receipt it was confirmed
+        against.
+
+
+        A receive can produce more than one receipt when the PO lines are planned
+        on inbound shipments; `receipt_ids` lists them all and the slip is filed on
+        each.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                purchase_order_id:
+                  type: integer
+                received_at:
+                  type: string
+                warehouse_id:
+                  type: integer
+                notes:
+                  type: string
+                mode:
+                  type: string
+                allow_over_receipt:
+                  type: boolean
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      purchase_order_line_id:
+                        type: integer
+                      quantity:
+                        type: integer
+                      source:
+                        type: string
+                      ignored:
+                        type: boolean
+                      expected_remaining_quantity:
+                        type: integer
+                      slip_line_index:
+                        type: integer
+              example:
+                purchase_order_id: 1288
+                received_at: '2026-10-20 09:30:00'
+                warehouse_id: 3
+                notes: Created from packing slip PS-10442
+                mode: modified
+                allow_over_receipt: false
+                lines:
+                - purchase_order_line_id: 5501
+                  quantity: 22
+                  source: annotated_qty
+                  ignored: false
+                  expected_remaining_quantity: 24
+                  slip_line_index: 0
+                - purchase_order_line_id: 5502
+                  quantity: 0
+                  source: annotated_qty
+                  ignored: false
+                  expected_remaining_quantity: 12
+                  slip_line_index: 1
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '201':
+          description: Created
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  receipt:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      received_at:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      lines_count:
+                        type: integer
+                      units:
+                        type: integer
+                  receipt_ids:
+                    type: array
+                    items:
+                      type: integer
+                  extraction_status:
+                    type: string
+                  next_pending_id:
+                    type: integer
+                example:
+                  receipt:
+                    id: 882
+                    received_at: '2026-10-20T13:30:00.000000Z'
+                    warehouse_id: 3
+                    lines_count: 1
+                    units: 22
+                  receipt_ids:
+                  - 882
+                  extraction_status: confirmed
+                  next_pending_id: 43
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                  receipt_id:
+                    type: integer
+                example:
+                  message: This packing slip was already processed.
+                  code: already_processed
+                  receipt_id: 881
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: Over receipt
+                  value:
+                    message: Some quantities exceed what is still open on the purchase
+                      order. Lower them or allow over-receipt.
+                    code: over_receipt
+                    lines:
+                    - purchase_order_line_id: 5501
+                      quantity: 26
+                      remaining_quantity: 24
+                example-1:
+                  summary: Quantities changed
+                  value:
+                    message: Quantities changed since this slip was scanned — another
+                      receipt was recorded against this purchase order. Review the
+                      updated remaining quantities and try again.
+                    code: quantities_changed
+                    lines:
+                    - purchase_order_line_id: 5501
+                      remaining_quantity: 18
+                example-2:
+                  summary: Received at in a locked period
+                  value:
+                    message: Received at Oct 20, 2026 is in a locked accounting period
+                      (books are locked through Oct 31, 2026). Pick the date the goods
+                      actually arrived, after Oct 31, 2026, or ask your accountant
+                      to reopen the period.
+                    code: received_at_locked
+                example-3:
+                  summary: Line already received
+                  value:
+                    message: Line 1 of this slip was already received on ISR-882 against
+                      PO-1288, so it cannot be received again.
+                    code: line_already_received
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-create-receipt
+  /api/supplier-packing-slips/ocr/{extraction}/attach-to-receipt:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Attach Packing Slip to Receipt
+      description: 'File the slip document on an existing receipt of the slip''s purchase
+        order without changing any quantities, then confirm the extraction. Requires
+        the purchase-order receive permission.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Errors: 422 `purchase_order_required` (no PO resolved), 422 `receipt_not_on_purchase_order`,
+        422 `duplicate_attachment` (the same document is already filed on that receipt),
+        409 when the slip is not pending review.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                inbound_shipment_receipt_id:
+                  type: integer
+              example:
+                inbound_shipment_receipt_id: 881
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  receipt:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      received_at:
+                        type: string
+                  extraction_status:
+                    type: string
+                  next_pending_id:
+                    type: integer
+                example:
+                  receipt:
+                    id: 881
+                    received_at: '2026-10-20T15:00:00.000000Z'
+                  extraction_status: confirmed
+                  next_pending_id: 43
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                  receipt_id:
+                    type: integer
+                example:
+                  message: This packing slip is already attached to that receipt.
+                  code: duplicate_attachment
+                  receipt_id: 881
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-attach-to-receipt
+  /api/supplier-packing-slips/ocr/{extraction}/force-continue:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Continue Duplicate Packing Slip
+      description: 'Move a slip flagged as a possible duplicate (`duplicate_detected`)
+        to review. Later rescans no longer re-flag it. 422 for any other status.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content: {}
+      parameters:
+      - name: extraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: Packing slip extraction ID
+        example: '{{packing_slip_extraction_id}}'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      reopened_from_receipt_id:
+                        type: string
+                        nullable: true
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      page_count:
+                        type: integer
+                      source:
+                        type: string
+                      source_email_from:
+                        type: string
+                      source_email_subject:
+                        type: string
+                      created_at:
+                        type: string
+                      error_message:
+                        type: string
+                        nullable: true
+                      ocr_engine:
+                        type: string
+                      ocr_model:
+                        type: string
+                      has_handwritten_annotations:
+                        type: boolean
+                      confidence_score:
+                        type: number
+                      low_quality:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                      document_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          slip_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          slip_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          ship_to:
+                            type: string
+                            nullable: true
+                          carrier:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          total_quantity:
+                            type: object
+                            properties:
+                              value:
+                                type: integer
+                              confidence:
+                                type: number
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      purchase_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          po_number:
+                            type: string
+                          status:
+                            type: string
+                          warehouse_id:
+                            type: integer
+                          warehouse_name:
+                            type: string
+                          supplier_id:
+                            type: integer
+                          supplier_name:
+                            type: string
+                          lines_count:
+                            type: integer
+                          receipts_count:
+                            type: integer
+                      supplier_matches_slip_name:
+                        type: boolean
+                      supplier_mismatch:
+                        type: boolean
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            description:
+                              type: string
+                            product_code:
+                              type: string
+                            slip_qty:
+                              type: integer
+                            annotated_qty:
+                              type: integer
+                            annotation_raw:
+                              type: string
+                            annotation_confidence:
+                              type: number
+                            has_unparsed_annotation:
+                              type: boolean
+                            is_handwritten:
+                              type: boolean
+                            page:
+                              type: integer
+                            bbox:
+                              type: string
+                              nullable: true
+                            purchase_order_line_id:
+                              type: integer
+                            match_status:
+                              type: string
+                            confidence:
+                              type: number
+                            unmatched_reason:
+                              type: string
+                              nullable: true
+                            suggested_purchase_order_line_id:
+                              type: string
+                              nullable: true
+                            annotation_prefill:
+                              type: boolean
+                            po_line:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                product_name:
+                                  type: string
+                                quantity:
+                                  type: integer
+                                received_quantity:
+                                  type: integer
+                                remaining_quantity:
+                                  type: integer
+                                is_lot_tracked:
+                                  type: boolean
+                            suggested_po_line:
+                              type: string
+                              nullable: true
+                      candidate_purchase_orders:
+                        type: array
+                      duplicate_of:
+                        type: string
+                        nullable: true
+                      inbound_shipment_receipt:
+                        type: string
+                        nullable: true
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          is_bin_tracked:
+                            type: boolean
+                      settings:
+                        type: object
+                        properties:
+                          prefill_received_quantities:
+                            type: boolean
+                          handwriting_confidence_threshold:
+                            type: number
+                          confidence_threshold:
+                            type: number
+                example:
+                  data:
+                    id: 42
+                    status: pending_review
+                    reopened_from_receipt_id: null
+                    file_name: ps-10442.pdf
+                    mime_type: application/pdf
+                    page_count: 1
+                    source: email
+                    source_email_from: dispatch@acme-supply.example
+                    source_email_subject: Packing slip PS-10442
+                    created_at: '2026-10-21T14:02:11.000000Z'
+                    error_message: null
+                    ocr_engine: azure
+                    ocr_model: prebuilt-invoice
+                    has_handwritten_annotations: true
+                    confidence_score: 0.91
+                    low_quality: false
+                    tracked_job_log_id: 9312
+                    document_url: /api/supplier-packing-slips/ocr/42/pdf
+                    header:
+                      slip_number:
+                        value: PS-10442
+                        confidence: 0.97
+                      slip_date:
+                        value: '2026-10-20'
+                        confidence: 0.95
+                      supplier_name:
+                        value: Acme Supply Co.
+                        confidence: 0.93
+                      po_number:
+                        value: PO-1288
+                        confidence: 0.9
+                      ship_to: null
+                      carrier:
+                        value: UPS
+                        confidence: 0.88
+                      total_quantity:
+                        value: 36
+                        confidence: 0.8
+                    supplier:
+                      id: 12
+                      name: Acme Supply Co.
+                    purchase_order:
+                      id: 1288
+                      po_number: PO-1288
+                      status: open
+                      warehouse_id: 3
+                      warehouse_name: Main Warehouse
+                      supplier_id: 12
+                      supplier_name: Acme Supply Co.
+                      lines_count: 2
+                      receipts_count: 1
+                    supplier_matches_slip_name: true
+                    supplier_mismatch: false
+                    lines:
+                    - description: Red widget
+                      product_code: WIDGET-RED
+                      slip_qty: 24
+                      annotated_qty: 22
+                      annotation_raw: '22'
+                      annotation_confidence: 0.91
+                      has_unparsed_annotation: false
+                      is_handwritten: true
+                      page: 1
+                      bbox: null
+                      purchase_order_line_id: 5501
+                      match_status: matched
+                      confidence: 0.98
+                      unmatched_reason: null
+                      suggested_purchase_order_line_id: null
+                      annotation_prefill: true
+                      po_line:
+                        id: 5501
+                        sku: WIDGET-RED
+                        product_name: Red widget
+                        quantity: 24
+                        received_quantity: 0
+                        remaining_quantity: 24
+                        is_lot_tracked: false
+                      suggested_po_line: null
+                    candidate_purchase_orders: []
+                    duplicate_of: null
+                    inbound_shipment_receipt: null
+                    warehouse:
+                      id: 3
+                      name: Main Warehouse
+                      is_bin_tracked: false
+                    settings:
+                      prefill_received_quantities: true
+                      handwriting_confidence_threshold: 0.7
+                      confidence_threshold: 0.85
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Only slips flagged as duplicates can be continued.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-supplier-packing-slips-ocr-extraction-force-continue
+  /api/supplier-packing-slips/ocr-settings:
+    get:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Get Packing Slip OCR Settings
+      description: 'Get packing slip OCR settings.
+
+
+        :::info[Required scope: `settings:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `engines` lists every engine with its default model (`default_model`, null
+        for Azure), the AI provider whose key it uses (`ai_provider`: anthropic, openai
+        or google; null for Azure) and whether that key is saved in the AI Assistant
+        settings (`has_api_key`). Keys are never returned.
+
+        - `byok_model` is an optional model override and `byok_model_engine` names
+        the engine it was saved for; it is only used with that engine.
+
+        - `vision_engines_unavailable_reason`: why the Claude, OpenAI and Gemini engines
+        can''t read slips in this workspace right now (the workspace AI switch is
+        off, or AI access to purchasing data is), or null when they can. Azure never
+        depends on it.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      prefill_received_quantities:
+                        type: boolean
+                      confidence_threshold:
+                        type: number
+                      handwriting_confidence_threshold:
+                        type: number
+                      ocr_engine:
+                        type: string
+                      byok_model:
+                        type: string
+                      byok_model_engine:
+                        type: string
+                      vision_engines_unavailable_reason:
+                        type: string
+                        nullable: true
+                      engines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                            requires_api_key:
+                              type: boolean
+                            ai_provider:
+                              type: string
+                              nullable: true
+                            ai_provider_label:
+                              type: string
+                              nullable: true
+                            has_api_key:
+                              type: boolean
+                            default_model:
+                              type: string
+                              nullable: true
+                example:
+                  data:
+                    enabled: true
+                    prefill_received_quantities: true
+                    confidence_threshold: 0.85
+                    handwriting_confidence_threshold: 0.7
+                    ocr_engine: claude
+                    byok_model: claude-opus-4-8
+                    byok_model_engine: claude
+                    vision_engines_unavailable_reason: null
+                    engines:
+                    - value: azure
+                      label: Azure Document Intelligence
+                      requires_api_key: false
+                      ai_provider: null
+                      ai_provider_label: null
+                      has_api_key: false
+                      default_model: null
+                    - value: claude
+                      label: Claude (Anthropic)
+                      requires_api_key: true
+                      ai_provider: anthropic
+                      ai_provider_label: Anthropic
+                      has_api_key: true
+                      default_model: claude-opus-5-5
+                    - value: openai
+                      label: OpenAI
+                      requires_api_key: true
+                      ai_provider: openai
+                      ai_provider_label: OpenAI
+                      has_api_key: false
+                      default_model: gpt-5.5
+                    - value: gemini
+                      label: Gemini (Google)
+                      requires_api_key: true
+                      ai_provider: google
+                      ai_provider_label: Google
+                      has_api_key: true
+                      default_model: gemini-pro-latest
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: settings:read
+      operationId: get-api-supplier-packing-slips-ocr-settings
+    put:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Update Packing Slip OCR Settings
+      description: 'Partially update packing slip OCR settings. Every field is optional.
+
+
+        :::info[Required scope: `settings:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `ocr_engine`: azure, claude, openai or gemini. Switching to an engine other
+        than azure needs that provider''s key saved in the AI Assistant settings (Claude
+        → Anthropic, OpenAI → OpenAI, Gemini → Google); otherwise 422 on `ocr_engine`.
+        An Anthropic key is never used for OpenAI or Gemini.
+
+        - Other fields still save while the current engine''s key is missing.
+
+        - `byok_model` overrides the engine''s default model (see `engines[].default_model`)
+        and is tied to the engine selected after the update; send null to clear it.
+
+        - Thresholds are 0–1.
+
+        - While `vision_engines_unavailable_reason` is set, switching `ocr_engine`
+        to claude, openai or gemini returns 422 on `ocr_engine` with that reason,
+        even when the provider''s key is saved. Switching to azure and every other
+        setting still save.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                prefill_received_quantities:
+                  type: boolean
+                confidence_threshold:
+                  type: number
+                handwriting_confidence_threshold:
+                  type: number
+                ocr_engine:
+                  type: string
+                byok_model:
+                  type: string
+              example:
+                enabled: true
+                prefill_received_quantities: true
+                confidence_threshold: 0.85
+                handwriting_confidence_threshold: 0.7
+                ocr_engine: claude
+                byok_model: claude-opus-4-8
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      prefill_received_quantities:
+                        type: boolean
+                      confidence_threshold:
+                        type: number
+                      handwriting_confidence_threshold:
+                        type: number
+                      ocr_engine:
+                        type: string
+                      byok_model:
+                        type: string
+                      byok_model_engine:
+                        type: string
+                      vision_engines_unavailable_reason:
+                        type: string
+                        nullable: true
+                      engines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                            requires_api_key:
+                              type: boolean
+                            ai_provider:
+                              type: string
+                              nullable: true
+                            ai_provider_label:
+                              type: string
+                              nullable: true
+                            has_api_key:
+                              type: boolean
+                            default_model:
+                              type: string
+                              nullable: true
+                example:
+                  message: Packing slip OCR settings updated.
+                  data:
+                    enabled: true
+                    prefill_received_quantities: true
+                    confidence_threshold: 0.85
+                    handwriting_confidence_threshold: 0.7
+                    ocr_engine: claude
+                    byok_model: claude-opus-4-8
+                    byok_model_engine: claude
+                    vision_engines_unavailable_reason: null
+                    engines:
+                    - value: azure
+                      label: Azure Document Intelligence
+                      requires_api_key: false
+                      ai_provider: null
+                      ai_provider_label: null
+                      has_api_key: false
+                      default_model: null
+                    - value: claude
+                      label: Claude (Anthropic)
+                      requires_api_key: true
+                      ai_provider: anthropic
+                      ai_provider_label: Anthropic
+                      has_api_key: true
+                      default_model: claude-opus-5-5
+                    - value: openai
+                      label: OpenAI
+                      requires_api_key: true
+                      ai_provider: openai
+                      ai_provider_label: OpenAI
+                      has_api_key: false
+                      default_model: gpt-5.5
+                    - value: gemini
+                      label: Gemini (Google)
+                      requires_api_key: true
+                      ai_provider: google
+                      ai_provider_label: Google
+                      has_api_key: true
+                      default_model: gemini-pro-latest
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: Key required
+                  value:
+                    message: Claude (Anthropic) uses your Anthropic API key from AI
+                      Assistant settings, and none is saved there. Add it in Settings
+                      → AI Assistant.
+                    errors:
+                      ocr_engine:
+                      - Claude (Anthropic) uses your Anthropic API key from AI Assistant
+                        settings, and none is saved there. Add it in Settings → AI
+                        Assistant.
+                example-1:
+                  summary: AI switched off
+                  value:
+                    message: AI is turned off for this workspace. An admin can turn
+                      it on in Settings → AI Assistant by adding an API key for the
+                      active provider.
+                    errors:
+                      ocr_engine:
+                      - AI is turned off for this workspace. An admin can turn it
+                        on in Settings → AI Assistant by adding an API key for the
+                        active provider.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: settings:write
+      operationId: put-api-supplier-packing-slips-ocr-settings
+  /api/supplier-packing-slips/ocr-settings/test-connection:
+    post:
+      tags:
+      - Supplier Packing Slip OCR
+      summary: Test Packing Slip OCR Connection
+      description: 'Run a small test extraction on the given engine (azure, claude,
+        openai or gemini). Vision-model engines use the provider''s key saved in the
+        AI Assistant settings. `byok_model` tries an unsaved model; when omitted,
+        the stored override is used only if it was saved for that engine. Always returns
+        200; check `ok`.
+
+
+        :::info[Required scope: `settings:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ocr_engine:
+                  type: string
+                byok_model:
+                  type: string
+              example:
+                ocr_engine: claude
+                byok_model: claude-opus-4-8
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: OK
+                  value:
+                    ok: true
+                    engine: claude
+                    model: claude-opus-4-8
+                    latency_ms: 1840
+                    message: Connected.
+                example-1:
+                  summary: Failed
+                  value:
+                    ok: false
+                    engine: claude
+                    model: claude-opus-4-8
+                    latency_ms: 310
+                    message: Invalid API key.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: settings:write
+      operationId: post-api-supplier-packing-slips-ocr-settings-test-connection
   /api/freight/shipments:
     get:
       tags:
@@ -1560597,6 +1564507,7 @@ x-tagGroups:
   - POS / Register
   - Pick Lists
   - Packing
+  - Supplier Packing Slip OCR
   - Freight
   - Inbound Freight Coverage
   - Inbound Freight
