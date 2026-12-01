@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-01
-description: This release includes 15 additions, 1 change.
+description: This release includes 34 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-01
 ---
 
-This release includes 15 additions, 1 change.
+This release includes 34 additions, 1 change.
 
 <!-- truncate -->
 
@@ -26,6 +26,9 @@ This release includes 15 additions, 1 change.
 - `GET /api/advertising/stock-suppliers` — List Always-In-Stock Suppliers
 - `PUT /api/advertising/suppliers/{supplier}/ignore-stock` — Update Supplier Ignore Stock
 
+### Inventory Debt
+- `GET /api/inventory/debt/used-before-receipt` — List Stock Used Before Receipt for a Document
+
 ### Ledger (Accounting v2)
 - `GET /api/ledger/accounts/roles` — List Account Roles
 - `GET /api/ledger/provider-activity-copy` — Get Provider Activity Copy Status
@@ -33,6 +36,28 @@ This release includes 15 additions, 1 change.
 - `POST /api/ledger/provider-activity-copy/enable` — Enable Provider Activity Copy
 - `POST /api/ledger/provider-activity-copy/preview` — Preview Provider Activity Copy
 - `POST /api/ledger/provider-activity-copy/{activity}/release` — Release Held Provider Journal
+
+### Lot Compliance
+- `GET /api/v2/coa-shares` — List Public COA Pages
+- `DELETE /api/v2/coa-shares/{lotCoaShare}` — Revoke Public COA Page
+- `GET /api/v2/compliance-documents/awaiting-coa` — List Lots Awaiting COA
+- `GET /api/v2/compliance-documents/awaiting-coa/summary` — Get Awaiting COA Summary
+- `POST /api/v2/fifo-layers/{fifoLayer}/coa-hold/release` — Release Lot Without COA
+- `DELETE /api/v2/fifo-layers/{fifoLayer}/coa-share` — Revoke Lot Public COA Page
+- `GET /api/v2/fifo-layers/{fifoLayer}/coa-share` — Get Lot Public COA Page
+- `POST /api/v2/fifo-layers/{fifoLayer}/coa-share` — Share Lot Public COA Page
+- `GET /api/v2/fifo-layers/{fifoLayer}/coa-share/qr.png` — Download Lot Public COA Page QR Code (PNG)
+- `GET /api/v2/fifo-layers/{fifoLayer}/coa-share/qr.svg` — Download Lot Public COA Page QR Code (SVG)
+- `POST /api/v2/fifo-layers/{fifoLayer}/coa-share/replace-link` — Replace Lot Public COA Page Link
+- `PATCH /api/v2/fifo-layers/{fifoLayer}/documents/{document}/public` — Set Lot Document Public
+- `GET /api/v2/products/{product}/quality-settings` — Get Product Quality Settings
+- `PUT /api/v2/products/{product}/quality-settings` — Update Product Quality Settings
+- `GET /api/v2/settings/coa-sharing` — Get Public COA Page Settings
+- `PUT /api/v2/settings/coa-sharing` — Update Public COA Page Settings
+
+### Planning
+- `GET /api/advertising/anomalies/settings` — Get Anomaly Settings
+- `PUT /api/advertising/anomalies/settings` — Update Anomaly Settings
 
 ### Shipfusion
 - `GET /api/shipfusion/integration-instances/{integration_instance}/activity-log` — Get Activity Log
