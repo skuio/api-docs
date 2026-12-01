@@ -109571,6 +109571,13 @@ paths:
         portal, e.g. Target Plus); null otherwise.
 
 
+        **Auction fields** (channels whose listings can be auctions, such as eBay):
+        `listing_format` (`auction` or `fixed_price`), `ends_at` (when a live auction
+        ends, ISO 8601 UTC) and `archive_label` (the wording for ending this listing,
+        e.g. `End auction`). All three are null for other channels. An auction''s
+        `quantity` is at most 1: eBay holds one unit whatever the stock.
+
+
         **channel_links**: where the listing opens on its channel. `admin_url` is
         the channel''s own admin page (Shopify admin, Seller Central, WooCommerce
         admin, BigCommerce control panel, eBay, Walmart Seller Center, TikTok Seller
@@ -109626,6 +109633,15 @@ paths:
                         remote_status_checked_at:
                           type: string
                         channel_unlist_unsupported_reason:
+                          type: string
+                          nullable: true
+                        listing_format:
+                          type: string
+                          nullable: true
+                        ends_at:
+                          type: string
+                          nullable: true
+                        archive_label:
                           type: string
                           nullable: true
                         doc_amazon_offer_count:
@@ -109685,6 +109701,9 @@ paths:
                       Date has passed.
                     remote_status_checked_at: '2026-09-16T00:00:52+00:00'
                     channel_unlist_unsupported_reason: null
+                    listing_format: null
+                    ends_at: null
+                    archive_label: null
                     doc_amazon_offer_count: 7
                     doc_amazon_offer_count_capped: false
                     doc_amazon_prime_offer_count: 5
@@ -231213,12 +231232,21 @@ paths:
 
         Fields:
 
-        - counts: listings per move status (every status present, 0 when none): pending
-        (queued), needs_alias (shares a SKU; gets its own SKU before moving), needs_sku
-        (no SKU on eBay; gets one before moving), not_linked_no_sku (no SKU and not
-        linked to a product; the seller must act), converts_on_relist (auctions; move
-        when they relist), migrated, failed (eBay refused; see each listing''s migration_reason
-        and migration_fix).
+        - counts: listings per move status (every status present, 0 when none), including
+        the preview below: pending (queued), needs_alias (shares a SKU; gets its own
+        SKU before moving), needs_sku (no SKU on eBay; gets one before moving), not_linked_no_sku
+        (no SKU and not linked to a product; the seller must act), converts_on_relist
+        (auctions; move when they relist), migrated, failed (eBay refused; see each
+        listing''s migration_reason and migration_fix).
+
+        - previewed: how many of counts are a read-only preview of active Trading
+        listings no move has sorted yet (sorted exactly as the next move would sort
+        them; all of them before a store''s first move). Nothing is written and eBay
+        is not called for the preview.
+
+        - unsettled: active Trading listings whose status SKU.io has not read from
+        eBay yet; the next move reads them first, then sorts them. They are not in
+        counts.
 
         - trading_remaining: active listings still on the Trading API.
 
@@ -231274,6 +231302,10 @@ paths:
                             type: integer
                           failed:
                             type: integer
+                      previewed:
+                        type: integer
+                      unsettled:
+                        type: integer
                       trading_remaining:
                         type: integer
                       ended_recently_linked:
@@ -231297,6 +231329,8 @@ paths:
                       converts_on_relist: 612
                       migrated: 2104
                       failed: 7
+                    previewed: 3
+                    unsettled: 0
                     trading_remaining: 657
                     ended_recently_linked: 41
                     bridge_remaining: 698
@@ -236247,8 +236281,9 @@ paths:
 
 
         Returns 403 if the product doesn''t belong to the given integration instance,
-        404 if eBay reports the listing no longer exists, and 500 if eBay''s API call
-        fails (e.g. credentials not configured).
+        404 if eBay reports the listing no longer exists, 429 if eBay is limiting
+        the store''s API calls right now (try again in a few minutes), and 500 if
+        eBay''s API call fails (e.g. credentials not configured).
 
 
         Authentication: Requires Bearer token.'
@@ -532786,7 +532821,13 @@ paths:
         :::
 
 
-        Requires Bearer token.'
+        Requires Bearer token.
+
+
+        `region` is the market of the connected TikTok shop, `authorization_region`
+        the market the seller authorized SKU.io for, and `partner_app` which SKU.io
+        TikTok Shop app the connection uses: `us` (United States and Mexico cross-border)
+        or `global` (every other market).'
       parameters:
       - name: integration_instance_id
         in: path
@@ -532822,6 +532863,12 @@ paths:
                         type: string
                       seller_name:
                         type: string
+                      region:
+                        type: string
+                      authorization_region:
+                        type: string
+                      partner_app:
+                        type: string
                       has_access_token:
                         type: boolean
                       access_token_expires_at:
@@ -532845,6 +532892,9 @@ paths:
                     environment: production
                     open_id: '7211223344556677'
                     seller_name: Acme Co.
+                    region: SG
+                    authorization_region: SG
+                    partner_app: global
                     has_access_token: true
                     access_token_expires_at: '2026-05-26T10:00:00+00:00'
                     refresh_token_expires_at: '2027-04-26T10:00:00+00:00'
@@ -532954,6 +533004,12 @@ paths:
                         type: string
                       seller_name:
                         type: string
+                      region:
+                        type: string
+                      authorization_region:
+                        type: string
+                      partner_app:
+                        type: string
                       has_access_token:
                         type: boolean
                       access_token_expires_at:
@@ -532982,6 +533038,9 @@ paths:
                     environment: production
                     open_id: '7211223344556677'
                     seller_name: Acme Co.
+                    region: SG
+                    authorization_region: SG
+                    partner_app: global
                     has_access_token: true
                     access_token_expires_at: '2026-05-26T10:00:00+00:00'
                     refresh_token_expires_at: '2027-04-26T10:00:00+00:00'
@@ -1336918,7 +1336977,13 @@ paths:
         order is open and unsubmitted (whatever its warehouse''s Auto Dispatch is
         set to), and nothing else holds the order back — it is waiting only for someone
         to submit it. For such an order `waiting_on_auto_dispatch` is `false`. It
-        is evaluated only by this list endpoint.'
+        is evaluated only by this list endpoint.
+
+
+        `submitted_via` says who handed the fulfillment order to its provider: `user`
+        (named in `submitted_by`), `routing` (fulfillment routing / auto-dispatch)
+        or `automatic` (another automatic process). Both are null before submission
+        and on orders submitted before this was recorded.'
       parameters:
       - name: salesOrder
         in: path
@@ -1336978,6 +1337043,12 @@ paths:
                           type: string
                           nullable: true
                         submitted_at:
+                          type: string
+                          nullable: true
+                        submitted_via:
+                          type: string
+                          nullable: true
+                        submitted_by:
                           type: string
                           nullable: true
                         accepted_at:
@@ -1337183,6 +1337254,8 @@ paths:
                     sps_warehouse_order: null
                     provider_order_link: null
                     submitted_at: null
+                    submitted_via: null
+                    submitted_by: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1337297,6 +1337370,10 @@ paths:
                       link_id: 101
                       link_route: /integrations/shipfusion/4/orders/101
                     submitted_at: '2026-05-26T09:45:00+00:00'
+                    submitted_via: user
+                    submitted_by:
+                      id: 12
+                      name: Jane Rivera
                     accepted_at: '2026-05-26T09:46:00+00:00'
                     closed_at: null
                     cancelled_at: null
@@ -1337564,7 +1337641,13 @@ paths:
         — it is open, ships from your own warehouse (manual), and a label account
         (EasyPost, Shippo, ShipStation, Starshipit, ShipRush, Shiptheory, Shippit)
         is connected or its Walmart / Amazon store offers its own labels. A cheap
-        check; the rate request runs the full one.'
+        check; the rate request runs the full one.
+
+
+        `submitted_via` says who handed the fulfillment order to its provider: `user`
+        (named in `submitted_by`), `routing` (fulfillment routing / auto-dispatch)
+        or `automatic` (another automatic process). Both are null before submission
+        and on orders submitted before this was recorded.'
       parameters:
       - name: fulfillmentOrder
         in: path
@@ -1337616,6 +1337699,10 @@ paths:
                         link_id: 92532
                         link_route: /integrations/shipstation/4/orders/92532
                       submitted_at: '2026-06-13T14:22:05.000000Z'
+                      submitted_via: user
+                      submitted_by:
+                        id: 12
+                        name: Jane Rivera
                       accepted_at: '2026-06-13T14:22:09.000000Z'
                       closed_at: null
                       cancelled_at: null
@@ -1337791,6 +1337878,10 @@ paths:
                           occurred_at: '2026-09-24T15:02:14+00:00'
                           is_exception: false
                       submitted_at: '2026-09-24T15:02:11.000000Z'
+                      submitted_via: user
+                      submitted_by:
+                        id: 12
+                        name: Jane Rivera
                       accepted_at: '2026-09-24T15:02:14.000000Z'
                       closed_at: null
                       cancelled_at: null
@@ -1337889,6 +1337980,10 @@ paths:
                       pinnacle_delivery_type: null
                       provider_order_link: null
                       submitted_at: '2026-06-13T14:22:05.000000Z'
+                      submitted_via: user
+                      submitted_by:
+                        id: 12
+                        name: Jane Rivera
                       accepted_at: '2026-06-13T14:22:09.000000Z'
                       closed_at: null
                       cancelled_at: null
@@ -1338150,6 +1338245,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1338220,6 +1338318,7 @@ paths:
                     external_type: null
                     integration_instance_id: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1338414,6 +1338513,9 @@ paths:
                         submitted_at:
                           type: string
                           nullable: true
+                        submitted_via:
+                          type: string
+                          nullable: true
                         accepted_at:
                           type: string
                           nullable: true
@@ -1338512,6 +1338614,7 @@ paths:
                     requested_ship_date: null
                     requested_metadata: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1338923,6 +1339026,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1338993,6 +1339099,7 @@ paths:
                     external_type: null
                     integration_instance_id: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1339264,6 +1339371,8 @@ paths:
                         nullable: true
                       submitted_at:
                         type: string
+                      submitted_via:
+                        type: string
                       accepted_at:
                         type: string
                         nullable: true
@@ -1339338,6 +1339447,7 @@ paths:
                     effective_fulfillment_provider: manual
                     effective_integration_instance_name: null
                     submitted_at: '2026-05-26T10:20:00+00:00'
+                    submitted_via: user
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1339554,6 +1339664,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1339622,6 +1339735,7 @@ paths:
                     external_type: null
                     integration_instance_id: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: '2026-05-26T10:25:00+00:00'
@@ -1340153,6 +1340267,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1340239,6 +1340356,7 @@ paths:
                     requested_ship_date: null
                     requested_metadata: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1340431,6 +1340549,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1340510,6 +1340631,7 @@ paths:
                     external_type: null
                     integration_instance_id: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1340694,6 +1340816,8 @@ paths:
                         nullable: true
                       submitted_at:
                         type: string
+                      submitted_via:
+                        type: string
                       accepted_at:
                         type: string
                         nullable: true
@@ -1340772,6 +1340896,7 @@ paths:
                     external_type: null
                     integration_instance_id: null
                     submitted_at: '2026-05-26T10:20:00+00:00'
+                    submitted_via: user
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1341810,6 +1341935,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1341906,6 +1342034,7 @@ paths:
                       signature_required: true
                       notes: Combined into a single shipment
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1342418,6 +1342547,7 @@ paths:
                       notes: Leave at the side door.
                     next_fulfillment_sequence: 1
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1342477,6 +1342607,7 @@ paths:
                     requested_metadata: null
                     next_fulfillment_sequence: 1
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1342730,6 +1342861,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1342827,6 +1342961,7 @@ paths:
                       signature_required_source: operator
                     next_fulfillment_sequence: 1
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1345185,6 +1345320,9 @@ paths:
                         submitted_at:
                           type: string
                           nullable: true
+                        submitted_via:
+                          type: string
+                          nullable: true
                         accepted_at:
                           type: string
                           nullable: true
@@ -1345330,6 +1345468,7 @@ paths:
                     requested_metadata: null
                     next_fulfillment_sequence: 2
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1346857,6 +1346996,9 @@ paths:
                   submitted_at:
                     type: string
                     nullable: true
+                  submitted_via:
+                    type: string
+                    nullable: true
                   accepted_at:
                     type: string
                     nullable: true
@@ -1346954,6 +1347096,7 @@ paths:
                   effective_integration_instance_name: null
                   provider_order_link: null
                   submitted_at: null
+                  submitted_via: null
                   accepted_at: null
                   closed_at: null
                   cancelled_at: null
@@ -1347162,6 +1347305,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1347266,6 +1347412,7 @@ paths:
                     effective_integration_instance_name: null
                     provider_order_link: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1347462,6 +1347609,9 @@ paths:
                       submitted_at:
                         type: string
                         nullable: true
+                      submitted_via:
+                        type: string
+                        nullable: true
                       accepted_at:
                         type: string
                         nullable: true
@@ -1347566,6 +1347716,7 @@ paths:
                     effective_integration_instance_name: null
                     provider_order_link: null
                     submitted_at: null
+                    submitted_via: null
                     accepted_at: null
                     closed_at: null
                     cancelled_at: null
@@ -1349038,6 +1349189,8 @@ paths:
                     nullable: true
                   submitted_at:
                     type: string
+                  submitted_via:
+                    type: string
                 example:
                   id: 451
                   sales_order_id: 123
@@ -1349050,6 +1349203,7 @@ paths:
                   cutover_hold: null
                   duplicate_override: null
                   submitted_at: '2026-10-27T09:25:00+00:00'
+                  submitted_via: user
         '422':
           description: Unprocessable Content
           headers:
@@ -1349197,6 +1349351,8 @@ paths:
                         type: integer
                   submitted_at:
                     type: string
+                  submitted_via:
+                    type: string
                 example:
                   id: 451
                   sales_order_id: 123
@@ -1349213,6 +1349369,7 @@ paths:
                     reason: Replacement for a parcel lost in transit
                     provider_order_index_id: 88
                   submitted_at: '2026-10-27T09:25:00+00:00'
+                  submitted_via: user
         '422':
           description: Unprocessable Content
           headers:
