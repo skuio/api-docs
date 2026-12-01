@@ -460340,20 +460340,23 @@ paths:
         until the order''s ship day, so Shopify''s shipment notification email is
         sent on the ship day rather than when the label is printed; orders with no
         date, or a date that is today or already past, push immediately), returns
-        (return receipt sync), allow_negative_inventory, realtime_low_stock_threshold
-        (integer 0–100000, default 10): push low stock in real time — any inventory
-        change where the old or new available quantity is at or below this many units
-        is pushed to Shopify within seconds instead of on the every-minute sync; 0
-        turns it off (only sold-out and back-in-stock changes are pushed right away),
-        stock_raise_hold_minutes (integer 0–60, default 0 = off): after Shopify shows
-        a drop SKU.io cannot explain yet (usually a sale not imported), a push that
-        would raise that listing at that location waits this many minutes, at most
-        three times as long while the listing keeps selling; a drop of more than 10
-        units and more than 5% is treated as another system''s write and corrected
-        at once; pushes that lower stock never wait; 0 turns it off, availability_date_metafield
-        (boolean, default off): publish each mapped variant''s availability (back-in-stock)
-        date hourly to the sku_io.available_date (date) and sku_io.availability_status
-        variant metafields; available_date is removed when there is no date.
+        (return receipt sync; returns.default_return_warehouse_id (integer or null,
+        an active warehouse): the warehouse RMAs from this store''s returns and refunds
+        are received into; null uses the account''s default returns warehouse), allow_negative_inventory,
+        realtime_low_stock_threshold (integer 0–100000, default 10): push low stock
+        in real time — any inventory change where the old or new available quantity
+        is at or below this many units is pushed to Shopify within seconds instead
+        of on the every-minute sync; 0 turns it off (only sold-out and back-in-stock
+        changes are pushed right away), stock_raise_hold_minutes (integer 0–60, default
+        0 = off): after Shopify shows a drop SKU.io cannot explain yet (usually a
+        sale not imported), a push that would raise that listing at that location
+        waits this many minutes, at most three times as long while the listing keeps
+        selling; a drop of more than 10 units and more than 5% is treated as another
+        system''s write and corrected at once; pushes that lower stock never wait;
+        0 turns it off, availability_date_metafield (boolean, default off): publish
+        each mapped variant''s availability (back-in-stock) date hourly to the sku_io.available_date
+        (date) and sku_io.availability_status variant metafields; available_date is
+        removed when there is no date.
 
         - is_automatic_sync_enabled (boolean).
 
@@ -460523,6 +460526,11 @@ paths:
                           type: string
                         fallback_to_default_cost:
                           type: boolean
+                    returns:
+                      type: object
+                      properties:
+                        default_return_warehouse_id:
+                          type: integer
                     orders:
                       type: object
                       properties:
@@ -460574,6 +460582,8 @@ paths:
                   cost_sync:
                     cost_source: supplier_price
                     fallback_to_default_cost: true
+                  returns:
+                    default_return_warehouse_id: 127
                   orders:
                     hold_channel_fulfillment:
                       enabled: false
@@ -1165372,7 +1165382,12 @@ paths:
         `sales_order.purple_dot` (object or null): same shape as on the sales order;
         set when Purple Dot exported the order — `instance_id`, `reference` (pre-order
         reference), `payment_status` (Purple Dot''s), `preorder_id`, `preorder_url`
-        and the connection''s `refund_mode` (`ask`, `auto`, `off`).'
+        and the connection''s `refund_mode` (`ask`, `auto`, `off`).
+
+
+        `warehouse_locked_reason` (string or null): why the RMA''s warehouse can no
+        longer be changed (something has been received, or the RMA is closed or canceled);
+        null while it can still be changed with Update RMA.'
       parameters:
       - name: rma
         in: path
@@ -1165447,6 +1165462,9 @@ paths:
                             type: string
                       warehouse_id:
                         type: integer
+                      warehouse_locked_reason:
+                        type: string
+                        nullable: true
                       warehouse:
                         type: object
                         properties:
@@ -1165636,6 +1165654,7 @@ paths:
                       zip: '90210'
                       country: US
                     warehouse_id: 2
+                    warehouse_locked_reason: null
                     warehouse:
                       id: 2
                       name: Main Warehouse
@@ -1165748,7 +1165767,16 @@ paths:
 
 
         Only warehouse_id (optional) and notes (optional, max 1000 chars) can be updated
-        via this endpoint. Use the /approve, /shipping, etc. endpoints for status
+        via this endpoint.
+
+
+        warehouse_id must be an active (not archived) warehouse. It is where returned
+        stock is received, so it can only change while nothing has been received against
+        the RMA and the RMA is not closed or canceled; otherwise the request returns
+        422 with the reason. Get RMA returns the same reason in `warehouse_locked_reason`
+        (null while the warehouse can change). Once changed this way, a returns-app
+        sync (Loop) keeps your warehouse instead of routing the RMA to its mapped
+        destination warehouse. Use the /approve, /shipping, etc. endpoints for status
         transitions.
 
 
@@ -1165813,11 +1165841,30 @@ paths:
                     notes: Updated return notes — item is scratched, not broken
                     updated_at: '2024-01-20T11:00:00.000000Z'
                   message: RMA updated successfully
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status:
+                    type: string
+                example:
+                  message: The warehouse cannot be changed once items have been received
+                    against this RMA.
+                  status: failure
         '429': *id001
         '401': *id002
         '403': *id005
         '404': *id003
-        '422': *id004
       x-required-scope: returns:write
       operationId: put-api-rmas-rma
     delete:
