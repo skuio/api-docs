@@ -1,16 +1,27 @@
 ---
 title: API changes — 2026-12-01
-description: This release includes 34 additions, 1 change.
+description: This release includes 42 additions, 2 changes, 1 removal. 1 breaking change — action required.
 authors: [product-team]
-tags: [added, changed]
+tags: [added, changed, removed, breaking]
 date: 2026-12-01
 ---
 
-This release includes 34 additions, 1 change.
+This release includes 42 additions, 2 changes, 1 removal. 1 breaking change — action required.
+
+:::danger Breaking changes — action required
+This release removes endpoints or tightens request requirements. Review the **Breaking changes** section below before upgrading your integration.
+:::
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
+
+## ⚠️ Breaking changes
+
+### Removed endpoints
+
+#### eBay
+- **Removed** `POST /api/ebay/{integrationInstance}/products/sync-inventory` — Sync eBay Listing Inventory
 
 ## Added
 
@@ -20,6 +31,10 @@ This release includes 34 additions, 1 change.
 - `GET /api/account-visibility/me` — Get My Account Visibility
 - `GET /api/account-visibility/preview` — Preview Statement As User
 - `GET /api/account-visibility/users` — List Account Visibility By User
+
+### eBay
+- `POST /api/ebay/{integrationInstance}/listings/migrate` — Move eBay Listings to the Inventory API
+- `GET /api/ebay/{integrationInstance}/listings/migration-summary` — Get eBay Listing Move Summary
 
 ### Guardrails
 - `GET /api/advertising/products/ids` — List Matching Ad Health Product Ids
@@ -59,10 +74,24 @@ This release includes 34 additions, 1 change.
 - `GET /api/advertising/anomalies/settings` — Get Anomaly Settings
 - `PUT /api/advertising/anomalies/settings` — Update Anomaly Settings
 
+### Products
+- `GET /api/products/{product}/ship-restrictions` — Get Product Ship-to Restrictions
+- `PUT /api/products/{product}/ship-restrictions` — Update Product Ship-to Restrictions
+
+### Sales Orders
+- `POST /api/sales-orders/{salesOrder}/ship-restriction-hold/recheck` — Re-check Sales Order Ship-to Restriction Hold
+- `POST /api/sales-orders/{salesOrder}/ship-restriction-hold/release` — Release Sales Order Ship-to Restriction Hold
+- `POST /api/ship-restrictions/check` — Check Ship-to Restrictions For Order Lines
+- `GET /api/ship-restrictions/regions` — List Ship-to Restriction Regions
+
 ### Shipfusion
 - `GET /api/shipfusion/integration-instances/{integration_instance}/activity-log` — Get Activity Log
 
 ## Changed
+
+### eBay
+- `GET /api/ebay/{integrationInstance}/legacy-products` — List Legacy Products (Integration)
+  - new response code(s): `422`
 
 ### WooCommerce
 - `POST /api/woo-commerce/{integration_instance}/products/sync-inventory` — Sync Inventory to WooCommerce
