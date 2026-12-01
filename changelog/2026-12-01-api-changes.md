@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-01
-description: This release includes 42 additions, 2 changes, 1 removal. 1 breaking change — action required.
+description: This release includes 43 additions, 2 changes, 4 removals. 4 breaking changes — action required.
 authors: [product-team]
 tags: [added, changed, removed, breaking]
 date: 2026-12-01
 ---
 
-This release includes 42 additions, 2 changes, 1 removal. 1 breaking change — action required.
+This release includes 43 additions, 2 changes, 4 removals. 4 breaking changes — action required.
 
 :::danger Breaking changes — action required
 This release removes endpoints or tightens request requirements. Review the **Breaking changes** section below before upgrading your integration.
@@ -21,6 +21,9 @@ This release removes endpoints or tightens request requirements. Review the **Br
 ### Removed endpoints
 
 #### eBay
+- **Removed** `POST /api/ebay/{integrationInstance}/legacy-products/build-payload` — Build Payload
+- **Removed** `POST /api/ebay/{integrationInstance}/legacy-products/publish` — Publish Listings
+- **Removed** `POST /api/ebay/{integrationInstance}/products/hydrate-product-template` — Hydrate eBay Listing Template
 - **Removed** `POST /api/ebay/{integrationInstance}/products/sync-inventory` — Sync eBay Listing Inventory
 
 ## Added
@@ -73,6 +76,9 @@ This release removes endpoints or tightens request requirements. Review the **Br
 ### Planning
 - `GET /api/advertising/anomalies/settings` — Get Anomaly Settings
 - `PUT /api/advertising/anomalies/settings` — Update Anomaly Settings
+
+### Product Listings
+- `PUT /api/v2/listing-drafts/{draft}/channel-options` — Update Draft Channel Options
 
 ### Products
 - `GET /api/products/{product}/ship-restrictions` — Get Product Ship-to Restrictions
