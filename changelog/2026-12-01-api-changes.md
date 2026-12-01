@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-01
-description: This release includes 10 additions, 1 change.
+description: This release includes 15 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-01
 ---
 
-This release includes 10 additions, 1 change.
+This release includes 15 additions, 1 change.
 
 <!-- truncate -->
 
@@ -28,6 +28,11 @@ This release includes 10 additions, 1 change.
 
 ### Ledger (Accounting v2)
 - `GET /api/ledger/accounts/roles` — List Account Roles
+- `GET /api/ledger/provider-activity-copy` — Get Provider Activity Copy Status
+- `POST /api/ledger/provider-activity-copy/disable` — Disable Provider Activity Copy
+- `POST /api/ledger/provider-activity-copy/enable` — Enable Provider Activity Copy
+- `POST /api/ledger/provider-activity-copy/preview` — Preview Provider Activity Copy
+- `POST /api/ledger/provider-activity-copy/{activity}/release` — Release Held Provider Journal
 
 ### Shipfusion
 - `GET /api/shipfusion/integration-instances/{integration_instance}/activity-log` — Get Activity Log
