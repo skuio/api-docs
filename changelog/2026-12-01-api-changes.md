@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-01
-description: This release includes 43 additions, 2 changes, 4 removals. 4 breaking changes — action required.
+description: This release includes 57 additions, 2 changes, 4 removals. 4 breaking changes — action required.
 authors: [product-team]
 tags: [added, changed, removed, breaking]
 date: 2026-12-01
 ---
 
-This release includes 43 additions, 2 changes, 4 removals. 4 breaking changes — action required.
+This release includes 57 additions, 2 changes, 4 removals. 4 breaking changes — action required.
 
 :::danger Breaking changes — action required
 This release removes endpoints or tightens request requirements. Review the **Breaking changes** section below before upgrading your integration.
@@ -35,6 +35,13 @@ This release removes endpoints or tightens request requirements. Review the **Br
 - `GET /api/account-visibility/preview` — Preview Statement As User
 - `GET /api/account-visibility/users` — List Account Visibility By User
 
+### Adjustments & Transfers
+- `DELETE /api/warehouses/transfers/{transfer}/bills/{bill}` — Delete Warehouse Transfer Bill
+- `GET /api/warehouses/transfers/{transfer}/bills/{bill}/available-lines` — List Warehouse Transfer Bill Available Lines
+- `POST /api/warehouses/transfers/{transfer}/bills/{bill}/generate-accounting-transaction` — Generate Warehouse Transfer Bill Accounting Transaction
+- `PATCH /api/warehouses/transfers/{transfer}/bills/{bill}/lines` — Update Warehouse Transfer Bill Lines
+- `PUT /api/warehouses/transfers/{transfer}/bills/{bill}/with-lines` — Save Warehouse Transfer Bill with Lines
+
 ### eBay
 - `POST /api/ebay/{integrationInstance}/listings/migrate` — Move eBay Listings to the Inventory API
 - `GET /api/ebay/{integrationInstance}/listings/migration-summary` — Get eBay Listing Move Summary
@@ -43,6 +50,12 @@ This release removes endpoints or tightens request requirements. Review the **Br
 - `GET /api/advertising/products/ids` — List Matching Ad Health Product Ids
 - `GET /api/advertising/stock-suppliers` — List Always-In-Stock Suppliers
 - `PUT /api/advertising/suppliers/{supplier}/ignore-stock` — Update Supplier Ignore Stock
+
+### Inbound Shipments
+- `GET /api/inbound-shipments/{inbound_shipment}/bills/{bill}/available-lines` — List Inbound Shipment Bill Available Lines
+- `POST /api/inbound-shipments/{inbound_shipment}/bills/{bill}/generate-accounting-transaction` — Generate Inbound Shipment Bill Accounting Transaction
+- `PATCH /api/inbound-shipments/{inbound_shipment}/bills/{bill}/lines` — Update Inbound Shipment Bill Lines
+- `PUT /api/inbound-shipments/{inbound_shipment}/bills/{bill}/with-lines` — Save Inbound Shipment Bill with Lines
 
 ### Inventory Debt
 - `GET /api/inventory/debt/used-before-receipt` — List Stock Used Before Receipt for a Document
@@ -83,6 +96,13 @@ This release removes endpoints or tightens request requirements. Review the **Br
 ### Products
 - `GET /api/products/{product}/ship-restrictions` — Get Product Ship-to Restrictions
 - `PUT /api/products/{product}/ship-restrictions` — Update Product Ship-to Restrictions
+
+### Purchase Orders
+- `DELETE /api/purchase-orders/{purchase_order}/bills/{bill}` — Delete Purchase Order Bill
+- `GET /api/purchase-orders/{purchase_order}/bills/{bill}/available-lines` — List Purchase Order Bill Available Lines
+- `POST /api/purchase-orders/{purchase_order}/bills/{bill}/generate-accounting-transaction` — Generate Purchase Order Bill Accounting Transaction
+- `PATCH /api/purchase-orders/{purchase_order}/bills/{bill}/lines` — Update Purchase Order Bill Lines
+- `PUT /api/purchase-orders/{purchase_order}/bills/{bill}/with-lines` — Save Purchase Order Bill with Lines
 
 ### Sales Orders
 - `POST /api/sales-orders/{salesOrder}/ship-restriction-hold/recheck` — Re-check Sales Order Ship-to Restriction Hold
