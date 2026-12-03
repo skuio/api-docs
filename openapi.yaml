@@ -30060,7 +30060,11 @@ paths:
         so its bill lines clear freight estimates. Not allowed on Base Product, Vendor
         Credit, the customs duty category, a system category or one with `capitalise_into_stock`
         off. Turning it off is refused (422) while the category''s lines clear freight
-        estimates that are not closed.'
+        estimates that are not closed.
+
+
+        Requires the `settings.update` permission, or `purchase_orders.update` (so
+        a category can be added while entering landed costs).'
       requestBody:
         content:
           application/json:
@@ -30691,7 +30695,10 @@ paths:
         so its bill lines clear freight estimates. Not allowed on Base Product, Vendor
         Credit, the customs duty category, a system category or one with `capitalise_into_stock`
         off. Turning it off is refused (422) while the category''s lines clear freight
-        estimates that are not closed.'
+        estimates that are not closed.
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content:
           application/json:
@@ -30887,7 +30894,10 @@ paths:
 
         An inbound freight category (`is_inbound_freight`) is refused (422, `is_inbound_freight`)
         while its bill lines clear open freight estimates, `?force=true` included.
-        Close those estimates first.'
+        Close those estimates first.
+
+
+        Requires the `settings.update` permission.'
       parameters:
       - name: cost_category
         in: path
@@ -31103,7 +31113,10 @@ paths:
         Your customs duty category (the one designated in the landed cost estimate
         settings) cannot be archived, deleted or merged away: the request returns
         422 with "This category is your customs duty category. Choose another one
-        in Landed cost estimates first." Designate another category first.'
+        in Landed cost estimates first." Designate another category first.
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content: {}
       parameters:
@@ -31232,7 +31245,10 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content: {}
       parameters:
@@ -31384,7 +31400,10 @@ paths:
 
         An inbound freight category (`is_inbound_freight`) is refused (422, `is_inbound_freight`)
         while its bill lines clear open freight estimates, unless the target also
-        counts as inbound freight.'
+        counts as inbound freight.
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content:
           application/json:
@@ -100706,7 +100725,10 @@ paths:
         The new password must be at least 12 characters and include an upper-case
         letter, a lower-case letter, a number and a symbol. This is a public, unauthenticated
         endpoint. On success the password is updated (and an invited-but-unactivated
-        account is activated); on failure a validation error is returned.
+        account is activated); on failure a validation error is returned. Every failed
+        reset (unknown email, wrong or expired token) gets the same `422` response,
+        so the endpoint does not reveal whether an email has an account. Limited to
+        6 requests per minute; more return `429`.
 
 
         A successful reset signs the user out of every existing session. Personal
@@ -100761,9 +100783,10 @@ paths:
                 type: object
               examples:
                 example-0:
-                  summary: 422 Invalid Token
+                  summary: 422 Reset Failed
                   value:
-                    email: This password reset token is invalid.
+                    email: This password reset link is invalid or has expired. Request
+                      a new one.
                 example-1:
                   summary: 422 Password Does Not Meet Policy
                   value:
@@ -242196,6 +242219,10 @@ paths:
 
         - `warehouse_id` - Linked internal warehouse ID
 
+        - `brand_uses_fbf` - Whether this brand stocks a Fulfilled by Faire warehouse
+        (an FBF connection exists for the same Faire brand); `inventory.fbfStockMode`
+        only applies when it is true
+
         - `last_orders_sync` - ISO timestamp of last order sync
 
         - `last_products_sync` - ISO timestamp of last product sync
@@ -242262,9 +242289,13 @@ paths:
                               type: array
                               items:
                                 type: integer
+                            fbfStockMode:
+                              type: string
                             inventoryModificationRules:
                               type: string
                               nullable: true
+                        brand_uses_fbf:
+                          type: boolean
                         last_orders_sync:
                           type: string
                         last_products_sync:
@@ -242308,7 +242339,9 @@ paths:
                       masterOfStock: sku.io
                       selectedWarehouses:
                       - 3
+                      fbfStockMode: when_fbf_empty
                       inventoryModificationRules: null
+                    brand_uses_fbf: true
                     last_orders_sync: '2026-04-24T10:00:00+00:00'
                     last_products_sync: '2026-04-24T09:00:00+00:00'
                     orders_count: 142
@@ -242556,7 +242589,13 @@ paths:
 
         `orders_import_failures` lists orders the last order sync could not save,
         as `{ faire_order_id, error }`. They are fetched again on every order sync
-        until they import, so the list empties once the cause is fixed.'
+        until they import, so the list empties once the cause is fixed.
+
+
+        `brand_uses_fbf` is true when this brand stocks a Fulfilled by Faire warehouse;
+        `inventory.fbfStockMode` (`always`, `when_fbf_empty` or `never`, unset means
+        `always`) then decides what the inventory sync sends for products stocked
+        there.'
       parameters:
       - name: integrationInstance
         in: path
@@ -242623,9 +242662,13 @@ paths:
                             type: array
                             items:
                               type: integer
+                          fbfStockMode:
+                            type: string
                           inventoryModificationRules:
                             type: string
                             nullable: true
+                      brand_uses_fbf:
+                        type: boolean
                       last_orders_sync:
                         type: string
                       orders_import_failures:
@@ -242678,7 +242721,9 @@ paths:
                       masterOfStock: sku.io
                       selectedWarehouses:
                       - 3
+                      fbfStockMode: when_fbf_empty
                       inventoryModificationRules: null
+                    brand_uses_fbf: true
                     last_orders_sync: '2026-04-24T10:00:00+00:00'
                     orders_import_failures:
                     - faire_order_id: bo_x7k2m9p4
@@ -242717,25 +242762,34 @@ paths:
         \ carrier_name) when set.\n- `inventory.masterOfStock` - `sku.io` or `Neither`\n\
         - `inventory.selectedWarehouses[]` - Array of warehouse IDs whose stock contributes\
         \ to the Faire inventory feed\n- `inventory.inventoryModificationRules` -\
-        \ Min/max/buffer rules for the published inventory quantities\n- `financial_line_type_overrides`\
-        \ - Optional object overriding the FinancialLineType used for the Faire-specific\
-        \ lines created on each imported order. All keys are optional; pass `null`\
-        \ to clear an override. **Classification is enforced** on each branch — see\
-        \ below:\n  - `commission` - FinancialLineType ID (must be a `cost` type).\
-        \ Applied to the marketplace fee Faire deducts on each order. Default branch\
-        \ creates/uses `Faire Commission` (cost).\n  - `payout_fee` - FinancialLineType\
-        \ ID (must be a `cost` type). Applied to the per-payout processing fee Faire\
-        \ takes. Default branch creates/uses `Faire Payout Fee` (cost).\n  - `payout_protection_fee`\
-        \ - FinancialLineType ID (must be a `cost` type). Applied when Faire deducts\
-        \ a payout-protection insurance charge on an order. Default branch creates/uses\
-        \ `Faire Payout Protection Fee` (cost).\n  - `damaged_and_missing_items` -\
-        \ FinancialLineType ID (must be a `cost` type). Applied when Faire deducts\
-        \ an adjustment for damaged or missing items on a delivered order. Default\
-        \ branch creates/uses `Faire Damaged & Missing Items` (cost).\n  - `covered_shipping`\
-        \ - FinancialLineType ID (must be a `revenue` type). Applied when Faire reimburses\
-        \ shipping cost on covered orders. Default branch creates/uses `Faire-Covered\
-        \ Shipping` (revenue).\n  - **Validation:** Mismatched classification (e.g.,\
-        \ a revenue type passed for `commission`) returns `422` with `errors.financial_line_type_overrides.<branch>`.\n\
+        \ Min/max/buffer rules for the published inventory quantities\n- `inventory.fbfStockMode`\
+        \ - What this connection sends for products the brand also stocks at Fulfilled\
+        \ by Faire (only matters for a brand with an FBF connection, and only while\
+        \ SKU.io sends stock: `masterOfStock` is `sku.io` or unset; an explicit `Neither`\
+        \ sends none): `always` sends the Stock Warehouses' count for every product\
+        \ (the default when unset); `when_fbf_empty` leaves Faire's count alone while\
+        \ the FBF warehouse holds the product (on hand or in transit) and sends the\
+        \ Stock Warehouses' count once FBF is at 0; `never` never sends a count for\
+        \ a product that has ever been stocked at FBF. Any other value returns 422.\n\
+        - `financial_line_type_overrides` - Optional object overriding the FinancialLineType\
+        \ used for the Faire-specific lines created on each imported order. All keys\
+        \ are optional; pass `null` to clear an override. **Classification is enforced**\
+        \ on each branch — see below:\n  - `commission` - FinancialLineType ID (must\
+        \ be a `cost` type). Applied to the marketplace fee Faire deducts on each\
+        \ order. Default branch creates/uses `Faire Commission` (cost).\n  - `payout_fee`\
+        \ - FinancialLineType ID (must be a `cost` type). Applied to the per-payout\
+        \ processing fee Faire takes. Default branch creates/uses `Faire Payout Fee`\
+        \ (cost).\n  - `payout_protection_fee` - FinancialLineType ID (must be a `cost`\
+        \ type). Applied when Faire deducts a payout-protection insurance charge on\
+        \ an order. Default branch creates/uses `Faire Payout Protection Fee` (cost).\n\
+        \  - `damaged_and_missing_items` - FinancialLineType ID (must be a `cost`\
+        \ type). Applied when Faire deducts an adjustment for damaged or missing items\
+        \ on a delivered order. Default branch creates/uses `Faire Damaged & Missing\
+        \ Items` (cost).\n  - `covered_shipping` - FinancialLineType ID (must be a\
+        \ `revenue` type). Applied when Faire reimburses shipping cost on covered\
+        \ orders. Default branch creates/uses `Faire-Covered Shipping` (revenue).\n\
+        \  - **Validation:** Mismatched classification (e.g., a revenue type passed\
+        \ for `commission`) returns `422` with `errors.financial_line_type_overrides.<branch>`.\n\
         \n**Note:** `fulfillment_mode` is fixed at creation time and ignored on update.\n\
         \n**Response:**\nReturns the updated integration instance, including the resolved\
         \ `financial_line_type_overrides` object (each branch is either `null` if\
@@ -242768,6 +242822,8 @@ paths:
                       type: array
                       items:
                         type: integer
+                    fbfStockMode:
+                      type: string
                 financial_line_type_overrides:
                   type: object
                   properties:
@@ -242793,6 +242849,7 @@ paths:
                   selectedWarehouses:
                   - 3
                   - 5
+                  fbfStockMode: when_fbf_empty
                 financial_line_type_overrides:
                   commission: 12
                   payout_fee: null
@@ -242865,9 +242922,13 @@ paths:
                             type: array
                             items:
                               type: integer
+                          fbfStockMode:
+                            type: string
                           inventoryModificationRules:
                             type: string
                             nullable: true
+                      brand_uses_fbf:
+                        type: boolean
                       financial_line_type_overrides:
                         type: object
                         properties:
@@ -242953,7 +243014,9 @@ paths:
                       masterOfStock: sku.io
                       selectedWarehouses:
                       - 3
+                      fbfStockMode: when_fbf_empty
                       inventoryModificationRules: null
+                    brand_uses_fbf: true
                     financial_line_type_overrides:
                       commission:
                         id: 12
@@ -243009,6 +243072,13 @@ paths:
                         code: NameMustBeUnique
                         data:
                           name: Faire Main Store - Updated
+                example-2:
+                  summary: Invalid FBF Stock Mode (422)
+                  value:
+                    message: The selected inventory.fbf stock mode is invalid.
+                    errors:
+                      inventory.fbfStockMode:
+                      - The selected inventory.fbf stock mode is invalid.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -298533,6 +298603,23 @@ paths:
         orders, plus the material in rejected units, `rejected_loss`) − `normal_loss`
         − `abnormal_loss` + `adjustments` (signed; includes count and leftover write-offs)
         + `other` (other movements, signed). `received` repeats `sent` for older clients.
+        `expected_closing_value` adds `revaluation_value` to the same sum of the `*_value`
+        columns.
+
+
+        **Revaluation:** `revaluation_value` (value only, signed) is the period''s
+        revaluation of the stock you own at the site: the revaluations effective by
+        the close less those effective by the opening, applied to the stock still
+        held. `opening_value` and `closing_value` include the revaluations effective
+        at each boundary, the same way the stock valuation values them, so a revaluation
+        is its own reconciling line and never shows up as `variance_value`.
+
+
+        **Consigned material:** values cover stock you own only. When an abnormal
+        loss used consigned material (stock the consignment supplier owns), only the
+        part that was your own stock is in `abnormal_loss_value`; the supplier-priced
+        part is reported in `abnormal_loss_consigned_value` as a memo, which is not
+        subtracted anywhere in the reconciliation.
 
 
         `closing_on_hand` / `closing_value` is the site''s stock at the end of the
@@ -298550,12 +298637,14 @@ paths:
         **Flags:** `flagged_system` (variance) and `flagged_count` (count variance)
         are true when the difference is at least one unit and more than `expected_scrap_allowance`;
         `flagged` is either. `uom_conversion_missing` is true when a BOM line''s unit
-        has no conversion to the component''s stock unit. `owner` is always you and
-        `held_by` the contractor. Consumption is scaled from the primary output received;
-        co-products do not count.
+        has no conversion to the component''s stock unit. `owner` is who owns the
+        closing stock: `type` `you` (name "You"), `consignment_supplier` (all of it
+        is on consignment layers; name is the supplier) or `mixed` (name "You + &lt;supplier>").
+        `held_by` is the contractor. Consumption is scaled from the primary output
+        received; co-products do not count.
 
 
-        `totals` sums the rows.
+        `totals` sums the rows, including `abnormal_loss_consigned_value` and `revaluation_value`.
 
 
         Pass `format=csv` to download the rows as a CSV file instead (same as **Export
@@ -298650,7 +298739,6 @@ paths:
                                   type: string
                                 name:
                                   type: string
-                                  nullable: true
                             held_by:
                               type: object
                               properties:
@@ -298711,6 +298799,8 @@ paths:
                               type: number
                             abnormal_loss_value:
                               type: number
+                            abnormal_loss_consigned_value:
+                              type: integer
                             adjustments:
                               type: integer
                             adjustments_value:
@@ -298721,6 +298811,8 @@ paths:
                               type: integer
                             other_value:
                               type: integer
+                            revaluation_value:
+                              type: number
                             expected_closing:
                               type: integer
                             expected_closing_value:
@@ -298800,10 +298892,14 @@ paths:
                             type: number
                           abnormal_loss_value:
                             type: number
+                          abnormal_loss_consigned_value:
+                            type: integer
                           adjustments_value:
                             type: integer
                           other_value:
                             type: integer
+                          revaluation_value:
+                            type: number
                           closing_value:
                             type: number
                           variance_value:
@@ -298839,7 +298935,7 @@ paths:
                         name: Gold Jewelry Pouch
                       owner:
                         type: you
-                        name: null
+                        name: You
                       held_by:
                         type: contractor
                         id: 9
@@ -298869,15 +298965,17 @@ paths:
                       normal_loss_value: 1.52
                       abnormal_loss: 6.2
                       abnormal_loss_value: 2.48
+                      abnormal_loss_consigned_value: 0
                       adjustments: 0
                       adjustments_value: 0
                       scrap_adjustments: 0
                       other: 0
                       other_value: 0
+                      revaluation_value: 26.06
                       expected_closing: 2606
-                      expected_closing_value: 1042.4
+                      expected_closing_value: 1068.46
                       closing_on_hand: 2606
-                      closing_value: 1042.4
+                      closing_value: 1068.46
                       variance: 0
                       variance_value: 0
                       variance_from_overrides: 0
@@ -298889,8 +298987,8 @@ paths:
                       contractor_count_status: draft
                       count_system_quantity: 2606
                       count_variance: -16
-                      count_variance_value: -6.4
-                      unit_cost: 0.4
+                      count_variance_value: -6.56
+                      unit_cost: 0.41
                       flagged_system: false
                       flagged_count: true
                       flagged: true
@@ -298913,11 +299011,13 @@ paths:
                       consumed_value: 153.6
                       normal_loss_value: 1.52
                       abnormal_loss_value: 2.48
+                      abnormal_loss_consigned_value: 0
                       adjustments_value: 0
                       other_value: 0
-                      closing_value: 1042.4
+                      revaluation_value: 26.06
+                      closing_value: 1068.46
                       variance_value: 0
-                      count_variance_value: -6.4
+                      count_variance_value: -6.56
                       rejected_loss: 4
                       rejected_loss_value: 1.6
         '422':
@@ -298983,10 +299083,17 @@ paths:
 
         - `losses`: the production loss rows (`source`: component_scrap, rejected_output,
         contractor_count, leftover_write_off; `loss_class`: normal | abnormal) with
-        quantity and cost.
+        quantity and cost. `cost` is the loss''s full cost, consigned material at
+        the supplier''s price included; the row counts only the part that was your
+        own stock in `abnormal_loss_value` and the rest in `abnormal_loss_consigned_value`.
 
         - `counts`: contractor stock count lines for the component at the site in
         the period (system and counted quantity, variance, treatment).
+
+
+        Revaluations are not stock movements, so the row''s `revaluation_value` has
+        no record here; it is the difference between the revaluations of owned stock
+        effective at the close and at the opening.
 
 
         Authentication: Requires Bearer token.'
@@ -299288,8 +299395,10 @@ paths:
       description: 'Download the reconciliation as a CSV file (`text/csv`, named `contractor-stock-reconciliation-<date_from>-to-<date_to>.csv`),
         one row per contractor site and component with every column: contractor, site,
         SKU, component, owner, held by, opening, sent, returned, units completed,
-        consumed, consumption recorded, expected scrap allowance, normal and abnormal
-        loss, rejected output material, adjustments, other, expected closing, on hand
+        consumed, consumption recorded, expected scrap allowance and allowance remaining,
+        normal and abnormal material loss, rejected output material, adjustments,
+        other, revaluation value (the period''s revaluation of owned stock, value
+        only; see **Get Contractor Stock Reconciliation**), expected closing, on hand
         at close, variance and its explanation, the contractor count and its variance,
         and the flags — quantities with their values. Takes the same filters as **Get
         Contractor Stock Reconciliation**.
@@ -299330,18 +299439,20 @@ paths:
             text/plain:
               schema:
                 type: string
-                example: 'Contractor,Site,SKU,Component,Owner,Held by,Opening,Opening
-                  value,Sent,Sent value,Returned,Returned value,Units completed,Consumed
-                  by completed units,Consumed value,Consumption recorded,Expected
-                  scrap allowance,Normal loss,Normal loss value,Abnormal loss,Abnormal
-                  loss value,Rejected output material,Adjustments,Adjustments value,Other,Other
-                  value,Expected closing,Expected closing value,On hand at close,Closing
-                  value,Variance,Variance value,Variance from consumption overrides,Variance
-                  from counts,Contractor count,Contractor count date,Contractor reported,Count
-                  variance,Count variance value,Flagged,Unit conversion missing
+                example: 'Contractor,Site,SKU,Component,Owner,"Held by",Opening,"Opening
+                  value",Sent,"Sent value",Returned,"Returned value","Units completed","Consumed
+                  by completed units","Consumed value","Consumption recorded","Expected
+                  scrap allowance","Allowance remaining","Normal loss","Normal loss
+                  value","Abnormal material loss","Abnormal material loss value","Rejected
+                  output material","Rejected output material value",Adjustments,"Adjustments
+                  value",Other,"Other value","Revaluation value","Expected closing","Expected
+                  closing value","On hand at close","Closing value",Variance,"Variance
+                  value","Variance from consumption overrides","Variance from counts","Contractor
+                  count","Contractor count date","Contractor reported","Count variance","Count
+                  variance value",Flagged,"Unit conversion missing"
 
                   "Acme Assembly Co","Acme Assembly Co (Contractor)",PKG-POUCH-GLD,"Gold
-                  Jewelry Pouch",You,"Acme Assembly Co",0,0,3000,1200,0,0,380,384,153.6,384,3.8,3.8,1.52,6.2,2.48,4,0,0,0,0,2606,1042.4,2606,1042.4,0,0,0,0,CSC-000042,2026-11-30,2590,-16,-6.4,Yes,No
+                  Jewelry Pouch",You,"Acme Assembly Co",0,0,3000,1200,0,0,380,384,153.6,384,3.8,0,3.8,1.52,6.2,2.48,4,1.6,0,0,0,0,26.06,2606,1068.46,2606,1068.46,0,0,0,0,CSC-000042,2026-11-30,2590,-16,-6.56,Yes,No
 
                   '
         '422':
@@ -299416,7 +299527,13 @@ paths:
 
         1. `po_closed_components_out` — the order is complete or its outsourced purchase
         order closed, but components sent for it are still at the contractor and no
-        other open order needs them.
+        other open order needs them. Each row also carries `default_return_warehouse_id`
+        (your warehouse the components were last shipped from, where a return defaults
+        to) and `open_returns` (`id`, `warehouse_transfer_number`, `to_warehouse_id`,
+        `to_warehouse_name`, `transfer_status`, `quantity`, `shipped_quantity`: return
+        transfers already raised for the order that the as-of figures do not fully
+        reflect yet because not all of them had shipped by the day; a return closed
+        without shipping anything is left out).
 
         2. `consumed_short_without_loss` — a completed order used less of a component
         than its BOM expects, beyond the scrap allowance, with no loss recorded (likely
@@ -299707,6 +299824,10 @@ paths:
                                           type: integer
                                         value:
                                           type: integer
+                                  default_return_warehouse_id:
+                                    type: integer
+                                  open_returns:
+                                    type: array
                 example:
                   data:
                     as_of: '2026-11-30'
@@ -299822,6 +299943,8 @@ paths:
                           name: Gold Jewelry Pouch
                           quantity: 615
                           value: 246
+                        default_return_warehouse_id: 1
+                        open_returns: []
                     - key: consumed_short_without_loss
                       title: Consumed short of expected without loss
                       description: A completed MO used less of a component than its
@@ -299974,7 +300097,13 @@ paths:
 
         1. `po_closed_components_out` — the order is complete or its outsourced purchase
         order closed, but components sent for it are still at the contractor and no
-        other open order needs them.
+        other open order needs them. Each row also carries `default_return_warehouse_id`
+        (your warehouse the components were last shipped from, where a return defaults
+        to) and `open_returns` (`id`, `warehouse_transfer_number`, `to_warehouse_id`,
+        `to_warehouse_name`, `transfer_status`, `quantity`, `shipped_quantity`: return
+        transfers already raised for the order that the as-of figures do not fully
+        reflect yet because not all of them had shipped by the day; a return closed
+        without shipping anything is left out).
 
         2. `consumed_short_without_loss` — a completed order used less of a component
         than its BOM expects, beyond the scrap allowance, with no loss recorded (likely
@@ -300113,6 +300242,10 @@ paths:
                                           type: integer
                                         value:
                                           type: integer
+                                  default_return_warehouse_id:
+                                    type: integer
+                                  open_returns:
+                                    type: array
                 example:
                   data:
                     as_of: '2026-11-30'
@@ -300160,6 +300293,8 @@ paths:
                           name: Gold Jewelry Pouch
                           quantity: 615
                           value: 246
+                        default_return_warehouse_id: 1
+                        open_returns: []
                     - key: consumed_short_without_loss
                       title: Consumed short of expected without loss
                       description: A completed MO used less of a component than its
@@ -305325,7 +305460,10 @@ paths:
         **Purchase units:** a line for a product the supplier sells in a purchase
         unit (the supplier product''s unit, else the product''s purchase unit) is
         created in that unit, with its quantity rounded up to whole purchase units.
-        Lines sized from a sales order''s backorder keep the stock unit.'
+        Lines sized from a sales order''s backorder keep the stock unit.
+
+
+        Requires the `purchase_orders.create` permission.'
       requestBody:
         content:
           application/json:
@@ -306050,7 +306188,11 @@ paths:
         type, stock targets, filters, and demand modifiers) to build from.
 
 
-        Returns 202 Accepted with a job reference (tracked_job_log_id).'
+        Returns 202 Accepted with a job reference (tracked_job_log_id).
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -306667,7 +306809,11 @@ paths:
         Days.
 
         - seasonal_source: "auto" turns on automatic seasonality from last year for
-        Sales Based runs without a target_period_id; null/"manual" keeps it off.'
+        Sales Based runs without a target_period_id; null/"manual" keeps it off.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -307410,7 +307556,11 @@ paths:
         Days.
 
         - seasonal_source: "auto" turns on automatic seasonality from last year for
-        Sales Based runs without a target_period_id; null/"manual" keeps it off.'
+        Sales Based runs without a target_period_id; null/"manual" keeps it off.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -307658,7 +307808,11 @@ paths:
         as a make / buy / transfer plan — supplier_ids then becomes an optional filter
         and may be empty. One with suppliers and no warehouses stays a per-supplier
         purchase forecast. Schedules running a plan configuration build the plan and,
-        when they auto-create, raise purchase orders only.'
+        when they auto-create, raise purchase orders only.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       parameters:
       - name: configuration
         in: path
@@ -307751,7 +307905,11 @@ paths:
 
 
         `is_default` is always false on the returned configuration — a newly created
-        configuration is nobody''s default until it is set via `POST /configurations/{configuration}/set-default`.'
+        configuration is nobody''s default until it is set via `POST /configurations/{configuration}/set-default`.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -308396,7 +308554,11 @@ paths:
         `closure_alert_days` (integer 1-90 or null, optional, default 14): send a
         "Supplier closure approaching" alert this many days before an order-by date
         forced by a supplier closure or inbound cutoff, even when nothing needs ordering
-        that day. null turns closure warnings off.'
+        that day. null turns closure warnings off.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -308747,7 +308909,11 @@ paths:
         `closure_alert_days` (integer 1-90 or null, optional, default 14): send a
         "Supplier closure approaching" alert this many days before an order-by date
         forced by a supplier closure or inbound cutoff, even when nothing needs ordering
-        that day. null turns closure warnings off.'
+        that day. null turns closure warnings off.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -308873,7 +309039,11 @@ paths:
         Authentication: Requires Bearer token.
 
 
-        Returns 204 on success.'
+        Returns 204 on success.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       parameters:
       - name: schedule
         in: path
@@ -308912,7 +309082,11 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content: {}
       parameters:
@@ -308994,7 +309168,11 @@ paths:
         and try again.
 
 
-        Returns 404 if the schedule does not exist.'
+        Returns 404 if the schedule does not exist.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content: {}
       parameters:
@@ -310051,7 +310229,11 @@ paths:
         purchase_order_ids: optional — IDs of POs created from this run.
 
 
-        Returns 201.'
+        Returns 201.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -310164,7 +310346,10 @@ paths:
         Authentication: Requires Bearer token.
 
 
-        Returns 404 if run not found. Returns 400 if not a manual run.'
+        Returns 404 if run not found. Returns 400 if not a manual run.
+
+
+        Requires the `purchase_orders.update` permission.'
       requestBody:
         content:
           application/json:
@@ -310260,7 +310445,11 @@ paths:
         Authentication: Requires Bearer token.
 
 
-        Returns 404 if run not found.'
+        Returns 404 if run not found.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -310976,7 +311165,11 @@ paths:
         - status (required): excluded, smoothed, kept_tagged, or detected.
 
         - promo_window_id (optional): link the point to a promo window when kept_tagged,
-        associating the spike with a known promotion.'
+        associating the spike with a known promotion.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -311091,7 +311284,11 @@ paths:
 
         - status (required): excluded, smoothed, kept_tagged, or detected.
 
-        - promo_window_id (optional): link the points to a promo window when kept_tagged.'
+        - promo_window_id (optional): link the points to a promo window when kept_tagged.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -311395,7 +311592,11 @@ paths:
         ended yet, as start_date and end_date: the holiday''s real dates for a window
         with a recurrence_rule, this year''s calendar dates for another annual window,
         and null for a one-off window whose dates and their repeat one year on have
-        both passed.'
+        both passed.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -311943,7 +312144,11 @@ paths:
         ended yet, as start_date and end_date: the holiday''s real dates for a window
         with a recurrence_rule, this year''s calendar dates for another annual window,
         and null for a one-off window whose dates and their repeat one year on have
-        both passed.'
+        both passed.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -312160,7 +312365,11 @@ paths:
         Path parameter: id - the promo window to delete.
 
 
-        Returns 204 on success, or 404 if the promo window does not exist.'
+        Returns 204 on success, or 404 if the promo window does not exist.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       parameters:
       - name: id
         in: path
@@ -312267,7 +312476,11 @@ paths:
         dates of its latest occurrence that has fully ended (the post-promo days included),
         not on the dates it was saved with; its suggested_modifiers are dated to the
         holiday one year after the window''s saved dates. Every other window is measured
-        on its own start_date and end_date.'
+        on its own start_date and end_date.
+
+
+        Requires one of the `purchase_orders.create`, `purchase_orders.update` or
+        `purchase_orders.approve` permissions.'
       requestBody:
         content:
           application/json:
@@ -356106,9 +356319,11 @@ paths:
       summary: Get Order History Overview
       description: 'Order history across every sales channel of the account: the account''s
         history allowance (`free_from`, `paid_from`), the inventory start date, whether
-        more history can be bought (`purchase_available`, `can_purchase`) and, per
-        channel, its reachable window (`channel_from`, `allowed_from`), the history
-        already imported, the last open-order scan and any run in progress.
+        more history can be bought (`purchase_available`, `can_purchase`), the next
+        year of history the account can buy (`next_unlock`: price and the date it
+        unlocks back to, the Unlock button on Settings › Order history) and, per channel,
+        its reachable window (`channel_from`, `allowed_from`), the history already
+        imported, the last open-order scan and any run in progress.
 
 
         :::info[Required scope: `integrations:read`]
@@ -356158,6 +356373,19 @@ paths:
                         type: boolean
                       purchase_available:
                         type: boolean
+                      next_unlock:
+                        type: object
+                        properties:
+                          years:
+                            type: integer
+                          months_beyond:
+                            type: integer
+                          amount_cents:
+                            type: integer
+                          currency:
+                            type: string
+                          unlocks_from:
+                            type: string
                       instances:
                         type: array
                         items:
@@ -356208,6 +356436,12 @@ paths:
                     inventory_start_date: '2026-10-01'
                     can_purchase: true
                     purchase_available: true
+                    next_unlock:
+                      years: 1
+                      months_beyond: 12
+                      amount_cents: 100000
+                      currency: usd
+                      unlocks_from: '2024-10-01'
                     instances:
                     - integration_instance_id: 12
                       name: Shopify - Main Store
@@ -437392,9 +437626,8 @@ paths:
       tags:
       - Amazon
       summary: List AWD shipments (paginated)
-      description: 'Paginated AWD shipments across integration instances. Eager loads
-        integrationInstance and items, and calls loadUnitQuantitiesForItems() per
-        shipment.
+      description: 'Paginated AWD shipments across integration instances, with their
+        items.
 
 
         :::info[Required scope: `integrations:read`]
@@ -437402,7 +437635,15 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        `closed_flag` on each shipment is null, or `{type, received_units, shipped_units}`
+        for a shipment Amazon has CLOSED: `nothing_received` when no units were received,
+        `closed_short` when it is processed or linked and Amazon received fewer units
+        than shipped. Units come from Amazon''s shipment record. The flag is informational
+        and changes nothing. Once Amazon has closed a shipment, processing or linking
+        it books the units received, not the units shipped.'
       parameters: []
       responses:
         '200':
@@ -437534,6 +437775,15 @@ paths:
                           type: boolean
                         is_processed:
                           type: boolean
+                        closed_flag:
+                          type: object
+                          properties:
+                            type:
+                              type: string
+                            received_units:
+                              type: integer
+                            shipped_units:
+                              type: integer
                         needs_detail_sync:
                           type: boolean
                         error_log:
@@ -437609,6 +437859,10 @@ paths:
                     is_cancelled: false
                     is_processable: true
                     is_processed: false
+                    closed_flag:
+                      type: closed_short
+                      received_units: 224
+                      shipped_units: 240
                     needs_detail_sync: false
                     error_log: null
                     created_at: '2024-04-22T08:00:00.000000Z'
@@ -716266,8 +716520,8 @@ paths:
         - `subscriptionKey` — StarShipIt subscription (Ocp-Apim) key sent with every
         API call.
 
-        - `webhookSecret` — optional; used to verify signatures on inbound webhook
-        notifications.
+        - `webhookSecret` — needed for tracking webhooks; used to verify signatures
+        on inbound webhook notifications. Without one, every tracking webhook is rejected.
 
 
         `integration_settings` keys (all optional):
@@ -716303,7 +716557,8 @@ paths:
         that is unsigned or wrongly signed (HTTP 401: "Webhook rejected: the x-starshipit-signature
         header is missing or does not match. …"), so tracking updates stop until the
         same secret is entered in Starshipit (Settings → Tracking & notifications).
-        Leave it blank to accept unsigned webhooks.'
+        Without a webhook secret saved, every tracking webhook is rejected (HTTP 401)
+        because none can be verified.'
       parameters:
       - name: integration_instance
         in: path
@@ -716490,7 +716745,8 @@ paths:
         that is unsigned or wrongly signed (HTTP 401: "Webhook rejected: the x-starshipit-signature
         header is missing or does not match. …"), so tracking updates stop until the
         same secret is entered in Starshipit (Settings → Tracking & notifications).
-        Leave it blank to accept unsigned webhooks.'
+        Without a webhook secret saved, every tracking webhook is rejected (HTTP 401)
+        because none can be verified.'
       requestBody:
         content:
           application/json:
@@ -722449,10 +722705,10 @@ paths:
 
         **Routing:** the workspace is identified from the request host when it is
         the workspace''s own domain, otherwise from `integration_instance` in the
-        path; the Starshipit connection is then the one with that id (falling back
-        to the workspace''s first Starshipit connection). An empty body returns `400`;
-        if the workspace has no Starshipit connection the webhook is acknowledged
-        and ignored.
+        path; the Starshipit connection is then the one with that id; there is no
+        fallback to another connection. An empty body returns `400`; if the workspace
+        has no Starshipit connection with that id the webhook is acknowledged and
+        ignored.
 
 
         **Payload:** Starshipit''s tracking notification JSON. SKU.io reads `order_number`,
@@ -722468,10 +722724,11 @@ paths:
 
         **Signature:** Starshipit signs a webhook with the secret entered in its dashboard
         (Settings → Tracking & notifications) and sends the hex HMAC-SHA256 of the
-        raw body in `x-starshipit-signature`. When the connection has a webhook secret
-        saved in SKU.io, only webhooks with a matching signature are accepted; anything
-        else returns `401`. When no secret is saved, unsigned webhooks are accepted
-        and stored with `signature_valid: false`.
+        raw body in `x-starshipit-signature`. Only webhooks whose signature matches
+        the connection''s saved webhook secret are accepted; anything else returns
+        `401`. A connection with no webhook secret saved rejects every webhook with
+        `401` ("Webhook rejected: this Starshipit connection has no webhook secret
+        saved in SKU.io …"), so save one before pointing Starshipit at this URL.
 
 
         Authentication: none (optional HMAC signature, see above).'
@@ -722598,10 +722855,10 @@ paths:
         **Signature matching:** SKU.io compares `x-starshipit-signature` with the
         HMAC-SHA256 of the raw body under every Starshipit connection''s saved webhook
         secret and uses the connection whose secret matches. If no connection has
-        a secret, the webhook is accepted unsigned (`signature_valid: false`) and
-        attributed to the first connection. If at least one secret is saved and the
-        signature is missing or matches none, the response is `401` (`Missing signature`
-        / `Invalid signature`). An empty body is acknowledged and ignored.
+        a secret, the webhook is rejected with `401` ("Webhook rejected: this Starshipit
+        connection has no webhook secret saved in SKU.io …"). If the signature is
+        missing or matches none of the saved secrets, the response is `401` (`Missing
+        signature` / `Invalid signature`). An empty body is acknowledged and ignored.
 
 
         **Payload:** Starshipit''s tracking notification JSON. SKU.io reads `order_number`,
@@ -722617,10 +722874,11 @@ paths:
 
         **Signature:** Starshipit signs a webhook with the secret entered in its dashboard
         (Settings → Tracking & notifications) and sends the hex HMAC-SHA256 of the
-        raw body in `x-starshipit-signature`. When the connection has a webhook secret
-        saved in SKU.io, only webhooks with a matching signature are accepted; anything
-        else returns `401`. When no secret is saved, unsigned webhooks are accepted
-        and stored with `signature_valid: false`.
+        raw body in `x-starshipit-signature`. Only webhooks whose signature matches
+        the connection''s saved webhook secret are accepted; anything else returns
+        `401`. A connection with no webhook secret saved rejects every webhook with
+        `401` ("Webhook rejected: this Starshipit connection has no webhook secret
+        saved in SKU.io …"), so save one before pointing Starshipit at this URL.
 
 
         Authentication: none (HMAC signature, see above).'
@@ -732193,6 +732451,8 @@ paths:
 
         - `base_url` — string, required. HTTPS URL ending in `/api/v1/3pl` (production
         `https://ship-prosolutions.com/api/v1/3pl`; a `test.` host is the sandbox).
+        Must resolve to a public address: private, loopback, link-local and cloud-metadata
+        addresses are rejected with `422`.
 
         - `api_key` — string, required. Must start with `3pl_`. Keys are environment-specific
         — a sandbox key does not work against production.
@@ -732328,20 +732588,22 @@ paths:
         \ → Developer → Personal Access Tokens](https://app.sku.io/settings/api).\n\
         :::\n\nBody:\n- `name` — string, required, max 255, unique across all integration\
         \ instances.\n- `connection_settings` — object, required:\n  - `base_url`\
-        \ — string, required. HTTPS URL ending in `/api/v1/3pl`.\n  - `api_key` —\
-        \ string, required. Must start with `3pl_`.\n- `settings` — object, optional:\n\
-        \  - `timezone` — string, valid timezone identifier (default `America/Toronto`).\
-        \ The timezone Odoo 3PL's naive date-times are read in.\n  - `auto_create_products`\
-        \ — boolean (default false).\n  - `record_shipping_costs` — boolean (default\
-        \ true). Record the shipping fee Odoo 3PL reports on each shipment as a fulfillment\
-        \ cost.\n  - `sync_start_date` — date, nullable. Anchor for `from_start_date`\
-        \ syncs.\n  - `fulfillment_cost_financial_line_type_id` — integer, nullable,\
-        \ an existing financial line type ID used for recorded shipping costs.\n-\
-        \ `is_automatic_sync_enabled` — boolean, optional. Turns scheduled syncing\
-        \ on or off.\n\nThe response never returns the API key; `connection_settings.has_api_key`\
-        \ says whether one is stored. `is_sandbox` is true when the base URL points\
-        \ at the Odoo 3PL sandbox (`test.` host).\n\nRequires the `integrations.create`\
-        \ permission.\n\nAuthentication: Bearer token (Personal Access Token)."
+        \ — string, required. HTTPS URL ending in `/api/v1/3pl`. Must resolve to a\
+        \ public address: private, loopback, link-local and cloud-metadata addresses\
+        \ are rejected with `422`.\n  - `api_key` — string, required. Must start with\
+        \ `3pl_`.\n- `settings` — object, optional:\n  - `timezone` — string, valid\
+        \ timezone identifier (default `America/Toronto`). The timezone Odoo 3PL's\
+        \ naive date-times are read in.\n  - `auto_create_products` — boolean (default\
+        \ false).\n  - `record_shipping_costs` — boolean (default true). Record the\
+        \ shipping fee Odoo 3PL reports on each shipment as a fulfillment cost.\n\
+        \  - `sync_start_date` — date, nullable. Anchor for `from_start_date` syncs.\n\
+        \  - `fulfillment_cost_financial_line_type_id` — integer, nullable, an existing\
+        \ financial line type ID used for recorded shipping costs.\n- `is_automatic_sync_enabled`\
+        \ — boolean, optional. Turns scheduled syncing on or off.\n\nThe response\
+        \ never returns the API key; `connection_settings.has_api_key` says whether\
+        \ one is stored. `is_sandbox` is true when the base URL points at the Odoo\
+        \ 3PL sandbox (`test.` host).\n\nRequires the `integrations.create` permission.\n\
+        \nAuthentication: Bearer token (Personal Access Token)."
       requestBody:
         content:
           application/json:
@@ -732675,19 +732937,20 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access\
         \ Tokens](https://app.sku.io/settings/api).\n:::\n\nBody (all optional):\n\
         - `name` — string, max 255, unique across integration instances.\n- `connection_settings`\
-        \ — object:\n  - `base_url` — string. HTTPS URL ending in `/api/v1/3pl`.\n\
-        \  - `api_key` — string, nullable. Must start with `3pl_`. An empty or null\
-        \ value keeps the stored key.\n- `settings` — object, optional:\n  - `timezone`\
-        \ — string, valid timezone identifier (default `America/Toronto`). The timezone\
-        \ Odoo 3PL's naive date-times are read in.\n  - `auto_create_products` — boolean\
-        \ (default false).\n  - `record_shipping_costs` — boolean (default true).\
-        \ Record the shipping fee Odoo 3PL reports on each shipment as a fulfillment\
-        \ cost.\n  - `sync_start_date` — date, nullable. Anchor for `from_start_date`\
-        \ syncs.\n  - `fulfillment_cost_financial_line_type_id` — integer, nullable,\
-        \ an existing financial line type ID used for recorded shipping costs.\n-\
-        \ `is_automatic_sync_enabled` — boolean, optional. Turns scheduled syncing\
-        \ on or off.\n\nRequires the `integrations.update` permission.\n\nAuthentication:\
-        \ Bearer token (Personal Access Token)."
+        \ — object:\n  - `base_url` — string. HTTPS URL ending in `/api/v1/3pl`. Must\
+        \ resolve to a public address: private, loopback, link-local and cloud-metadata\
+        \ addresses are rejected with `422`.\n  - `api_key` — string, nullable. Must\
+        \ start with `3pl_`. An empty or null value keeps the stored key.\n- `settings`\
+        \ — object, optional:\n  - `timezone` — string, valid timezone identifier\
+        \ (default `America/Toronto`). The timezone Odoo 3PL's naive date-times are\
+        \ read in.\n  - `auto_create_products` — boolean (default false).\n  - `record_shipping_costs`\
+        \ — boolean (default true). Record the shipping fee Odoo 3PL reports on each\
+        \ shipment as a fulfillment cost.\n  - `sync_start_date` — date, nullable.\
+        \ Anchor for `from_start_date` syncs.\n  - `fulfillment_cost_financial_line_type_id`\
+        \ — integer, nullable, an existing financial line type ID used for recorded\
+        \ shipping costs.\n- `is_automatic_sync_enabled` — boolean, optional. Turns\
+        \ scheduled syncing on or off.\n\nRequires the `integrations.update` permission.\n\
+        \nAuthentication: Bearer token (Personal Access Token)."
       requestBody:
         content:
           application/json:
@@ -822298,7 +822561,10 @@ paths:
         :::
 
 
-        Requires admin or power-user permissions.'
+        Requires admin or power-user permissions.
+
+
+        Requires the `integrations.manage` permission.'
       requestBody:
         content: {}
       parameters:
@@ -822462,7 +822728,11 @@ paths:
         currencies (¥1,000 → `1000` for JPY, also KRW, VND, CLP…), thousandths for
         three-decimal currencies (KWD, BHD, JOD, OMR, TND: 1.500 KWD → `1500`). The
         default (outstanding balance / remaining refundable amount) is computed the
-        same way.'
+        same way.
+
+
+        Requires the `sales_orders.manage_payments` permission for a sales order,
+        or `sales_invoices.manage_payments` with `sales_invoice_id`.'
       requestBody:
         content:
           application/json:
@@ -822967,7 +823237,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `integrations.manage` permission.'
       requestBody:
         content: {}
       parameters:
@@ -826033,7 +826306,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `integrations.manage` permission.'
       requestBody:
         content: {}
       parameters:
@@ -827602,7 +827878,10 @@ paths:
         **Permission:** Integrations → Manage (`integrations.manage`).
 
 
-        Authentication: Bearer token (Personal Access Token).'
+        Authentication: Bearer token (Personal Access Token).
+
+
+        Requires the `integrations.manage` permission.'
       requestBody:
         content: {}
       parameters:
@@ -827785,7 +828064,10 @@ paths:
         **Permission:** Integrations → Manage (`integrations.manage`); otherwise `403`.
 
 
-        Authentication: Bearer token (Personal Access Token).'
+        Authentication: Bearer token (Personal Access Token).
+
+
+        Requires the `integrations.manage` permission.'
       requestBody:
         content: {}
       parameters:
@@ -1009562,7 +1009844,10 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        Requires the `inventory.adjust` permission.'
       requestBody:
         content: {}
       parameters:
@@ -1009626,7 +1009911,10 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        Requires the `inventory.adjust` permission.'
       requestBody:
         content: {}
       parameters:
@@ -1009693,7 +1009981,10 @@ paths:
 
         Body:
 
-        - ids (required): Array of FIFO layer IDs to archive'
+        - ids (required): Array of FIFO layer IDs to archive
+
+
+        Requires the `inventory.adjust` permission.'
       requestBody:
         content:
           application/json:
@@ -1009754,7 +1010045,10 @@ paths:
 
         Body:
 
-        - ids (required): Array of FIFO layer IDs to unarchive'
+        - ids (required): Array of FIFO layer IDs to unarchive
+
+
+        Requires the `inventory.adjust` permission.'
       requestBody:
         content:
           application/json:
@@ -1092667,7 +1092961,10 @@ paths:
         loss would split between normal and abnormal. Consumption is proportional
         to the manufacturing order''s planned quantity per component line (good plus
         rejected units). Rows flag a shortage when the projected consumption exceeds
-        the physical on-hand at the contractor site. Read-only: nothing is saved.
+        what the order can draw at the contractor site: its own reservation plus stock
+        nobody holds. Stock another open order reserves there is never drawn, and
+        a receipt that would need it is refused with a 422 naming that order. Read-only:
+        nothing is saved.
 
 
         :::info[Required scope: `manufacturing:read`]
@@ -1092685,12 +1092982,15 @@ paths:
         (optional JSON array — see the parameter).
 
 
-        **Rows (`data[]`):** the component, `on_hand_at_source`, `will_consume` (line
-        unit) and `will_consume_in_stock_uom`, `remaining_after`, `shortage`, `short_by`,
-        the line and stock units, plus each line''s `allowance_percent`, `allowance`,
-        `normal_loss`, `abnormal_loss`, `normal_loss_cost`, `abnormal_loss_cost`,
-        `unit_cost_estimate` and `loss_class` (`normal`, `abnormal` or null). Contractor-supplied
-        components are left out.
+        **Rows (`data[]`):** the component, `on_hand_at_source`, `reserved_for_this_order`,
+        `free_at_source`, `drawable_at_source` (reserved + free), `held_elsewhere`
+        (`type` `manufacturing_order` or `other`, `id`, `number`, `quantity`: who
+        reserves the rest of the site''s stock), `will_consume` (line unit) and `will_consume_in_stock_uom`,
+        `remaining_after` (drawable − will consume), `shortage`, `short_by`, the line
+        and stock units, plus each line''s `allowance_percent`, `allowance`, `normal_loss`,
+        `abnormal_loss`, `normal_loss_cost`, `abnormal_loss_cost`, `unit_cost_estimate`
+        and `loss_class` (`normal`, `abnormal` or null). Contractor-supplied components
+        are left out.
 
 
         `losses` summarises the split: `normal_quantity` / `normal_cost`, `abnormal_quantity`
@@ -1092785,6 +1093085,25 @@ paths:
                           type: integer
                         will_consume_in_stock_uom:
                           type: integer
+                        reserved_for_this_order:
+                          type: integer
+                        free_at_source:
+                          type: integer
+                        drawable_at_source:
+                          type: integer
+                        held_elsewhere:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              type:
+                                type: string
+                              id:
+                                type: integer
+                              number:
+                                type: string
+                              quantity:
+                                type: integer
                         remaining_after:
                           type: integer
                         shortage:
@@ -1092887,7 +1093206,15 @@ paths:
                     on_hand_at_source: 800
                     will_consume: 384
                     will_consume_in_stock_uom: 384
-                    remaining_after: 416
+                    reserved_for_this_order: 400
+                    free_at_source: 0
+                    drawable_at_source: 400
+                    held_elsewhere:
+                    - type: manufacturing_order
+                      id: 57
+                      number: MO-000005
+                      quantity: 400
+                    remaining_after: 16
                     shortage: false
                     short_by: 0
                     uom_id: 1
@@ -1095425,7 +1095752,7 @@ paths:
 
 
         - `packaging_alert_user_id` (required, nullable integer): a user who also
-        gets the "Manufacturing: Factory Packaging Running Short" alert for this contractor''s
+        gets the "Manufacturing: Contractor Stock Running Short" alert for this contractor''s
         site, sent directly to them. Null removes the named person (the alert still
         goes to its normal audience).
 
@@ -1096109,9 +1096436,11 @@ paths:
         **Line fields:** `product`, `fifo_layer_id` / `lot_number` / `expiry_date`
         (lot-tracked products), `system_quantity` (SKU.io''s on hand as of the end
         of the count date), `counted_quantity` (null until entered), `variance` (counted
-        − system), `treatment` and `inventory_adjustment_id` (set when posted). On
-        a draft shown on its own, each line also carries `allowance` (the product''s
-        scrap allowance since the site''s previous posted count) and `default_treatment`
+        − system), `treatment` and `inventory_adjustment_id` (set when posted), `unit_cost`
+        (what the variance is valued at: the site''s average cost on a draft, what
+        the adjustment booked per unit once posted; null when there is none) and `variance_value`.
+        Shown on its own (draft or posted), each line also carries `allowance` (the
+        product''s scrap allowance since the site''s previous posted count) and `default_treatment`
         (what posting applies when you send none).'
       parameters:
       - name: supplier
@@ -1096385,9 +1096714,11 @@ paths:
         **Line fields:** `product`, `fifo_layer_id` / `lot_number` / `expiry_date`
         (lot-tracked products), `system_quantity` (SKU.io''s on hand as of the end
         of the count date), `counted_quantity` (null until entered), `variance` (counted
-        − system), `treatment` and `inventory_adjustment_id` (set when posted). On
-        a draft shown on its own, each line also carries `allowance` (the product''s
-        scrap allowance since the site''s previous posted count) and `default_treatment`
+        − system), `treatment` and `inventory_adjustment_id` (set when posted), `unit_cost`
+        (what the variance is valued at: the site''s average cost on a draft, what
+        the adjustment booked per unit once posted; null when there is none) and `variance_value`.
+        Shown on its own (draft or posted), each line also carries `allowance` (the
+        product''s scrap allowance since the site''s previous posted count) and `default_treatment`
         (what posting applies when you send none).'
       requestBody:
         content:
@@ -1096648,8 +1096979,8 @@ paths:
       tags:
       - Contractors
       summary: Get Contractor Stock Count
-      description: 'Get one contractor stock count with its lines. On a draft each
-        line carries its `allowance` and `default_treatment`.
+      description: 'Get one contractor stock count with its lines. Each line carries
+        its `unit_cost`, `allowance` and `default_treatment`.
 
 
         :::info[Required scope: `manufacturing:read`]
@@ -1096674,9 +1097005,11 @@ paths:
         **Line fields:** `product`, `fifo_layer_id` / `lot_number` / `expiry_date`
         (lot-tracked products), `system_quantity` (SKU.io''s on hand as of the end
         of the count date), `counted_quantity` (null until entered), `variance` (counted
-        − system), `treatment` and `inventory_adjustment_id` (set when posted). On
-        a draft shown on its own, each line also carries `allowance` (the product''s
-        scrap allowance since the site''s previous posted count) and `default_treatment`
+        − system), `treatment` and `inventory_adjustment_id` (set when posted), `unit_cost`
+        (what the variance is valued at: the site''s average cost on a draft, what
+        the adjustment booked per unit once posted; null when there is none) and `variance_value`.
+        Shown on its own (draft or posted), each line also carries `allowance` (the
+        product''s scrap allowance since the site''s previous posted count) and `default_treatment`
         (what posting applies when you send none).'
       parameters:
       - name: contractorStockCount
@@ -1096780,6 +1097113,8 @@ paths:
                               type: integer
                             variance:
                               type: integer
+                            unit_cost:
+                              type: number
                             variance_value:
                               type: string
                               nullable: true
@@ -1096836,6 +1097171,7 @@ paths:
                       system_quantity: 2615
                       counted_quantity: 2590
                       variance: -25
+                      unit_cost: 0.4
                       variance_value: null
                       treatment: null
                       inventory_adjustment_id: null
@@ -1096850,6 +1097186,7 @@ paths:
                       system_quantity: 1200
                       counted_quantity: 1140
                       variance: -60
+                      unit_cost: 0.4
                       variance_value: null
                       treatment: null
                       inventory_adjustment_id: null
@@ -1096909,9 +1097246,11 @@ paths:
         **Line fields:** `product`, `fifo_layer_id` / `lot_number` / `expiry_date`
         (lot-tracked products), `system_quantity` (SKU.io''s on hand as of the end
         of the count date), `counted_quantity` (null until entered), `variance` (counted
-        − system), `treatment` and `inventory_adjustment_id` (set when posted). On
-        a draft shown on its own, each line also carries `allowance` (the product''s
-        scrap allowance since the site''s previous posted count) and `default_treatment`
+        − system), `treatment` and `inventory_adjustment_id` (set when posted), `unit_cost`
+        (what the variance is valued at: the site''s average cost on a draft, what
+        the adjustment booked per unit once posted; null when there is none) and `variance_value`.
+        Shown on its own (draft or posted), each line also carries `allowance` (the
+        product''s scrap allowance since the site''s previous posted count) and `default_treatment`
         (what posting applies when you send none).'
       requestBody:
         content:
@@ -1097263,9 +1097602,11 @@ paths:
         **Line fields:** `product`, `fifo_layer_id` / `lot_number` / `expiry_date`
         (lot-tracked products), `system_quantity` (SKU.io''s on hand as of the end
         of the count date), `counted_quantity` (null until entered), `variance` (counted
-        − system), `treatment` and `inventory_adjustment_id` (set when posted). On
-        a draft shown on its own, each line also carries `allowance` (the product''s
-        scrap allowance since the site''s previous posted count) and `default_treatment`
+        − system), `treatment` and `inventory_adjustment_id` (set when posted), `unit_cost`
+        (what the variance is valued at: the site''s average cost on a draft, what
+        the adjustment booked per unit once posted; null when there is none) and `variance_value`.
+        Shown on its own (draft or posted), each line also carries `allowance` (the
+        product''s scrap allowance since the site''s previous posted count) and `default_treatment`
         (what posting applies when you send none).'
       requestBody:
         content:
@@ -1097550,9 +1097891,11 @@ paths:
         **Line fields:** `product`, `fifo_layer_id` / `lot_number` / `expiry_date`
         (lot-tracked products), `system_quantity` (SKU.io''s on hand as of the end
         of the count date), `counted_quantity` (null until entered), `variance` (counted
-        − system), `treatment` and `inventory_adjustment_id` (set when posted). On
-        a draft shown on its own, each line also carries `allowance` (the product''s
-        scrap allowance since the site''s previous posted count) and `default_treatment`
+        − system), `treatment` and `inventory_adjustment_id` (set when posted), `unit_cost`
+        (what the variance is valued at: the site''s average cost on a draft, what
+        the adjustment booked per unit once posted; null when there is none) and `variance_value`.
+        Shown on its own (draft or posted), each line also carries `allowance` (the
+        product''s scrap allowance since the site''s previous posted count) and `default_treatment`
         (what posting applies when you send none).'
       requestBody:
         content:
@@ -1183748,7 +1184091,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content:
           application/json:
@@ -1184074,7 +1184420,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content:
           application/json:
@@ -1184260,7 +1184609,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `settings.update` permission.'
       parameters:
       - name: returnDispositionPolicy
         in: path
@@ -1184316,7 +1184668,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `settings.update` permission.'
       requestBody:
         content:
           application/json:
@@ -1342030,7 +1342385,9 @@ paths:
         \   \"tracked_job_log_id\": 9221,\n    \"status\": \"processing\"\n  },\n\
         \  \"message\": \"OCR processing started.\"\n}\n```\n\nResponse 422 (OCR disabled):\n\
         ```json\n{ \"message\": \"Landed Cost Invoice OCR is not enabled. Please configure\
-        \ it in Settings → Invoice OCR.\" }\n```"
+        \ it in Settings → Invoice OCR.\" }\n```\n\nRequires the `purchase_orders.update`\
+        \ or `bills.create` permission. Applying to purchase orders (non-empty `targets`)\
+        \ requires `purchase_orders.update`."
       requestBody:
         content:
           multipart/form-data:
@@ -1342165,7 +1342522,11 @@ paths:
 
         { "message": "Confirmed extractions cannot be deleted." }
 
-        ```'
+        ```
+
+
+        Requires the `purchase_orders.update` or `bills.create` permission. Applying
+        to purchase orders (non-empty `targets`) requires `purchase_orders.update`.'
       parameters:
       - name: landed_cost_extraction_id
         in: path
@@ -1342312,7 +1342673,9 @@ paths:
         \ on the bill is more than the value of the goods it is for, the request is\
         \ refused with 422 and `code: \"freight_exceeds_goods\"` (with `freight_amount`,\
         \ `goods_value` and `percent`).\n- confirm_freight_exceeds_goods (optional,\
-        \ boolean, default false): save it anyway."
+        \ boolean, default false): save it anyway.\n\nRequires the `purchase_orders.update`\
+        \ or `bills.create` permission. Applying to purchase orders (non-empty `targets`)\
+        \ requires `purchase_orders.update`."
       requestBody:
         content:
           application/json:
@@ -1342429,7 +1342792,9 @@ paths:
         \n}\n```\n\n**Response 422 (already confirmed):**\n```json\n{ \"message\"\
         : \"Confirmed extractions cannot be re-scanned.\" }\n```\n\n**Response 422\
         \ (file missing):**\n```json\n{ \"message\": \"Cannot re-scan — original file\
-        \ is no longer available.\" }\n```"
+        \ is no longer available.\" }\n```\n\nRequires the `purchase_orders.update`\
+        \ or `bills.create` permission. Applying to purchase orders (non-empty `targets`)\
+        \ requires `purchase_orders.update`."
       requestBody:
         content:
           application/json:
@@ -1342486,7 +1342851,11 @@ paths:
         review UI. |
 
 
-        Refuses (422) if the extraction is in `confirmed` status.'
+        Refuses (422) if the extraction is in `confirmed` status.
+
+
+        Requires the `purchase_orders.update` or `bills.create` permission. Applying
+        to purchase orders (non-empty `targets`) requires `purchase_orders.update`.'
       requestBody:
         content:
           application/json:
@@ -1342643,7 +1343012,8 @@ paths:
         \ updated.\"\n}\n```\n\n**Response 422 (validation):**\n```json\n{\n  \"message\"\
         : \"The cost category id field is required.\",\n  \"errors\": {\n    \"cost_category_id\"\
         : [\"The cost category id field is required.\"],\n    \"keywords.0\": [\"\
-        Each keyword must be at least 2 characters.\"]\n  }\n}\n```"
+        Each keyword must be at least 2 characters.\"]\n  }\n}\n```\n\nRequires the\
+        \ `settings.update` permission."
       requestBody:
         content:
           application/json:
@@ -1568211,7 +1568581,11 @@ paths:
         the input.
 
 
-        Requires the `webhooks:manage` scope, plus the event''s own READ scope.'
+        Requires the `webhooks:manage` scope, plus the event''s own READ scope.
+
+
+        Requires the `settings.update` permission. A token acts as its user, so the
+        token''s user needs it as well; without it the request is refused with 403.'
       requestBody:
         content:
           application/json:
@@ -1568526,7 +1568900,15 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Who may delete: a user with the `settings.update` permission may delete any
+        subscription. Without it, the connected app (OAuth client) that created a
+        subscription may always delete it, with any of that app''s tokens, so a REST
+        Hooks client can unsubscribe; a subscription created with a session or personal
+        access token may be deleted by the same user. Anyone else gets 403 with a
+        `message`.'
       parameters:
       - name: X-Tenant-Id
         in: header
@@ -1568593,7 +1568975,11 @@ paths:
 
         Subscriptions are scoped to the tenant, not to the user who created them:
         any caller holding `webhooks:manage` on the tenant may act on any subscription
-        it can see in the list. An id that does not exist on the tenant returns 404.'
+        it can see in the list. An id that does not exist on the tenant returns 404.
+
+
+        Requires the `settings.update` permission. A token acts as its user, so the
+        token''s user needs it as well; without it the request is refused with 403.'
       requestBody:
         content: {}
       parameters:
@@ -1568737,7 +1569123,11 @@ paths:
 
         Subscriptions are scoped to the tenant, not to the user who created them:
         any caller holding `webhooks:manage` on the tenant may act on any subscription
-        it can see in the list. An id that does not exist on the tenant returns 404.'
+        it can see in the list. An id that does not exist on the tenant returns 404.
+
+
+        Requires the `settings.update` permission. A token acts as its user, so the
+        token''s user needs it as well; without it the request is refused with 403.'
       requestBody:
         content: {}
       parameters:
@@ -1569018,7 +1569408,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Requires the `settings.update` permission. A token acts as its user, so the
+        token''s user needs it as well; without it the request is refused with 403.'
       requestBody:
         content: {}
       parameters:
