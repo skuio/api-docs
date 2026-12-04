@@ -266,6 +266,7 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "guides/rate-limits", label: "Rate Limits" },
     { type: "doc", id: "guides/webhooks", label: "Webhooks" },
     { type: "doc", id: "guides/staying-notified", label: "Staying Notified" },
+    { type: "doc", id: "guides/reporting-integrations", label: "Reporting & BI Integrations" },
     { type: "doc", id: "guides/common-operations", label: "Common Operations" },
     {
       type: "category",
