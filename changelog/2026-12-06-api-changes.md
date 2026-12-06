@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-06
-description: This release includes 150 additions.
+description: This release includes 154 additions.
 authors: [product-team]
 tags: [added]
 date: 2026-12-06
 ---
 
-This release includes 150 additions.
+This release includes 154 additions.
 
 <!-- truncate -->
 
@@ -45,6 +45,8 @@ This release includes 150 additions.
 - `GET /api/a2x/reconciliations/{reconciliation}/lines` — List A2X Reconciliation Lines
 
 ### Amazon
+- `POST /api/amazon/{integrationInstance}/inbound/shipments/{shipment}/correct-and-process` — Correct and Process Inbound
+- `GET /api/amazon/{integrationInstance}/inbound/shipments/{shipment}/correct-and-process-preview` — Preview Correct and Process Inbound
 - `GET /api/amazon/{integrationInstance}/virtual-bundles/bundle-drafts/fba-available` — Get FBA Stock for Bundle Draft Components
 
 ### Authorization Links
@@ -54,6 +56,9 @@ This release includes 150 additions.
 ### BOMs
 - `PATCH /api/manufacturing/boms/{bom}/component-lines/{bomComponentLine}/packaging` — Update BOM Component Line Packaging
 - `GET /api/manufacturing/boms/{bom}/cost-sheet` — Get BOM Cost Sheet
+
+### Channel Order History
+- `GET /api/v2/integration-instances/{integrationInstance}/order-history/open-orders/ignored` — List Ignored Open Pre-Start Orders
 
 ### Customers
 - `DELETE /api/customers/{customer}/shelf-life-rules` — Bulk Delete Customer Shelf Life Rules
@@ -75,13 +80,10 @@ This release includes 150 additions.
 
 ### Harvest Receipts
 - `GET /api/harvest-receipts` — List Harvest Receipts
-- `POST /api/harvest-receipts` — Record Harvest Receipt
 - `GET /api/harvest-receipts/export` — Export Harvest Receipts
-- `POST /api/harvest-receipts/preview-lot-code` — Preview Harvest Lot Code
 - `GET /api/harvest-receipts/settings` — Get Harvest Settings
 - `GET /api/harvest-receipts/{harvestReceipt}` — Get Harvest Receipt
 - `PATCH /api/harvest-receipts/{harvestReceipt}` — Update Harvest Receipt
-- `POST /api/harvest-receipts/{harvestReceipt}/void` — Void Harvest Receipt
 
 ### Lot Genealogy
 - `GET /api/manufacturing/lot-genealogy/by-growing-location` — Trace by Growing Location
@@ -148,6 +150,6 @@ This release includes 150 additions.
 - `GET /api/traceability/lot-codes` — Get Traceability Lot Code
 - `GET /api/traceability/sfcr` — Get SFCR Record
 
-_…plus 50 more (see the API reference)._
+_…plus 54 more (see the API reference)._
 
 _Spec version 1.0.0 → 1.0.0._
