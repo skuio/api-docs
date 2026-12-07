@@ -317032,7 +317032,19 @@ paths:
         Authentication: Requires Bearer token
 
 
-        Response: application/pdf file download'
+        Response: application/pdf file download
+
+
+        **Ship together holds (SUPP-3682):** an order held in an active Ship together
+        link answers **409** with JSON instead of the PDF: `message` (the warning
+        to confirm) and `data.ship_together_hold` (`sales_order_id`, `sales_order_number`,
+        `hold`, `can_print_held`). Printing it on its own takes it out of its link,
+        so send `print_held=1` to print it. That needs the `sales_orders.update` and
+        `fulfillment_orders.update` permissions (the same as Unlink); without them
+        `can_print_held` is false and the request keeps answering 409. A confirmed
+        print stamps the order and its unmerged fulfillment orders at the link''s
+        warehouse as printed (so no second slip prints for them) and takes the order
+        out of its link at once.'
       parameters:
       - name: sales_order
         in: path
@@ -317042,10 +317054,45 @@ paths:
         description: Sales Order ID
         example: '100'
       responses:
-        '200':
-          description: Successful response
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
           content:
-            application/json: {}
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      ship_together_hold:
+                        type: object
+                        properties:
+                          sales_order_id:
+                            type: integer
+                          sales_order_number:
+                            type: string
+                          hold:
+                            type: string
+                          can_print_held:
+                            type: boolean
+                example:
+                  message: 'SO-1042 is held to ship together with its linked orders.
+                    Ship together: waiting to ship with SO-1043 as one shipment. Printing
+                    its packing slip now takes it out of the link: it ships on its
+                    own, without the other linked orders.'
+                  data:
+                    ship_together_hold:
+                      sales_order_id: 1042
+                      sales_order_number: SO-1042
+                      hold: 'Ship together: waiting to ship with SO-1043 as one shipment.'
+                      can_print_held: true
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1185746,6 +1185793,15 @@ paths:
         - Otherwise, poll the tracked job log endpoints with the returned ID; the
         completed job''s results include the download URL and per-order failures.
 
+        - Ship together holds (SUPP-3682): an order held in an active Ship together
+        link is left out of the print, because printing it would take it out of the
+        link. It is not a failure: each one is listed in the job''s `results.errors`
+        with `ship_together_hold: true` and counted in `results.held_count`, never
+        in `failed_count`. When the job finished in time, the response lists their
+        messages in `held_messages` and one short sentence in `held_summary`. When
+        every order is held, the job completes (not fails) with `results.nothing_printed:
+        true`, no file, and a message ending `Nothing was printed.`
+
 
         **Requires permission:** `sales_orders.update`'
       requestBody:
@@ -1185792,6 +1185848,23 @@ paths:
                       file: https://cdn.sku.io/tenant-acme/reports/packing-slips-2026-07-06-9f3b1c.pdf
                       printed_count: 3
                       failed_count: 0
+                    message: Packing slip generation started. Track progress in the
+                      job tray.
+                example-2:
+                  summary: 200 Held Order Left Out
+                  value:
+                    data:
+                      tracked_job_log_id: 84312
+                      file: https://cdn.sku.io/tenant-acme/reports/packing-slips-2026-12-07-1a2b3c.pdf
+                      printed_count: 2
+                      failed_count: 0
+                      held_messages:
+                      - 'Order SO-1042 was left out of this print because it is held
+                        to ship together with its linked orders. Ship together: waiting
+                        to ship with SO-1043 as one shipment.'
+                      held_summary: 'Order SO-1042 was left out of this print because
+                        it is held to ship together with its linked orders. Ship together:
+                        waiting to ship with SO-1043 as one shipment.'
                     message: Packing slip generation started. Track progress in the
                       job tray.
         '422':
@@ -1416571,7 +1416644,30 @@ paths:
 
 
         **Required permission:** `fulfillment_orders.index` (Fulfillment Orders →
-        View). A token also needs its `orders` scope.'
+        View). A token also needs its `orders` scope.
+
+
+        **Ship together holds (SUPP-3682):** an unmerged fulfillment order whose sales
+        order is in an active Ship together link, at the link''s warehouse, is held:
+        printing it on its own would take it out of the link. The same order''s fulfillment
+        order at another warehouse is not part of the link and prints normally.
+
+        - Several ids (inline or queued): held orders are left out of the print. Each
+        one adds a warning under `warnings.ids.<id>` (HTTP 299, `status: warning`)
+        with its full reason. The `message` names one left-out order with its reason,
+        or several in one sentence, e.g. `2 orders were left out of this print because
+        they are held to ship together with their linked orders: SO-1042, SO-1044.`
+        When every selected order is held, nothing is printed and the message ends
+        `Nothing was printed.` `print_held` never applies here.
+
+        - One id that is held, without `print_held` (or without the permissions it
+        needs): nothing is printed. The response returns `data.ship_together_hold`
+        (`fulfillment_order_id`, `sales_order_number`, `hold`, `can_print_held`) and
+        a `message`: the warning to confirm, or, when `can_print_held` is false, that
+        only someone who can unlink orders can print it on its own. Send the request
+        again with `print_held=1` to print it; the order then leaves its link at once.
+
+        - Merged fulfillment orders are never held.'
       parameters:
       - name: ids
         in: query
@@ -1416607,6 +1416703,74 @@ paths:
                     status: success
                     message: There are no packing slips for the selected fulfillment
                       orders.
+                example-2:
+                  summary: 200 Held To Ship Together (single id)
+                  value:
+                    data:
+                      ship_together_hold:
+                        fulfillment_order_id: 6
+                        sales_order_number: SO-1042
+                        hold: 'Ship together: waiting to ship with SO-1043 as one
+                          shipment.'
+                        can_print_held: true
+                    status: success
+                    message: 'SO-1042 is held to ship together with its linked orders.
+                      Ship together: waiting to ship with SO-1043 as one shipment.
+                      Printing its packing slip now takes it out of the link: it ships
+                      on its own, without the other linked orders.'
+        '299':
+          description: Warning
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      file:
+                        type: string
+                  status:
+                    type: string
+                  message:
+                    type: string
+                  warnings:
+                    type: object
+                    properties:
+                      ids.6:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                            data:
+                              type: object
+                              properties:
+                                fulfillment_order_id:
+                                  type: integer
+                example:
+                  data:
+                    file: https://{{domain}}/storage/reports/packing-slips-6-7.pdf
+                  status: warning
+                  message: 'Order SO-1042 was left out of this print because it is
+                    held to ship together with its linked orders. Ship together: waiting
+                    to ship with SO-1043 as one shipment.'
+                  warnings:
+                    ids.6:
+                    - message: 'Order SO-1042 was left out of this print because it
+                        is held to ship together with its linked orders. Ship together:
+                        waiting to ship with SO-1043 as one shipment.'
+                      code: ARE_NOT_PRINTED
+                      data:
+                        fulfillment_order_id: 6
         '403':
           description: Forbidden
           headers:
