@@ -1026380,7 +1026380,7 @@ paths:
 
         - `requires_confirmation` — true whenever delta != 0
 
-        - `can_update` — false when either block applies
+        - `can_update` — false when any block applies
 
         - `blocks.below_received` — true if the requested quantity is below the total
         already received against this line; adjust receipts first
@@ -1026389,10 +1026389,22 @@ paths:
         parent warehouse transfer line quantity (the WT line caps the shipment, not
         source on-hand stock)
 
+        - `blocks.amazon_shortage_recorded` — Amazon FBA transfers only: true when
+        an inbound shortage is already recorded for the Amazon shipment; delete the
+        shortage first
+
+        - `amazon_shipment_emptied` — Amazon FBA transfers only: true when the edit
+        would leave every line of the Amazon shipment at 0 shipped; cancel the transfer
+        instead
+
+        - `is_amazon_fba` — true when the transfer goes to an Amazon FBA warehouse
+
         - `implications.shipment_quantity` / `transfer_quantity` / `received_quantity`
         / `in_transit_quantity` — current vs after-update values. The parent warehouse
-        transfer line quantity is ALWAYS unchanged (BBP invariant: the WT line is
-        the canonical record of original intent).'
+        transfer line quantity is unchanged, except on Amazon FBA transfers: there
+        the unshipped remainder of the line is cancelled, `received_quantity` is what
+        Amazon has checked in, and `in_transit_quantity` is what Amazon is still expected
+        to receive.'
       parameters:
       - name: quantity
         in: query
@@ -1026451,6 +1026463,12 @@ paths:
                             type: boolean
                           above_transfer_line:
                             type: boolean
+                          amazon_shortage_recorded:
+                            type: boolean
+                          amazon_shipment_emptied:
+                            type: boolean
+                      is_amazon_fba:
+                        type: boolean
                       implications:
                         type: object
                         properties:
@@ -1026502,6 +1026520,9 @@ paths:
                     blocks:
                       below_received: false
                       above_transfer_line: false
+                      amazon_shortage_recorded: false
+                      amazon_shipment_emptied: false
+                    is_amazon_fba: false
                     implications:
                       shipment_quantity:
                         label: Warehouse transfer shipment line quantity
@@ -1026578,8 +1026599,13 @@ paths:
         - Decrease: returns `abs(delta)` units to source on-hand and removes them
         from in-transit at the destination.
 
-        - The parent warehouse transfer line quantity is NEVER mutated by this endpoint
-        — it preserves the original transfer intent (BBP invariant).
+        - The parent warehouse transfer line quantity is not changed — it preserves
+        the original transfer intent.
+
+        - Amazon FBA transfers: the Amazon inbound''s shipped quantity follows the
+        edit, the line''s unshipped remainder is cancelled (so the transfer is not
+        left partially shipped), and received/status are re-read from Amazon''s receipts.
+        Units Amazon checked in above the new quantity read as over-received.
 
 
         Errors:
@@ -1026590,6 +1026616,14 @@ paths:
         - `422 Unprocessable Entity` with `data.blocks.below_received: true` — requested
         quantity is below the total already received against this line; adjust receipts
         first.
+
+        - `422 Unprocessable Entity` with `data.blocks.amazon_shortage_recorded: true`
+        — an inbound shortage is already recorded for this Amazon shipment; delete
+        it before changing the shipped quantity.
+
+        - `422 Unprocessable Entity` with `data.blocks.amazon_shipment_emptied: true`
+        — Amazon FBA transfers only: every line of the Amazon shipment would ship
+        0; cancel the warehouse transfer instead.
 
         - `422 Unprocessable Entity` with `data.blocks.above_transfer_line: true`
         — requested quantity exceeds the parent warehouse transfer line quantity.
@@ -1035783,7 +1035817,12 @@ paths:
         - auto_merge_settle_minutes: optional nullable integer, 1-60 — hold an order
         at most this many minutes, once, while one of the same customer''s orders
         to that address is about to be ready. null (default) never waits. Orders due
-        to ship today or at ship-by risk never wait.'
+        to ship today or at ship-by risk never wait.
+
+
+        - `warehouses.*.ship_together_max_hold_hours` (optional, integer 1-336, default
+        48): the longest a ready order linked to ship together waits at this warehouse
+        for its linked orders before it ships on its own.'
       requestBody:
         content:
           application/json:
@@ -1195918,7 +1195957,15 @@ paths:
         **Imported history:** each row carries `historical_import`: null for an ordinary
         order, or `{"order_history_run_id": 42}` for an order imported as history
         (`order_history_run_id` is null when it came through the `X-Import-Mode: historical`
-        header rather than a run).'
+        header rather than a run).
+
+
+        `filter[ship_together]=true` lists only orders in an active ship-together
+        link (`false`: only orders not linked); also available as an advanced filter
+        column `ship_together` (`is` / `is_not`). Each linked row carries `ship_together`:
+        `group_id`, `partners` (`id`, `sales_order_number`), `first_ready_at`, `held_until`
+        (set while an order of the link is held) and `waiting` (what the link waits
+        for).'
       parameters: []
       responses:
         '200':
@@ -1213569,7 +1213616,13 @@ paths:
         `notes` lists the same facts as `warnings`, each as an object: `code` (`different_customers`,
         `different_channels`, `different_currencies` or `existing_shipment`), `summary`
         (a one-line version) and `detail` (the full sentence, identical to the matching
-        `warnings` entry).'
+        `warnings` entry).
+
+
+        `ship_together` is set only when the orders cannot merge because an order
+        has nothing waiting to ship yet, and they can instead be linked to ship together
+        when its stock arrives (see Ship Together → Link Sales Orders to Ship Together);
+        it has the same shape as Preview Ship Together Link. Otherwise `null`.'
       requestBody:
         content:
           application/json:
@@ -1215502,6 +1215555,615 @@ paths:
         '403': *id005
       x-required-scope: orders:read
       operationId: get-api-v2-sales-orders-salesorder-active-merge-group
+  /api/sales-orders/ship-together/preview:
+    post:
+      tags:
+      - Merged Shipments
+      summary: Preview Ship Together Link
+      description: 'Check whether two or more sales orders can be linked to ship together,
+        before anything changes.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Returns `can_link`, every reason they cannot (`blockers`), the warehouse they
+        ship from, its maximum hold in hours, and per order whether its stock is ready
+        and what it waits for.
+
+
+        Refused when an order is already linked, cancelled, a draft, closed, a pickup
+        or dropship order, on hold, has nothing left to ship, ships from more than
+        one warehouse, has no shipping address, was already sent to or printed at
+        the warehouse, or is already in a merged shipment; when the orders go to different
+        warehouses or addresses; or when the warehouse does not dispatch automatically.
+
+
+        **Body fields:**
+
+        - `sales_order_ids` (required, array of 2-20 distinct sales order ids).
+
+
+        Each entry in `orders`: `sales_order_id`, `sales_order_number`, `ready` (all
+        its stock is in), `status_text` (e.g. `In stock`, `Waiting on PO-24631, due
+        7 Dec`, `Partly in stock`, `In stock, held`), `held` and `blockers`.
+
+
+        Authentication: Requires Bearer token. A token also needs its `orders` scope.
+
+
+        **Required permission:** `sales_orders.index` (Sales Orders → View).'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sales_order_ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                sales_order_ids:
+                - 1001
+                - 1002
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      can_link:
+                        type: boolean
+                      blockers:
+                        type: array
+                      warehouse_id:
+                        type: integer
+                      warehouse_name:
+                        type: string
+                      max_hold_hours:
+                        type: integer
+                      orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            sales_order_id:
+                              type: integer
+                            sales_order_number:
+                              type: string
+                            ready:
+                              type: boolean
+                            status_text:
+                              type: string
+                            held:
+                              type: boolean
+                            blockers:
+                              type: array
+                example:
+                  data:
+                    can_link: true
+                    blockers: []
+                    warehouse_id: 3
+                    warehouse_name: Melbourne DC
+                    max_hold_hours: 48
+                    orders:
+                    - sales_order_id: 1001
+                      sales_order_number: SO-1001
+                      ready: true
+                      status_text: In stock
+                      held: false
+                      blockers: []
+                    - sales_order_id: 1002
+                      sales_order_number: SO-1002
+                      ready: false
+                      status_text: Waiting on PO-24631, due 7 Dec
+                      held: false
+                      blockers: []
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      sales_order_ids:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The sales order ids field must have at least 2 items.
+                  errors:
+                    sales_order_ids:
+                    - The sales order ids field must have at least 2 items.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:write
+      operationId: post-api-sales-orders-ship-together-preview
+  /api/sales-orders/ship-together:
+    post:
+      tags:
+      - Merged Shipments
+      summary: Link Sales Orders to Ship Together
+      description: 'Link two or more sales orders so they ship as one package when
+        the last one''s stock arrives. Nothing merges now; each order gets a note
+        and is re-checked for dispatch.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Answers `201` with the link as seen from the first order. A refused link answers
+        `422` with `error`, `blockers` and a fresh `preview` (same shape as Preview
+        Ship Together Link).
+
+
+        **Body fields:**
+
+        - `sales_order_ids` (required, array of 2-20 distinct sales order ids).
+
+
+        Authentication: Requires Bearer token. A token also needs its `orders` scope.
+
+
+        **Required permissions:** `sales_orders.update` (Sales Orders → Edit) and
+        `fulfillment_orders.update` (Fulfillment Orders → Edit).'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sales_order_ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                sales_order_ids:
+                - 1001
+                - 1002
+      parameters: []
+      responses:
+        '201':
+          description: Created
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      group_id:
+                        type: integer
+                      sales_order_id:
+                        type: integer
+                      summary:
+                        type: string
+                      detail:
+                        type: string
+                      held:
+                        type: boolean
+                      first_ready_at:
+                        type: string
+                        nullable: true
+                      hold_until:
+                        type: string
+                        nullable: true
+                      max_hold_hours:
+                        type: integer
+                      warehouse_id:
+                        type: integer
+                      warehouse_name:
+                        type: string
+                      orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            sales_order_id:
+                              type: integer
+                            sales_order_number:
+                              type: string
+                            ready:
+                              type: boolean
+                            status_text:
+                              type: string
+                            held:
+                              type: boolean
+                            blockers:
+                              type: array
+                  message:
+                    type: string
+                example:
+                  data:
+                    group_id: 17
+                    sales_order_id: 1001
+                    summary: Ship together with SO-1002, waiting on PO-24631, due
+                      7 Dec
+                    detail: 'Nothing is held yet. The first order whose stock is ready
+                      waits up to 48 h for the others: it is not sent to the warehouse
+                      and is left out of packing slip prints. When every order is
+                      ready they ship as one shipment.'
+                    held: false
+                    first_ready_at: null
+                    hold_until: null
+                    max_hold_hours: 48
+                    warehouse_id: 3
+                    warehouse_name: Melbourne DC
+                    orders:
+                    - sales_order_id: 1001
+                      sales_order_number: SO-1001
+                      ready: true
+                      status_text: In stock
+                      held: false
+                      blockers: []
+                    - sales_order_id: 1002
+                      sales_order_number: SO-1002
+                      ready: false
+                      status_text: Waiting on PO-24631, due 7 Dec
+                      held: false
+                      blockers: []
+                  message: Linked 2 orders to ship together.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  blockers:
+                    type: array
+                    items:
+                      type: string
+                  preview:
+                    type: object
+                    properties:
+                      can_link:
+                        type: boolean
+                      blockers:
+                        type: array
+                        items:
+                          type: string
+                      warehouse_id:
+                        type: integer
+                      warehouse_name:
+                        type: string
+                      max_hold_hours:
+                        type: integer
+                      orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            sales_order_id:
+                              type: integer
+                            sales_order_number:
+                              type: string
+                            ready:
+                              type: boolean
+                            status_text:
+                              type: string
+                            held:
+                              type: boolean
+                            blockers:
+                              type: array
+                example:
+                  error: These orders can't be linked to ship together.
+                  blockers:
+                  - SO-1002 was already sent to the warehouse.
+                  preview:
+                    can_link: false
+                    blockers:
+                    - SO-1002 was already sent to the warehouse.
+                    warehouse_id: 3
+                    warehouse_name: Melbourne DC
+                    max_hold_hours: 48
+                    orders:
+                    - sales_order_id: 1001
+                      sales_order_number: SO-1001
+                      ready: true
+                      status_text: In stock
+                      held: false
+                      blockers: []
+                    - sales_order_id: 1002
+                      sales_order_number: SO-1002
+                      ready: false
+                      status_text: Waiting on PO-24631, due 7 Dec
+                      held: false
+                      blockers: []
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:write
+      operationId: post-api-sales-orders-ship-together
+  /api/sales-orders/{salesOrder}/ship-together:
+    get:
+      tags:
+      - Merged Shipments
+      summary: Get Sales Order Ship Together Link
+      description: 'Get the active ship-together link the sales order is in, or `data:
+        null` when it is not linked.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Returns a one-line `summary` (who it ships with and what the link waits for),
+        a longer `detail`, whether this order is `held`, when the first order was
+        ready (`first_ready_at`), when a held order is released on its own (`hold_until`),
+        the warehouse''s `max_hold_hours`, and every linked order.
+
+
+        Each entry in `orders`: `sales_order_id`, `sales_order_number`, `ready` (all
+        its stock is in), `status_text` (e.g. `In stock`, `Waiting on PO-24631, due
+        7 Dec`, `Partly in stock`, `In stock, held`), `held` and `blockers`.
+
+
+        Authentication: Requires Bearer token. A token also needs its `orders` scope.
+
+
+        **Required permission:** `sales_orders.index` (Sales Orders → View).'
+      parameters:
+      - name: salesOrder
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The sales order ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 OK
+                  value:
+                    data:
+                      group_id: 17
+                      sales_order_id: 1001
+                      summary: Ship together with SO-1002, waiting on PO-24631, due
+                        7 Dec
+                      detail: 'The first order whose stock was ready is held until
+                        7 Dec 03:00: it is not sent to the warehouse and is left out
+                        of packing slip prints. When every order is ready they ship
+                        as one shipment; at the end of the hold the ready order ships
+                        alone.'
+                      held: true
+                      first_ready_at: '2026-12-05T03:00:00+00:00'
+                      hold_until: '2026-12-07T03:00:00+00:00'
+                      max_hold_hours: 48
+                      warehouse_id: 3
+                      warehouse_name: Melbourne DC
+                      orders:
+                      - sales_order_id: 1001
+                        sales_order_number: SO-1001
+                        ready: true
+                        status_text: In stock, held
+                        held: true
+                        blockers: []
+                      - sales_order_id: 1002
+                        sales_order_number: SO-1002
+                        ready: false
+                        status_text: Waiting on PO-24631, due 7 Dec
+                        held: false
+                        blockers: []
+                example-1:
+                  summary: 200 Not Linked
+                  value:
+                    data: null
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:read
+      operationId: get-api-sales-orders-salesorder-ship-together
+  /api/sales-orders/{salesOrder}/ship-together/ship-now:
+    post:
+      tags:
+      - Merged Shipments
+      summary: Ship Sales Order Now Without Its Linked Orders
+      description: 'Take the sales order out of its ship-together link so it ships
+        on its own (it is re-checked for dispatch within a minute). The other linked
+        orders keep waiting for each other; a link left with one order ends.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token. A token also needs its `orders` scope.
+
+
+        **Required permissions:** `sales_orders.update` (Sales Orders → Edit) and
+        `fulfillment_orders.update` (Fulfillment Orders → Edit).'
+      requestBody:
+        content: {}
+      parameters:
+      - name: salesOrder
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The sales order ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+                example:
+                  data: null
+                  message: SO-1001 ships on its own now.
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                example:
+                  error: This order is not linked to ship together.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: orders:write
+      operationId: post-api-sales-orders-salesorder-ship-together-ship-now
+  /api/sales-orders/{salesOrder}/ship-together/unlink:
+    post:
+      tags:
+      - Merged Shipments
+      summary: Unlink Ship Together Orders
+      description: 'End the ship-together link the sales order is in. Every linked
+        order ships on its own as soon as its stock is ready, and each gets a note.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token. A token also needs its `orders` scope.
+
+
+        **Required permissions:** `sales_orders.update` (Sales Orders → Edit) and
+        `fulfillment_orders.update` (Fulfillment Orders → Edit).'
+      requestBody:
+        content: {}
+      parameters:
+      - name: salesOrder
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The sales order ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: string
+                    nullable: true
+                  message:
+                    type: string
+                example:
+                  data: null
+                  message: Unlinked. Each order ships on its own.
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                example:
+                  error: This order is not linked to ship together.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: orders:write
+      operationId: post-api-sales-orders-salesorder-ship-together-unlink
   /api/sales-invoices:
     get:
       tags:
@@ -1361184,10 +1361846,24 @@ paths:
 
         `installment_schedule` appears only when the bill''s payment term settles
         its remainder in more than one final-goods-invoice tranche (e.g. 40% at each
-        shipment''s dispatch, 40% net 30 on its receipt). Each entry carries the tranche''s
-        own due date, amount, settled and outstanding figures; the bill''s `due_date`
-        tracks the earliest tranche still owed and advances automatically as payments
-        settle earlier tranches.
+        shipment''s dispatch, 40% net 30 on its receipt), or in one per-shipment tranche
+        spread over two or more shipments. Each entry carries the tranche''s own due
+        date, amount, settled and outstanding figures, plus what dated it: `basis_date`,
+        `basis_label` (e.g. `IS-00094 Received`) and `is_forecast` (`true` when the
+        date is estimated from an ETA/ETD because the event has not happened yet).
+        When a per-shipment tranche covers two or more of the bill''s linked shipments,
+        `shipments` splits it into one entry per shipment — each taking its value''s
+        share of the order value the bill covers (the same share the purchase order''s
+        Deposits tab shows), each with its own `due_date`, `basis_date`, `basis_label`,
+        `is_forecast`, `amount`, `settled`, `outstanding` and `status`, always summing
+        to the tranche. Goods the bill covers that are on no shipment yet keep their
+        share on a trailing entry with `shipment_id` and `shipment_number` null, dated
+        from the purchase order''s ETA/ETD estimate (`is_forecast: true`) or undated
+        when there is none. `shipments` is empty for every other tranche. Payments
+        settle tranches and shipment entries earliest due date first; a split tranche''s
+        own `due_date` and basis are those of its earliest shipment entry still owed.
+        The bill''s `due_date` tracks the earliest amount still owed and advances
+        automatically as payments settle earlier ones.
 
 
         `due_date_source` is `derived` (calculated from the payment term), `manual`
@@ -1361585,6 +1362261,12 @@ paths:
                               type: integer
                             due_date:
                               type: string
+                            basis_date:
+                              type: string
+                            basis_label:
+                              type: string
+                            is_forecast:
+                              type: boolean
                             amount:
                               type: integer
                             settled:
@@ -1361593,6 +1362275,31 @@ paths:
                               type: integer
                             status:
                               type: string
+                            shipments:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  shipment_id:
+                                    type: integer
+                                  shipment_number:
+                                    type: string
+                                  due_date:
+                                    type: string
+                                  basis_date:
+                                    type: string
+                                  basis_label:
+                                    type: string
+                                  is_forecast:
+                                    type: boolean
+                                  amount:
+                                    type: number
+                                  settled:
+                                    type: number
+                                  outstanding:
+                                    type: integer
+                                  status:
+                                    type: string
                       payments:
                         type: array
                       approval_status:
@@ -1361761,25 +1362468,73 @@ paths:
                     - sequence: 1
                       label: 40% on Each Shipment
                       trigger_event: po_shipped
-                      trigger_event_label: PO First Shipment
+                      trigger_event_label: Each Shipment (prorated)
                       per_shipment: true
                       offset_days: 0
-                      due_date: '2026-03-01'
+                      due_date: '2026-03-10'
+                      basis_date: '2026-03-10'
+                      basis_label: IS-00095 Dispatched
+                      is_forecast: false
                       amount: 4000
                       settled: 4000
                       outstanding: 0
                       status: paid
+                      shipments:
+                      - shipment_id: 94
+                        shipment_number: IS-00094
+                        due_date: '2026-03-01'
+                        basis_date: '2026-03-01'
+                        basis_label: IS-00094 Dispatched
+                        is_forecast: false
+                        amount: 888.89
+                        settled: 888.89
+                        outstanding: 0
+                        status: paid
+                      - shipment_id: 95
+                        shipment_number: IS-00095
+                        due_date: '2026-03-10'
+                        basis_date: '2026-03-10'
+                        basis_label: IS-00095 Dispatched
+                        is_forecast: false
+                        amount: 3111.11
+                        settled: 3111.11
+                        outstanding: 0
+                        status: paid
                     - sequence: 2
                       label: 40% net 30 on Each Receipt
                       trigger_event: po_received
-                      trigger_event_label: PO First Receipt
+                      trigger_event_label: Each Receipt (prorated)
                       per_shipment: true
                       offset_days: 30
                       due_date: '2026-04-19'
+                      basis_date: '2026-03-20'
+                      basis_label: IS-00094 Received
+                      is_forecast: false
                       amount: 4000
                       settled: 0
                       outstanding: 4000
                       status: unpaid
+                      shipments:
+                      - shipment_id: 94
+                        shipment_number: IS-00094
+                        due_date: '2026-04-19'
+                        basis_date: '2026-03-20'
+                        basis_label: IS-00094 Received
+                        is_forecast: false
+                        amount: 888.89
+                        settled: 0
+                        outstanding: 888.89
+                        status: unpaid
+                      - shipment_id: 95
+                        shipment_number: IS-00095
+                        due_date: '2026-05-31'
+                        basis_date: '2026-05-01'
+                        basis_label: IS-00095 Shipment Available ETA
+                        is_forecast: true
+                        amount: 3111.11
+                        settled: 0
+                        outstanding: 3111.11
+                        status: unpaid
                     payments: []
                     approval_status: approved
                     approved_by: null
@@ -1365958,7 +1366713,16 @@ paths:
         order that is no longer open, are not listed individually in `items`. Their
         outstanding amounts still count in every bucket and total, and each supplier
         row reports them as `undated_invoice_count` / `undated_invoice_amount`. The
-        summary carries the same two fields for the whole report.'
+        summary carries the same two fields for the whole report.
+
+
+        A purchase invoice whose payment term splits it into dated portions (several
+        final-goods-invoice tranches, or a per-shipment tranche spread over several
+        shipments) is listed once per outstanding portion, each aged on its own due
+        date, with `portion_label` naming it (e.g. `40% net 30 on Receipt · IS-00094`,
+        or `… · Not on a shipment yet`). Such an item can carry a null `due_date`
+        (goods not shipped yet, with no estimate to date them), which ages as current.
+        Every other item has `portion_label: null`.'
       parameters: []
       responses:
         '200':
@@ -1366051,6 +1366815,9 @@ paths:
                                     type: string
                                   outstanding_in_tenant_currency:
                                     type: integer
+                                  portion_label:
+                                    type: string
+                                    nullable: true
                             undated_invoice_count:
                               type: integer
                             undated_invoice_amount:
@@ -1366093,6 +1366860,7 @@ paths:
                         outstanding: 980
                         currency_code: USD
                         outstanding_in_tenant_currency: 980
+                        portion_label: null
                       undated_invoice_count: 0
                       undated_invoice_amount: 0
         '429': *id001
