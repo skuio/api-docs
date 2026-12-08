@@ -1,0 +1,72 @@
+name: Redeploy a previous Pages build
+
+# Publishes the github-pages artifact of an EARLIER "Deploy to GitHub Pages"
+# run, without rebuilding. A rebuild takes 80-110 minutes and often dies when
+# the runner runs out of memory, so this is the fast way back when the site is
+# down or a bad build went live (~2 minutes).
+#
+# Added 2026-12-08: developer.sku.io was down (expired certificate, then the
+# Pages site was deleted and recreated by mistake, which unpublished it) and
+# the only way to republish was a full rebuild that failed after an hour.
+#
+# The artifact must still exist: upload-pages-artifact keeps it for 1 day.
+#   gh api 'repos/skuio/api-docs/actions/artifacts?name=github-pages' \
+#     --jq '.artifacts[] | [.workflow_run.id, .created_at, .expired] | @tsv'
+#   gh workflow run pages-redeploy.yml -R skuio/api-docs -f run_id=<run id>
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of the Deploy to GitHub Pages run whose build to publish"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+# Deliberately NOT in the "pages" concurrency group: this must not wait behind
+# an in-flight 100-minute build. A later full deploy simply replaces it.
+
+jobs:
+  redeploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the earlier run's github-pages artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: .
+      - run: ls -la artifact.tar
+      # deploy-pages only publishes an artifact of ITS OWN run, so upload the
+      # same tarball again under the name it looks for.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/configure-pages@v4
+      - name: Wait for the github-pages artifact to be listed
+        uses: actions/github-script@v7
+        with:
+          script: |
+            for (let i = 1; i <= 20; i++) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.runId,
+                name: 'github-pages',
+              });
+              if (data.artifacts.length > 0) return;
+              await new Promise((resolve) => setTimeout(resolve, 15000));
+            }
+      - id: deployment
+        uses: actions/deploy-pages@v4
