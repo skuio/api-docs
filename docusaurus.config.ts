@@ -51,14 +51,14 @@ const config: Config = {
   // build's 78 minutes on 2026-12-07 because it ran on one thread. This
   // renders in a worker-thread pool across the runner's cores instead.
   // ssgWorkerThreads requires removeLegacyPostBuildHeadAttribute; no plugin
-  // here reads `head` in postBuild. The other experimental_faster flags
+  // here reads `head` in postBuild. The other `faster` flags
   // (swc, rspack) stay OFF: measured 2026-07-30, they cost more memory and
   // OOM (see the note in .github/workflows/pages.yml).
   future: {
     v4: {
       removeLegacyPostBuildHeadAttribute: true,
     },
-    experimental_faster: {
+    faster: {
       ssgWorkerThreads: true,
     },
   },

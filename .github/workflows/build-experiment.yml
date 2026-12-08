@@ -1,8 +1,9 @@
 name: Build experiment (no deploy)
 
 # Times the production build on a perf/** branch WITHOUT deploying, so a build
-# change can be measured before it reaches main. Each runner in the matrix
-# reports per-phase wall time and a memory trace.
+# change can be measured before it reaches main. One job per runner label in
+# .github/experiment-runners.json (e.g. ["ubuntu-latest", "gha-build-…"], the
+# second being a one-job GCP spot runner started by hand for the measurement).
 
 on:
   push:
@@ -12,14 +13,23 @@ permissions:
   contents: read
 
 jobs:
+  runners:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.r.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - id: r
+        run: echo "list=$(jq -c . .github/experiment-runners.json)" >> "$GITHUB_OUTPUT"
+
   build:
-    concurrency:
-      group: build-experiment-${{ github.ref }}-${{ matrix.runner }}
-      cancel-in-progress: true
+    needs: runners
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, github-runner-8b]
+        runner: ${{ fromJSON(needs.runners.outputs.list) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     env:
@@ -29,18 +39,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-      - run: nproc && free -g
+      - run: nproc && free -g && df -h . | tail -1
       - run: npm ci
       - run: npm run gen:api > /dev/null
       - name: Memory trace (every 60s)
         run: |
-          nohup bash -c 'while true; do echo "MEM $(date -u +%H:%M:%S) avail=$(free -m | awk "/Mem:/{print \$7}")MB load=$(cut -d" " -f1 /proc/loadavg)"; sleep 60; done' > mem.log 2>&1 &
+          nohup bash -c 'while true; do echo "MEM $(date -u +%H:%M:%S) availMB=$(free -m | awk "/Mem:/{print \$7}") load=$(cut -d" " -f1 /proc/loadavg)"; sleep 60; done' > "$RUNNER_TEMP/mem.log" 2>&1 &
       - name: Build (timed)
-        run: /usr/bin/time -v npm run build 2>&1 | grep -vE '^\s*$' | tail -n 400
+        run: |
+          SECONDS=0
+          npm run build
+          echo "BUILD_SECONDS=$SECONDS"
       - if: always()
         run: |
-          echo "min available: $(sort -t= -k2 -n mem.log | awk -F'avail=' '{print $2}' | sort -n | head -1)"
-          tail -n 200 mem.log
+          echo "lowest available memory: $(grep -o 'availMB=[0-9]*' "$RUNNER_TEMP/mem.log" | cut -d= -f2 | sort -n | head -1) MB"
+          tail -n 200 "$RUNNER_TEMP/mem.log"
       - if: success()
         run: du -sh build && find build -name '*.html' | wc -l
