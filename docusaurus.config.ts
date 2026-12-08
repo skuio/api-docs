@@ -47,6 +47,22 @@ const config: Config = {
     apiOperationCount,
   },
 
+  // Static-site generation (rendering ~10,000 pages to HTML) was 47 of the
+  // build's 78 minutes on 2026-12-07 because it ran on one thread. This
+  // renders in a worker-thread pool across the runner's cores instead.
+  // ssgWorkerThreads requires removeLegacyPostBuildHeadAttribute; no plugin
+  // here reads `head` in postBuild. The other experimental_faster flags
+  // (swc, rspack) stay OFF: measured 2026-07-30, they cost more memory and
+  // OOM (see the note in .github/workflows/pages.yml).
+  future: {
+    v4: {
+      removeLegacyPostBuildHeadAttribute: true,
+    },
+    experimental_faster: {
+      ssgWorkerThreads: true,
+    },
+  },
+
   // Branded apple-touch-icon (iOS home-screen / bookmark). The standard
   // favicon is wired via `favicon` above; OG/Twitter card via themeConfig.image.
   headTags: [

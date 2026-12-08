@@ -1,0 +1,47 @@
+name: Build experiment (no deploy)
+
+# Times the production build on a perf/** branch WITHOUT deploying, so a build
+# change can be measured before it reaches main. Each runner in the matrix
+# reports per-phase wall time and a memory trace.
+
+on:
+  push:
+    branches: ['perf/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-experiment-${{ github.ref }}-${{ matrix.runner }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, github-runner-8b]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    env:
+      NODE_OPTIONS: --max-old-space-size=12288
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: nproc && free -g
+      - run: npm ci
+      - run: npm run gen:api > /dev/null
+      - name: Memory trace (every 60s)
+        run: |
+          nohup bash -c 'while true; do echo "MEM $(date -u +%H:%M:%S) avail=$(free -m | awk "/Mem:/{print \$7}")MB load=$(cut -d" " -f1 /proc/loadavg)"; sleep 60; done' > mem.log 2>&1 &
+      - name: Build (timed)
+        run: /usr/bin/time -v npm run build 2>&1 | grep -vE '^\s*$' | tail -n 400
+      - if: always()
+        run: |
+          echo "min available: $(sort -t= -k2 -n mem.log | awk -F'avail=' '{print $2}' | sort -n | head -1)"
+          tail -n 200 mem.log
+      - if: success()
+        run: du -sh build && find build -name '*.html' | wc -l
