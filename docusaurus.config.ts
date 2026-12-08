@@ -106,6 +106,7 @@ const config: Config = {
   ],
 
   plugins: [
+    "./plugins/webpack-hash-snapshot",
     // Click-to-zoom (lightbox) for every image across the docs site, including
     // release-notes screenshots. Without this, images render at their column
     // width with no way to enlarge them.
