@@ -59,7 +59,10 @@ const config: Config = {
       removeLegacyPostBuildHeadAttribute: true,
     },
     faster: {
-      ssgWorkerThreads: true,
+      // Needs ~32 GB at 16 cores (measured 2026-12-08), so the deploy workflow
+      // sets SSG_WORKERS=off on the 16 GB fallback runner, where the pool died
+      // of memory after 29 minutes. Anywhere else (local, the spot VM) it is on.
+      ssgWorkerThreads: process.env.SSG_WORKERS !== "off",
     },
   },
 

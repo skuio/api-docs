@@ -22,94 +22,139 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Decides where the build runs. The build needs ~32 GB (see `build`), which a
+  # free GitHub runner (16 GB) does not have, so it goes to a one-job GCP spot
+  # VM, the same mechanism skuio/sku uses for its CI. Never fails: any problem
+  # (switch off, no token, no spot capacity) falls back to ubuntu-latest.
+  # Off switch, no commit needed:  gh variable set GCP_RUNNERS --body off
+  place:
+    name: Place the build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      # Workload Identity Federation into skuio-ci-runners (no key exists).
+      # The provider only accepts this repo's main branch.
+      id-token: write
+    outputs:
+      runner: ${{ steps.launch.outputs.runner || 'ubuntu-latest' }}
+      gcp: ${{ steps.launch.outputs.gcp == 'true' }}
+      vm: ${{ steps.launch.outputs.vm }}
+      zone: ${{ steps.launch.outputs.zone }}
+    steps:
+      - name: Authenticate to Google Cloud
+        if: vars.GCP_RUNNERS == 'on'
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_RUNNER_SA }}
+      # The launcher lives in skuio/sku (scripts/ci/gcp-runner.sh) and is
+      # fetched from there at run time, so there is one copy to maintain and
+      # none of it is published in this public repo.
+      - name: Start a GCP spot runner
+        id: launch
+        if: vars.GCP_RUNNERS == 'on'
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          KIND: docs
+          # 16 vCPU / 64 GB. Measured 2026-12-08: the build peaks at ~32 GB.
+          MACHINE_TYPE: ${{ vars.GCP_BUILD_MACHINE || 'n4d-standard-16' }}
+          ZONES: ${{ vars.GCP_ZONES || 'us-east1-b us-east1-c us-central1-a us-central1-b us-central1-c' }}
+          FALLBACK_RUNNER: ubuntu-latest
+          MAX_RUN: 90m
+          WAIT_SECONDS: 240
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::no GH_PAT secret: building on ubuntu-latest."
+            echo "runner=ubuntu-latest" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh api repos/skuio/sku/contents/scripts/ci/gcp-runner.sh \
+            -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/gcp-runner.sh"
+          bash "$RUNNER_TEMP/gcp-runner.sh" launch
+
+  build:
+    name: ${{ needs.place.outputs.gcp == 'true' && 'Build (GCP spot)' || 'Build' }}
+    needs: place
+    runs-on: ${{ needs.place.outputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 150
+    # Only on a spot VM, whose loss build-retry covers.
+    continue-on-error: ${{ needs.place.outputs.gcp == 'true' }}
+    outputs:
+      passed: ${{ steps.end.outputs.passed }}
+      finished: ${{ steps.end.outputs.finished }}
+    env:
+      # Heap ceiling of the MAIN process (the two webpack compiles). History:
+      #   2026-07-07 — OOM at Node's default ~4 GB (4,700 operations) → 6 GB
+      #   2026-07-30 — OOM at 6 GB past 5,071 operations → 10 GB
+      #   2026-11-15 — OOM at 10 GB with 8,050 operations → 12 GB
+      # Static-page rendering no longer runs on this heap: since 2026-12-08 it
+      # runs in worker threads (future.faster.ssgWorkerThreads in
+      # docusaurus.config.ts), which took it from 47 min to 7 min but lifts the
+      # whole build's peak to ~32 GB on 16 cores. That is why the build runs
+      # on a 64 GB spot VM. On the 16 GB fallback runner the worker pool is
+      # switched off again (SSG_WORKERS, below), which is the old 80-110 min
+      # build that sometimes starves the runner, but it does finish.
+      #
+      # Don't re-try the other `faster` flags (swc, rspack) without measuring:
+      # on 2026-07-30 every variant used MORE memory than Babel/Terser
+      # (clean tree, 10 GB ceiling, 5,077 operations):
+      #   Babel + parallel Terser (current) ...... built OK, peak 8,751 MB
+      #   faster, full ........................... OOM at 166s, peak 9,030 MB
+      #   faster, no swcJsLoader ................. built, client 5.52m vs 2.37m
+      #   faster + rspackBundler ................. OOM at 348s, peak 10,105 MB
+      NODE_OPTIONS: --max-old-space-size=12288
+      SSG_WORKERS: ${{ needs.place.outputs.gcp == 'true' && 'on' || 'off' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-site
+      # Reached whenever the runner survives the job. An empty `finished`
+      # therefore means the runner was lost (spot preemption).
+      - name: Record the outcome
+        id: end
+        if: always()
+        run: |
+          echo "finished=true" >> "$GITHUB_OUTPUT"
+          echo "passed=${{ job.status == 'success' }}" >> "$GITHUB_OUTPUT"
+
+  # Only after a spot build that did not pass. Runner lost (preempted): build
+  # again on ubuntu-latest. Runner survived: the build itself failed, and a
+  # real failure is not retried.
+  build-retry:
+    name: Build
+    needs: [place, build]
+    if: ${{ !cancelled() && needs.place.outputs.gcp == 'true' && needs.build.outputs.passed != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      NODE_OPTIONS: --max-old-space-size=12288
+      SSG_WORKERS: 'off'
+    steps:
+      - name: The build failed on the spot runner
+        if: needs.build.outputs.finished == 'true'
+        run: |
+          echo "::error::the build failed on the GCP spot runner (job 'Build (GCP spot)'); a real failure is not retried."
+          exit 1
+      - run: echo "::warning::the spot runner ${{ needs.place.outputs.vm }} was lost; rebuilding on ubuntu-latest."
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-site
+
   deploy:
+    name: Deploy
+    needs: [build, build-retry]
+    if: ${{ !cancelled() && (needs.build.outputs.passed == 'true' || needs.build-retry.result == 'success') }}
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url || steps.deployment_2.outputs.page_url || steps.deployment_3.outputs.page_url }}
-    runs-on: ubuntu-latest
-    env:
-      # The client webpack compile's heap scales with the number of API
-      # reference pages, so this ceiling has to be raised as the spec grows:
-      #   2026-07-07 — OOM at Node's default ~4 GB (4,700 operations) → 6 GB
-      #   2026-07-30 — OOM at 6 GB once the spec crossed 5,071 operations
-      #                (peak was ~6.2 GB); six consecutive deploys failed.
-      #   2026-11-15 — OOM at 10 GB with 8,050 operations (run 43730983507,
-      #                fac8047f). Both webpack compiles finished; it died in
-      #                static-page generation, heap at 9.4 of 10 GB, after the
-      #                Terser workers had exited. The 2026-11-13 build at 7,889
-      #                operations passed, so the spec crossed the line. → 12 GB.
-      #                Found by sku-hq-app's deploy-freshness heartbeat
-      #                (self-repair #101); developer.sku.io stayed on c49d7956.
-      # This repo is public, so its ubuntu-latest runners are the 4-core /
-      # 16 GB tier (private repos get 2-core / 8 GB) — the old "runners have
-      # 7 GB" note here was wrong. 12 GB leaves ~4 GB for the OS and the
-      # Terser workers. The 2026-11-15 OOM happened after those workers had
-      # exited, so they don't compete with the heap at the point that fails.
-      # ⚠ This is the last cheap bump: past ~13 GB the runner itself runs out
-      # of memory and the kernel kills the job. The next OOM needs the real fix
-      # below (cut the per-page loader work), not another number.
-      #
-      # Raising this ceiling is, for now, the only lever that works. Before the
-      # next bump, don't re-try @docusaurus/faster — it was measured on
-      # 2026-07-30 and every variant is worse than the Babel/Terser default
-      # (clean tree, same 10 GB ceiling, 5,077 operations):
-      #   Babel + parallel Terser (current) ...... built OK, peak 8,751 MB
-      #   faster, full ........................... OOM at 166s, peak 9,030 MB
-      #   faster, no mdxCrossCompilerCache ....... OOM at 283s
-      #   faster, no swcJsLoader ................. built, but client compile
-      #                                            5.52m vs 2.37m — pure loss
-      #   faster + rspackBundler ................. OOM at 348s, peak 10,105 MB
-      # swcJsLoader is what tips it over. The premise that SWC would help was
-      # wrong twice: Terser already runs in parallel worker *processes*, so it
-      # was never on the heap that OOMs, and Rspack's Rust module graph doesn't
-      # help either because the memory is held by the JS-side loaders compiling
-      # 5,077 MDX pages and resolving their ~15,200 JSON prop sidecars. Any real
-      # fix has to cut that per-page loader work, not swap the bundler.
-      NODE_OPTIONS: --max-old-space-size=12288
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      # Purges docs/api (except the hand-written introduction.mdx) before
-      # regenerating — same as the publisher bot in skuio/sku. gen-api-docs is
-      # skip-if-exists per operation, so any leftover .api.mdx suppresses the
-      # write of its .json sidecars too; a partially-stale tree then fails the
-      # build with "Module not found: ./<op>.ParamsDetails.json". CI checkouts
-      # are fresh, but the tracked sidecars mean stale ones can be checked out,
-      # and locally this bites every time. Purge-then-generate is unconditional.
-      - run: npm run gen:api
-      - run: npm run build
       - uses: actions/configure-pages@v4
-      - name: Delete stale github-pages artifacts from earlier attempts
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { data } = await github.rest.actions.listWorkflowRunArtifacts({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              run_id: context.runId,
-            });
-            for (const artifact of data.artifacts) {
-              if (artifact.name === 'github-pages') {
-                core.info(`Deleting stale artifact ${artifact.id} (${artifact.name})`);
-                await github.rest.actions.deleteArtifact({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  artifact_id: artifact.id,
-                });
-              }
-            }
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: build
-      # deploy-pages lists the run's artifacts right after the upload and fails
-      # with 'No artifacts named "github-pages"' when the listing lags behind
-      # (run 45307662924 on 2026-11-24, both attempts: 0 artifacts found within
-      # a second of a good upload). A whole re-run costs a ~85-minute rebuild,
-      # so wait for the listing, then try the deploy up to three times.
+      # deploy-pages lists the run's artifacts and fails with 'No artifacts
+      # named "github-pages"' when the listing lags behind the upload (run
+      # 45307662924 on 2026-11-24). Wait for the listing, then try the deploy
+      # up to three times.
       - name: Wait for the github-pages artifact to be listed
         uses: actions/github-script@v7
         with:
