@@ -1,0 +1,285 @@
+diff --git a/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-processor.js b/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-processor.js
+index 2c66af3..98e7602 100644
+--- a/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-processor.js
++++ b/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-processor.js
+@@ -3,12 +3,14 @@
+  * Uses focused modules for validation, context management, and processing
+  */
+ import path from 'path';
++import os from 'os';
++import { Worker } from 'worker_threads';
+ import pMap from 'p-map';
+ import { CacheManager } from '../cache/cache';
+ import { validateCliContext } from '../cache/cache-strategy';
+ import { hashFile } from '../cache/cache-validation';
+ import { getEffectiveConfigForRoute, getContentConfig } from '../config';
+-import { ERROR_MESSAGES } from '../constants';
++import { DEFAULT_GFM, ERROR_MESSAGES } from '../constants';
+ import { getErrorMessage } from '../errors';
+ import { processHtmlFileWithContext } from '../transformation/html-file-processor';
+ import { analyzeProcessingContext } from './processing-context';
+@@ -49,10 +51,187 @@ async function processSingleRoute(route, cachedRoute, config, directories, logge
+         return {};
+     }
+ }
++/**
++ * api-docs patch: worker-thread pool for the HTML -> Markdown conversion.
++ *
++ * The stock loop below runs p-map at concurrency 10, but the conversion is
++ * synchronous CPU work, so all ~10,000 pages went through one core
++ * (5.6-12.8 min of the docs build, measured 2026-12-08). LLMS_TXT_WORKERS=N
++ * (N > 1, or "auto" for one per core) spreads it over N threads. Unset, 0
++ * or 1 keeps the stock path. Any worker failure falls back to the stock path,
++ * which rewrites every file, so a failure costs time but never output.
++ */
++function llmsWorkerCount() {
++    const raw = process.env.LLMS_TXT_WORKERS;
++    if (!raw)
++        return 0;
++    const cores = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
++    const n = raw === 'auto' ? cores : parseInt(raw, 10);
++    return Number.isFinite(n) && n > 1 ? Math.min(n, 64) : 0;
++}
++function llmsWorkerDir() {
++    // Docusaurus loads the plugin through jiti, which runs it as CommonJS.
++    return __dirname;
++}
++/**
++ * Functions cannot cross to a worker. The only one in the default options is
++ * content.remarkGfm.stringLength (string-width, DEFAULT_GFM in constants.js).
++ * Send the options without it; the worker puts DEFAULT_GFM's back. Any other
++ * function (a custom stringLength, a user rehype/remark plugin) cannot be
++ * rebuilt in a worker, so throw and let the caller use one thread.
++ */
++function llmsStripFunctions(options) {
++    const strip = (value, keys) => {
++        if (typeof value === 'function') {
++            const where = keys.join('.');
++            if (where !== 'content.remarkGfm.stringLength' || value.name !== DEFAULT_GFM.stringLength.name)
++                throw new Error(`option ${where} is a function`);
++            return undefined;
++        }
++        if (Array.isArray(value))
++            return value.map((v, i) => strip(v, [...keys, i]));
++        if (value && typeof value === 'object') {
++            const copy = {};
++            for (const k of Object.keys(value))
++                copy[k] = strip(value[k], [...keys, k]);
++            return copy;
++        }
++        return value;
++    };
++    return { options: strip(options, []) };
++}
++async function runLlmsWorkerPool(tasks, workerCount, workerData, logger) {
++    const BATCH = 25;
++    let next = 0;
++    const out = new Array(tasks.length);
++    const byIndex = new Map(tasks.map((t, i) => [t.index, i]));
++    const workerFile = path.join(llmsWorkerDir(), 'route-worker.cjs');
++    const n = Math.min(workerCount, Math.max(1, Math.ceil(tasks.length / BATCH)));
++    const workers = [];
++    try {
++        await Promise.all(Array.from({ length: n }, () => new Promise((resolve, reject) => {
++            const worker = new Worker(workerFile, { workerData });
++            workers.push(worker);
++            const feed = () => {
++                if (next >= tasks.length) {
++                    resolve();
++                    return;
++                }
++                const batch = tasks.slice(next, next + BATCH);
++                next += BATCH;
++                worker.postMessage(batch);
++            };
++            worker.on('message', (msg) => {
++                for (const r of msg.results)
++                    out[byIndex.get(r.index)] = r;
++                for (const w of msg.warnings)
++                    logger.debug(`llms-txt worker: ${w}`);
++                feed();
++            });
++            worker.on('error', reject);
++            worker.on('exit', (code) => {
++                if (next < tasks.length || code !== 0)
++                    reject(new Error(`llms-txt worker exited with code ${code}`));
++            });
++            feed();
++        })));
++    }
++    finally {
++        await Promise.all(workers.map((w) => w.terminate().catch(() => undefined)));
++    }
++    if (out.some((r) => r === undefined))
++        throw new Error('llms-txt worker pool lost results');
++    return out;
++}
++async function processRoutesParallel(workerCount, routes, generatedFilesDir, docsDir, mdOutDir, siteDir, options, logger, siteUrl, useCache, existingCachedRoutes, outDir, siteConfig) {
++    const started = Date.now();
++    const cacheManager = new CacheManager(siteDir, generatedFilesDir, options, logger, outDir, siteConfig);
++    const cachedRoutes = existingCachedRoutes ?? cacheManager.createCachedRouteInfo(routes);
++    const routeLookup = new Map();
++    for (const route of cachedRoutes) {
++        routeLookup.set(route.path, route);
++    }
++    const validatedRoutes = validateRoutesForProcessing(routes, cachedRoutes, options, logger);
++    const results = new Array(validatedRoutes.length);
++    const tasks = [];
++    for (let index = 0; index < validatedRoutes.length; index++) {
++        results[index] = { originalIndex: index };
++        const routeData = validatedRoutes[index];
++        if (!routeData || !routeData.isValid || !isCompleteRouteConfig(routeData.route))
++            continue;
++        const { route, cachedRoute } = routeData;
++        let canUseCache = false;
++        try {
++            canUseCache = useCache && (await cacheManager.isCachedRouteValid(cachedRoute, options));
++        }
++        catch {
++            canUseCache = false;
++        }
++        if (canUseCache) {
++            const doc = cacheManager.cachedRouteToDocInfo(cachedRoute);
++            if (doc) {
++                results[index] = { doc, originalIndex: index };
++                continue;
++            }
++        }
++        if (!cachedRoute.htmlPath)
++            continue;
++        tasks.push({
++            index,
++            routePath: route.path,
++            fullHtmlPath: path.join(docsDir, cachedRoute.htmlPath),
++        });
++    }
++    const stripped = llmsStripFunctions(options);
++    const workerOut = await runLlmsWorkerPool(tasks, workerCount, {
++        options: stripped.options,
++        mdOutDir,
++        siteUrl,
++        outDir,
++        routeLookupEntries: Array.from(routeLookup.entries()),
++    }, logger);
++    const contentConfig = getContentConfig(options);
++    const updater = new CacheManager('', '', options, logger, outDir);
++    let failed = 0;
++    for (const r of workerOut) {
++        const route = validatedRoutes[r.index].route;
++        if (r.error) {
++            failed++;
++            logger.reportRouteError(ERROR_MESSAGES.ROUTE_PROCESSING_FAILED(route.path, r.error));
++            continue;
++        }
++        if (!r.doc)
++            continue;
++        const cachedRoute = validatedRoutes[r.index].cachedRoute;
++        results[r.index] = {
++            doc: r.doc,
++            updatedCachedRoute: updater.updateCachedRouteWithDoc(cachedRoute, r.doc, r.hash, contentConfig.enableMarkdownFiles),
++            originalIndex: r.index,
++        };
++    }
++    logger.info(`Converted ${tasks.length} pages on ${workerCount} worker threads in ${((Date.now() - started) / 1000).toFixed(1)}s (${failed} failed)`);
++    const docs = results.map((r) => r.doc).filter((doc) => doc !== undefined);
++    const updatedCachedRoutes = [...cachedRoutes];
++    results.forEach((result) => {
++        if (result.updatedCachedRoute) {
++            updatedCachedRoutes[result.originalIndex] = result.updatedCachedRoute;
++        }
++    });
++    return { docs, cachedRoutes: updatedCachedRoutes };
++}
+ /**
+  * Simplified route processing using focused modules
+  */
+ async function processRoutesStream(routes, generatedFilesDir, docsDir, mdOutDir, siteDir, options, logger, siteUrl, useCache = true, existingCachedRoutes, outDir, siteConfig) {
++    const llmsWorkers = llmsWorkerCount();
++    if (llmsWorkers > 1) {
++        try {
++            return await processRoutesParallel(llmsWorkers, routes, generatedFilesDir, docsDir, mdOutDir, siteDir, options, logger, siteUrl, useCache, existingCachedRoutes, outDir, siteConfig);
++        }
++        catch (error) {
++            logger.warn(`llms-txt worker threads failed (${getErrorMessage(error)}); converting on one thread instead`);
++        }
++    }
+     // Setup cache and directories
+     const cacheManager = new CacheManager(siteDir, generatedFilesDir, options, logger, outDir, siteConfig);
+     const cachedRoutes = existingCachedRoutes ?? cacheManager.createCachedRouteInfo(routes);
+diff --git a/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-worker.cjs b/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-worker.cjs
+new file mode 100644
+index 0000000..039cfae
+--- /dev/null
++++ b/node_modules/@signalwire/docusaurus-plugin-llms-txt/lib/processing/route-worker.cjs
+@@ -0,0 +1,71 @@
++/**
++ * Worker thread for route-processor.js (added by api-docs patches/).
++ *
++ * Converts a batch of HTML pages to Markdown with the plugin's own
++ * processHtmlFileWithContext, so the CPU-bound unified/rehype/remark work
++ * runs on every core instead of one. The plugin is loaded through jiti,
++ * the same way Docusaurus loads it on the main thread.
++ */
++const path = require('path');
++const { parentPort, workerData } = require('worker_threads');
++const jiti = require('jiti')(__filename, { interopDefault: true, esmResolve: true });
++
++const { processHtmlFileWithContext } = jiti(
++  path.join(__dirname, '..', 'transformation', 'html-file-processor.js'),
++);
++const { hashFile } = jiti(path.join(__dirname, '..', 'cache', 'cache-validation.js'));
++const { getEffectiveConfigForRoute } = jiti(path.join(__dirname, '..', 'config', 'index.js'));
++const { DEFAULT_GFM } = jiti(path.join(__dirname, '..', 'constants.js'));
++
++const { options, mdOutDir, siteUrl, outDir, routeLookupEntries } = workerData;
++const routeLookup = new Map(routeLookupEntries);
++
++// route-processor.js left out the one function in the options; put it back.
++if (options.content && options.content.remarkGfm && typeof options.content.remarkGfm === 'object') {
++  options.content.remarkGfm.stringLength = DEFAULT_GFM.stringLength;
++}
++
++let warnings = [];
++const logger = {
++  debug() {},
++  info() {},
++  success() {},
++  warn(msg) {
++    warnings.push(String(msg));
++  },
++  error(msg) {
++    warnings.push(String(msg));
++  },
++  report() {},
++  reportRouteError(msg) {
++    warnings.push(String(msg));
++  },
++};
++
++parentPort.on('message', async (batch) => {
++  const results = [];
++  for (const task of batch) {
++    try {
++      const doc = await processHtmlFileWithContext(
++        task.fullHtmlPath,
++        task.routePath,
++        getEffectiveConfigForRoute(task.routePath, options),
++        mdOutDir,
++        logger,
++        siteUrl,
++        outDir,
++        routeLookup,
++      );
++      const hash = doc ? await hashFile(task.fullHtmlPath) : undefined;
++      results.push({ index: task.index, doc, hash });
++    } catch (error) {
++      results.push({
++        index: task.index,
++        error: error && error.message ? error.message : String(error),
++      });
++    }
++  }
++  const w = warnings;
++  warnings = [];
++  parentPort.postMessage({ results, warnings: w });
++});
