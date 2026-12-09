@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-09
-description: This release includes 117 additions, 2 changes.
+description: This release includes 137 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-09
 ---
 
-This release includes 117 additions, 2 changes.
+This release includes 137 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -28,6 +28,9 @@ This release includes 117 additions, 2 changes.
 - `GET /api/amazon/{integrationInstance}/draft-inbound-plans/{draft_inbound_plan}/capacity` — Check Draft Plan FBA Capacity
 - `POST /api/amazon/{integrationInstance}/draft-inbound-plans/{draft_inbound_plan}/capacity/move-excess-to-awd` — Move Draft Plan Excess to AWD
 - `POST /api/amazon/{integrationInstance}/draft-inbound-plans/{draft_inbound_plan}/capacity/shrink-to-fit` — Shrink Draft Plan to Fit
+
+### Authorization Links
+- `GET /api/integration-authorization-links/supported` — List Integrations Supporting Authorization Links
 
 ### CommerceHub OrderStream
 - `POST /api/commercehub/fulfillments/{fulfillment}/ship-notice` — Send CommerceHub Ship Confirmation
@@ -74,40 +77,28 @@ This release includes 117 additions, 2 changes.
 - `GET /api/ebay/best-offer-rules` — List eBay Best Offer Rules
 - `POST /api/ebay/best-offer-rules` — Create eBay Best Offer Rule
 - `POST /api/ebay/best-offer-rules/reorder` — Reorder eBay Best Offer Rules
-- `POST /api/ebay/best-offer-rules/simulate` — Simulate eBay Best Offer Rules
 - `DELETE /api/ebay/best-offer-rules/{rule}` — Delete eBay Best Offer Rule
 - `GET /api/ebay/best-offer-settings` — Get eBay Best Offer Settings
 - `GET /api/ebay/best-offers` — List eBay Best Offers
-- `POST /api/ebay/best-offers/bulk-decline` — Bulk Decline eBay Best Offers
 - `GET /api/ebay/best-offers/listings` — List eBay Best Offer Listings
 - `GET /api/ebay/best-offers/summary` — Get eBay Best Offer Summary
 - `GET /api/ebay/best-offers/{offer}` — Get eBay Best Offer
-- `POST /api/ebay/best-offers/{offer}/margin-at` — Get eBay Best Offer Margin at Price
-- `POST /api/ebay/best-offers/{offer}/respond` — Respond to eBay Best Offer
 - `GET /api/ebay/compatibility/category-policy` — Get eBay Compatibility Category Policy
 - `GET /api/ebay/compatibility/defaults` — Get eBay Compatibility Defaults
 - `GET /api/ebay/compatibility/properties` — Get eBay Compatibility Properties
 - `GET /api/ebay/compatibility/values` — List eBay Compatibility Values
-
-### Landed Cost Invoice OCR
-- `POST /api/landed-cost-invoices/ocr/{landed_cost_extraction_id}/import-customs-entries` — Import Customs Entry From Extraction
 
 ### Ledger (Accounting v2)
 - `GET /api/ledger/history/channel-cogs` — List History COGS by Channel
 - `GET /api/ledger/history/channel-cogs/{month}` — List History COGS Month Lines
 - `GET /api/ledger/history/coverage` — Get History Coverage
 - `GET /api/ledger/history/journal-preview` — Preview History Journal
-- `POST /api/ledger/history/recompute` — Recompute History COGS
 - `GET /api/ledger/history/settings` — Get History Settings
 
 ### Products
 - `GET /api/fitment-sets` — List Fitment Sets
-- `POST /api/fitment-sets` — Create Fitment Set
 - `DELETE /api/fitment-sets/{fitmentSet}` — Delete Fitment Set
 - `GET /api/fitment-sets/{fitmentSet}` — Get Fitment Set
-- `POST /api/fitment-sets/{fitmentSet}/apply` — Apply Fitment Set to Products
-- `POST /api/fitment/catalog-import` — Import Catalog Fitment
-- `POST /api/fitment/catalog-import/preview` — Preview Catalog Fitment Import
 - `GET /api/fitment/vocabulary` — Get Fitment Vocabulary
 - `GET /api/fitment/vocabulary/attributes` — Get Fitment Vocabulary Attributes
 - `GET /api/fitment/vocabulary/values` — List Fitment Vocabulary Values
@@ -134,7 +125,18 @@ This release includes 117 additions, 2 changes.
 - `DELETE /api/send-planner/networks/{warehouse}/products/{product}/listings` — Clear Product Listing Choice
 - `GET /api/send-planner/networks/{warehouse}/products/{product}/listings` — Get Product Listing Choices
 
-_…plus 17 more (see the API reference)._
+### WooCommerce
+- `GET /api/woo-commerce/payout-lines` — List WooCommerce Payout Lines
+- `GET /api/woo-commerce/payout-mappings/fallback-settings` — Get WooCommerce Payout Fallback Settings
+- `GET /api/woo-commerce/payout-mappings/groups` — List WooCommerce Payout Mapping Groups
+- `DELETE /api/woo-commerce/payout-mappings/groups/{wooCommercePayoutMappingGroup}` — Delete WooCommerce Payout Mapping Group
+- `GET /api/woo-commerce/payout-mappings/type-mappings` — List WooCommerce Payout Type Mappings
+- `GET /api/woo-commerce/payout-mappings/type-mappings/export` — Export WooCommerce Payout Type Mappings
+- `GET /api/woo-commerce/payouts` — List WooCommerce Payouts
+- `GET /api/woo-commerce/payouts/{wooCommercePayout}` — Get WooCommerce Payout
+- `GET /api/woo-commerce/{integrationInstance}/finance-settings` — Get WooCommerce Finance Settings
+
+_…plus 37 more (see the API reference)._
 
 ## Changed
 
