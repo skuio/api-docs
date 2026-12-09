@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-09
-description: This release includes 109 additions, 1 change.
+description: This release includes 116 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-09
 ---
 
-This release includes 109 additions, 1 change.
+This release includes 116 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -92,6 +92,14 @@ This release includes 109 additions, 1 change.
 ### Landed Cost Invoice OCR
 - `POST /api/landed-cost-invoices/ocr/{landed_cost_extraction_id}/import-customs-entries` — Import Customs Entry From Extraction
 
+### Ledger (Accounting v2)
+- `GET /api/ledger/history/channel-cogs` — List History COGS by Channel
+- `GET /api/ledger/history/channel-cogs/{month}` — List History COGS Month Lines
+- `GET /api/ledger/history/coverage` — Get History Coverage
+- `GET /api/ledger/history/journal-preview` — Preview History Journal
+- `POST /api/ledger/history/recompute` — Recompute History COGS
+- `GET /api/ledger/history/settings` — Get History Settings
+
 ### Products
 - `GET /api/fitment-sets` — List Fitment Sets
 - `POST /api/fitment-sets` — Create Fitment Set
@@ -107,12 +115,8 @@ This release includes 109 additions, 1 change.
 - `GET /api/products/{product}/fitment/channels` — List Product Fitment Channels
 - `POST /api/products/{product}/fitment/channels/{channel}/import` — Import Product Fitment from Channel
 - `GET /api/products/{product}/fitment/channels/{channel}/import/preview` — Preview Product Fitment Import from Channel
-- `POST /api/products/{product}/fitment/copy` — Copy Product Fitment
 - `GET /api/products/{product}/fitment/expanded` — List Product Fitment Vehicles
 - `GET /api/products/{product}/fitment/export` — Export Product Fitment
-- `POST /api/products/{product}/fitment/import` — Import Product Fitment CSV
-- `POST /api/products/{product}/fitment/import/preview` — Preview Product Fitment CSV Import
-- `POST /api/products/{product}/fitment/sync` — Send Product Fitment to Channels
 
 ### Rithum DSCO
 - `GET /api/dsco/{integrationInstance}/invoices` — List Rithum DSCO Invoices
@@ -124,20 +128,22 @@ This release includes 109 additions, 1 change.
 
 ### Sales Order Lines
 - `GET /api/sales-orders/{salesOrder}/retailer-cancellation` — Get Retailer Cancellation Options
-- `POST /api/sales-orders/{salesOrder}/retailer-cancellation` — Cancel For Retailer
 
 ### Send Planner
 - `GET /api/send-planner/capacity/headroom` — Get Network Capacity Headroom
-- `POST /api/send-planner/capacity/import` — Import Network Capacity Limits
 - `DELETE /api/send-planner/networks/{warehouse}/products/{product}/listings` — Clear Product Listing Choice
 - `GET /api/send-planner/networks/{warehouse}/products/{product}/listings` — Get Product Listing Choices
 
-_…plus 9 more (see the API reference)._
+_…plus 16 more (see the API reference)._
 
 ## Changed
 
 ### Amazon
 - `PUT /api/amazon/{integrationInstance}/draft-inbound-plans/{draft_inbound_plan}` — Update Draft Inbound Plan
   - new response code(s): `409`
+
+### Ledger (Accounting v2)
+- `POST /api/ledger/history/imports` — Import History
+  - new response code(s): `200`
 
 _Spec version 1.0.0 → 1.0.0._

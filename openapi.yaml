@@ -1783,6 +1783,11 @@ paths:
         `inbound_shipment`, `warehouse_transfer_shipment` (or `transfer`), `rma`,
         `vendor_credit_shipment` (or `vendor_credit`)
 
+        - `stalled` — `1` returns only stalled shipments: tracking is active and registered
+        with 17TRACK, the shipment is not delivered or otherwise finished, and its
+        last carrier event is more than 7 days old. A return label still at `info_received`
+        (label created, not yet shipped by the customer) is not counted as stalled.
+
         - `created_at`, `last_event_at`, `delivered_at`, `estimated_delivery_at` —
         date filters, `filter[<field>.<operator>]` with `is`, `is_not`, `before`,
         `after`, `on_or_before`, `on_or_after`, `between`, `is_empty`, `is_not_empty`,
@@ -2510,7 +2515,10 @@ paths:
 
         - `date_from` / `date_to` — `m/d/Y` bounds on `last_event_at` (app timezone)
 
-        - `stalled` — `1` for `in_transit` rows whose last event is >7 days old
+        - `stalled` — `1` returns only stalled shipments: tracking is active and registered
+        with 17TRACK, the shipment is not delivered or otherwise finished, and its
+        last carrier event is more than 7 days old. A return label still at `info_received`
+        (label created, not yet shipped by the customer) is not counted as stalled.
 
         - `integration_instance_id` — exact match
 
@@ -2528,7 +2536,7 @@ paths:
         ```
 
         These statuses are the ones flagged by `DeliveryStatusEnum::isException`;
-        `stalled=1` adds in_transit rows that have stopped moving.
+        `stalled=1` adds active shipments that have stopped moving.
 
 
         **Response shape:** Standard Laravel `LengthAwarePaginator` JSON with `data[]`,
@@ -56460,10 +56468,19 @@ paths:
         Labels: `high`, `medium`, `low`, `estimate`, `unknown`. `spans` give each
         measured span''s total, which carries its two counts'' trust. `tiles` summarise
         the register, and `findings` list purchases with no warehouse, rows now on
-        or after the start date, and negative COGS.
+        or after the start date, and negative COGS (negative periodic COGS is listed
+        only while the register''s method is periodic; under shipped units it stays
+        on the month as `periodic.cogs`). A month row with `opening_balance: true`
+        is a first month closed only by opening-balance counts.
 
 
-        **Authentication:** Requires Bearer token + `accounting.index` permission.'
+        **Authentication:** Requires Bearer token + `accounting.index` permission.
+
+
+        `cogs_method` is which method gives each month''s COGS. With `shipped_units`
+        (set in the history settings, once COGS by channel has been computed) the
+        all-warehouses months carry the shipped-units total with `cogs_method: shipped_units`
+        and the periodic figure under `periodic`; warehouse rows stay periodic.'
       parameters: []
       responses:
         '200':
@@ -56482,6 +56499,10 @@ paths:
                     type: object
                     properties:
                       start_date:
+                        type: string
+                      cogs_method:
+                        type: string
+                      cogs_method_label:
                         type: string
                       months:
                         type: array
@@ -56701,6 +56722,8 @@ paths:
                 example:
                   data:
                     start_date: '2026-01-01'
+                    cogs_method: periodic
+                    cogs_method_label: Opening + purchases − closing
                     months:
                     - 2025-11
                     - 2025-12
@@ -56837,8 +56860,13 @@ paths:
       description: 'One month of the history before go-live: its opening, purchases,
         closing and COGS (`figures`), the measured span it belongs to, the count rows
         that close it (each product''s latest count in the month) and its purchase
-        lines. Without `warehouse_id` the figures are for all warehouses and `counts`
-        is empty.
+        lines. `figures.opening_balance` is true on a first month closed only by opening-balance
+        counts: it is the stock the history starts from, and the page shows no COGS
+        figure for it. When the register''s method is shipped units, the all-warehouses
+        `figures.cogs` is the shipped-units total (`cogs_method: shipped_units`) and
+        the opening + purchases - closing result is kept under `figures.periodic`
+        as a cross-check. With no `warehouse_id` the figures are for all warehouses
+        and `counts` holds the month''s whole-company counts (rows with no warehouse).
 
 
         :::info[Required scope: `accounting:read`]
@@ -56951,6 +56979,8 @@ paths:
                               type: integer
                             warehouse_name:
                               type: string
+                            company_level:
+                              type: boolean
                             product_id:
                               type: integer
                             sku:
@@ -57071,6 +57101,7 @@ paths:
                       counted_on: '2025-12-31'
                       warehouse_id: 1
                       warehouse_name: Main Warehouse
+                      company_level: false
                       product_id: 88
                       sku: CHAI-500G
                       product_name: Masala Chai Loose Leaf 500g
@@ -57252,7 +57283,9 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: List History Counts
-      description: 'Count rows in the history before go-live, newest first.
+      description: 'Count rows in the history before go-live, newest first. A row
+        with a null `warehouse_id` is a count for the whole company: its `company_level`
+        is true and its `warehouse_name` reads "Whole company".
 
 
         :::info[Required scope: `accounting:read`]
@@ -57293,6 +57326,8 @@ paths:
                           type: integer
                         warehouse_name:
                           type: string
+                        company_level:
+                          type: boolean
                         product_id:
                           type: integer
                         sku:
@@ -57359,6 +57394,7 @@ paths:
                     counted_on: '2025-12-31'
                     warehouse_id: 1
                     warehouse_name: Main Warehouse
+                    company_level: false
                     product_id: 88
                     sku: CHAI-500G
                     product_name: Masala Chai Loose Leaf 500g
@@ -57407,12 +57443,25 @@ paths:
 
 
         **Body:** `counted_on` (required, YYYY-MM-DD, before the inventory start date),
-        `warehouse_id` (required), `product_id` (required), `quantity` (required,
-        ≥ 0), `unit_cost` (required, ≥ 0), `count_basis` (`full_count` default, `partial_count`,
-        `estimate`), `cost_basis` (`count_entry` default; also `invoice`, `purchase_order`,
+        `warehouse_id` (must be sent: a warehouse id, or `null` for a count of the
+        whole company), `product_id` (required), `quantity` (required, ≥ 0), `unit_cost`
+        (required, ≥ 0), `count_basis` (`full_count` default, `partial_count`, `estimate`,
+        `opening_balance`), `cost_basis` (`count_entry` default; also `invoice`, `purchase_order`,
         `estimated_landed_cost`, `derived`, `returned`, `manual_entry`, `average`,
-        `imported_estimate`, `zero`), `reference` (≤191), `note` (≤2000). A count
-        dated in a month closes that month; one row per date, warehouse and product.
+        `imported_estimate`, `zero`), `reference` (≤191), `note` (≤2000; required
+        when `count_basis` is `opening_balance`, naming where the figure came from,
+        for example the prior year tax return). A count dated in a month closes that
+        month; one row per date, warehouse and product.
+
+
+        **Whole-company counts:** with `warehouse_id: null` the row counts the whole
+        company rather than one warehouse. A month end is counted one way or the other,
+        never both: a whole-company count on a date that already has per-warehouse
+        counts (or the reverse) is refused with 422.
+
+
+        **Opening balance:** the stock value the history starts from, taken from a
+        stated source. It closes its month like a full count.
 
 
         **Authentication:** Requires Bearer token + `accounting.manage_settings` permission.'
@@ -57464,78 +57513,60 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      counted_on:
-                        type: string
-                      warehouse_id:
-                        type: integer
-                      warehouse_name:
-                        type: string
-                      product_id:
-                        type: integer
-                      sku:
-                        type: string
-                      product_name:
-                        type: string
-                      quantity:
-                        type: integer
-                      unit_cost:
-                        type: number
-                      value:
-                        type: integer
-                      count_basis:
-                        type: string
-                      count_basis_label:
-                        type: string
-                      cost_basis:
-                        type: string
-                      cost_basis_label:
-                        type: string
-                      source:
-                        type: string
-                      reference:
-                        type: string
-                      note:
-                        type: string
-                        nullable: true
-                      historical_document_id:
-                        type: string
-                        nullable: true
-                      document_file_name:
-                        type: string
-                        nullable: true
-                      updated_at:
-                        type: string
-                  message:
-                    type: string
-                example:
-                  data:
-                    id: 412
-                    counted_on: '2025-12-31'
-                    warehouse_id: 1
-                    warehouse_name: Main Warehouse
-                    product_id: 88
-                    sku: CHAI-500G
-                    product_name: Masala Chai Loose Leaf 500g
-                    quantity: 420
-                    unit_cost: 9.85
-                    value: 4137
-                    count_basis: full_count
-                    count_basis_label: Full count
-                    cost_basis: invoice
-                    cost_basis_label: Supplier invoice
-                    source: import
-                    reference: Year-end count
-                    note: null
-                    historical_document_id: null
-                    document_file_name: null
-                    updated_at: '2026-11-06T16:12:00+00:00'
-                  message: Count saved.
+              examples:
+                example-0:
+                  summary: 201 Created
+                  value:
+                    data:
+                      id: 412
+                      counted_on: '2025-12-31'
+                      warehouse_id: 1
+                      warehouse_name: Main Warehouse
+                      company_level: false
+                      product_id: 88
+                      sku: CHAI-500G
+                      product_name: Masala Chai Loose Leaf 500g
+                      quantity: 420
+                      unit_cost: 9.85
+                      value: 4137
+                      count_basis: full_count
+                      count_basis_label: Full count
+                      cost_basis: invoice
+                      cost_basis_label: Supplier invoice
+                      source: import
+                      reference: Year-end count
+                      note: null
+                      historical_document_id: null
+                      document_file_name: null
+                      updated_at: '2026-11-06T16:12:00+00:00'
+                    message: Count saved.
+                example-1:
+                  summary: 201 Created (whole-company opening balance)
+                  value:
+                    data:
+                      id: 431
+                      counted_on: '2024-12-31'
+                      warehouse_id: null
+                      warehouse_name: Whole company
+                      company_level: true
+                      product_id: 88
+                      sku: CHAI-500G
+                      product_name: Masala Chai Loose Leaf 500g
+                      quantity: 510
+                      unit_cost: 9.4
+                      value: 4794
+                      count_basis: opening_balance
+                      count_basis_label: Opening balance
+                      cost_basis: count_entry
+                      cost_basis_label: Count cost typed in
+                      source: manual
+                      reference: 2024 closing inventory
+                      note: Closing inventory from the 2024 tax return, schedule of
+                        goods.
+                      historical_document_id: null
+                      document_file_name: null
+                      updated_at: '2026-12-08T17:40:00+00:00'
+                    message: Count saved.
         '422':
           description: Unprocessable Content
           headers:
@@ -57547,21 +57578,37 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 On or after go-live
+                  value:
+                    message: 'On or after go-live: live data covers 01/01/2026 onward.'
+                    errors:
                       counted_on:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: 'On or after go-live: live data covers 01/01/2026 onward.'
-                  errors:
-                    counted_on:
-                    - 'On or after go-live: live data covers 01/01/2026 onward.'
+                      - 'On or after go-live: live data covers 01/01/2026 onward.'
+                example-1:
+                  summary: 422 Opening balance without a note
+                  value:
+                    message: An opening balance needs a note naming its source, for
+                      example the prior year tax return.
+                    errors:
+                      note:
+                      - An opening balance needs a note naming its source, for example
+                        the prior year tax return.
+                example-2:
+                  summary: 422 Mixed whole-company and warehouse counts
+                  value:
+                    message: 12/31/2024 already has 2 count(s) by warehouse (CHAI-500G
+                      in Main Warehouse, OOLONG-250G in Main Warehouse). A month end
+                      is counted for the whole company or by warehouse, not both.
+                      Choose a warehouse for this count, or delete those rows first.
+                    errors:
+                      warehouse_id:
+                      - 12/31/2024 already has 2 count(s) by warehouse (CHAI-500G
+                        in Main Warehouse, OOLONG-250G in Main Warehouse). A month
+                        end is counted for the whole company or by warehouse, not
+                        both. Choose a warehouse for this count, or delete those rows
+                        first.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -57584,12 +57631,25 @@ paths:
 
 
         **Body:** `counted_on` (required, YYYY-MM-DD, before the inventory start date),
-        `warehouse_id` (required), `product_id` (required), `quantity` (required,
-        ≥ 0), `unit_cost` (required, ≥ 0), `count_basis` (`full_count` default, `partial_count`,
-        `estimate`), `cost_basis` (`count_entry` default; also `invoice`, `purchase_order`,
+        `warehouse_id` (must be sent: a warehouse id, or `null` for a count of the
+        whole company), `product_id` (required), `quantity` (required, ≥ 0), `unit_cost`
+        (required, ≥ 0), `count_basis` (`full_count` default, `partial_count`, `estimate`,
+        `opening_balance`), `cost_basis` (`count_entry` default; also `invoice`, `purchase_order`,
         `estimated_landed_cost`, `derived`, `returned`, `manual_entry`, `average`,
-        `imported_estimate`, `zero`), `reference` (≤191), `note` (≤2000). A count
-        dated in a month closes that month; one row per date, warehouse and product.
+        `imported_estimate`, `zero`), `reference` (≤191), `note` (≤2000; required
+        when `count_basis` is `opening_balance`, naming where the figure came from,
+        for example the prior year tax return). A count dated in a month closes that
+        month; one row per date, warehouse and product.
+
+
+        **Whole-company counts:** with `warehouse_id: null` the row counts the whole
+        company rather than one warehouse. A month end is counted one way or the other,
+        never both: a whole-company count on a date that already has per-warehouse
+        counts (or the reverse) is refused with 422.
+
+
+        **Opening balance:** the stock value the history starts from, taken from a
+        stated source. It closes its month like a full count.
 
 
         **Authentication:** Requires Bearer token + `accounting.manage_settings` permission.'
@@ -57648,83 +57708,99 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      counted_on:
-                        type: string
-                      warehouse_id:
-                        type: integer
-                      warehouse_name:
-                        type: string
-                      product_id:
-                        type: integer
-                      sku:
-                        type: string
-                      product_name:
-                        type: string
-                      quantity:
-                        type: integer
-                      unit_cost:
-                        type: number
-                      value:
-                        type: integer
-                      count_basis:
-                        type: string
-                      count_basis_label:
-                        type: string
-                      cost_basis:
-                        type: string
-                      cost_basis_label:
-                        type: string
-                      source:
-                        type: string
-                      reference:
-                        type: string
+              examples:
+                example-0:
+                  summary: 200 Success
+                  value:
+                    data:
+                      id: 412
+                      counted_on: '2025-12-31'
+                      warehouse_id: 1
+                      warehouse_name: Main Warehouse
+                      company_level: false
+                      product_id: 88
+                      sku: CHAI-500G
+                      product_name: Masala Chai Loose Leaf 500g
+                      quantity: 420
+                      unit_cost: 9.85
+                      value: 4137
+                      count_basis: full_count
+                      count_basis_label: Full count
+                      cost_basis: invoice
+                      cost_basis_label: Supplier invoice
+                      source: import
+                      reference: Year-end count
+                      note: null
+                      historical_document_id: null
+                      document_file_name: null
+                      updated_at: '2026-11-06T16:12:00+00:00'
+                    message: Count saved.
+                example-1:
+                  summary: 200 Success (whole-company opening balance)
+                  value:
+                    data:
+                      id: 431
+                      counted_on: '2024-12-31'
+                      warehouse_id: null
+                      warehouse_name: Whole company
+                      company_level: true
+                      product_id: 88
+                      sku: CHAI-500G
+                      product_name: Masala Chai Loose Leaf 500g
+                      quantity: 510
+                      unit_cost: 9.4
+                      value: 4794
+                      count_basis: opening_balance
+                      count_basis_label: Opening balance
+                      cost_basis: count_entry
+                      cost_basis_label: Count cost typed in
+                      source: manual
+                      reference: 2024 closing inventory
+                      note: Closing inventory from the 2024 tax return, schedule of
+                        goods.
+                      historical_document_id: null
+                      document_file_name: null
+                      updated_at: '2026-12-08T17:40:00+00:00'
+                    message: Count saved.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Opening balance without a note
+                  value:
+                    message: An opening balance needs a note naming its source, for
+                      example the prior year tax return.
+                    errors:
                       note:
-                        type: string
-                        nullable: true
-                      historical_document_id:
-                        type: string
-                        nullable: true
-                      document_file_name:
-                        type: string
-                        nullable: true
-                      updated_at:
-                        type: string
-                  message:
-                    type: string
-                example:
-                  data:
-                    id: 412
-                    counted_on: '2025-12-31'
-                    warehouse_id: 1
-                    warehouse_name: Main Warehouse
-                    product_id: 88
-                    sku: CHAI-500G
-                    product_name: Masala Chai Loose Leaf 500g
-                    quantity: 420
-                    unit_cost: 9.85
-                    value: 4137
-                    count_basis: full_count
-                    count_basis_label: Full count
-                    cost_basis: invoice
-                    cost_basis_label: Supplier invoice
-                    source: import
-                    reference: Year-end count
-                    note: null
-                    historical_document_id: null
-                    document_file_name: null
-                    updated_at: '2026-11-06T16:12:00+00:00'
-                  message: Count saved.
+                      - An opening balance needs a note naming its source, for example
+                        the prior year tax return.
+                example-1:
+                  summary: 422 Mixed whole-company and warehouse counts
+                  value:
+                    message: 12/31/2024 already has 2 count(s) by warehouse (CHAI-500G
+                      in Main Warehouse, OOLONG-250G in Main Warehouse). A month end
+                      is counted for the whole company or by warehouse, not both.
+                      Choose a warehouse for this count, or delete those rows first.
+                    errors:
+                      warehouse_id:
+                      - 12/31/2024 already has 2 count(s) by warehouse (CHAI-500G
+                        in Main Warehouse, OOLONG-250G in Main Warehouse). A month
+                        end is counted for the whole company or by warehouse, not
+                        both. Choose a warehouse for this count, or delete those rows
+                        first.
         '429': *id001
         '401': *id002
         '403': *id005
         '404': *id003
-        '422': *id004
       x-required-scope: accounting:write
       operationId: put-api-ledger-history-counts-count
     delete:
@@ -58429,8 +58505,8 @@ paths:
         date, document, SKU and warehouse), so importing the same file again updates
         rows instead of duplicating them. Each row is validated first; a bad row is
         rejected with its reason and the rest import. The finished job''s results
-        list `created`, `updated` and each rejected row (`row`, `date`, `warehouse`,
-        `sku`, `problem`).
+        list `created`, `updated` and each rejected row (`row`, `column`, `date`,
+        `warehouse`, `sku`, `problem`).
 
 
         :::info[Required scope: `accounting:write`]
@@ -58441,24 +58517,55 @@ paths:
         :::
 
 
-        **Count columns:** date, warehouse, sku, quantity, unit_cost, basis, cost_basis,
-        reference, note.
+        **Count columns (long layout):** date, warehouse, sku, quantity, unit_cost,
+        basis, cost_basis, reference, note.
 
-        **Purchase columns:** date, supplier, document, sku, warehouse, quantity,
-        unit_cost, landed_cost, cost_basis, note, source_document.
+        **Purchase columns:** date, supplier, document, sku, warehouse, received_on,
+        quantity, unit_cost, landed_cost, cost_basis, note, source_document.
+
+
+        **Count layouts (`layout`, counts only):**
+
+        - `auto` (default): the layout is detected from the file.
+
+        - `long`: one row per SKU per date, with the columns above.
+
+        - `wide`: one row per SKU, with a quantity and a cost column per month end
+        (for example `Oct 2025 Qty`, `Oct 2025 Cost`).
+
+        - `daily`: one row per SKU, a quantity column per day and one `unit_cost`
+        column. Only the last date in each month is kept; the dates left out are returned
+        as `dropped_dates`.
+
+        A file that is not in the layout asked for is refused with 422.
+
+
+        **Whole-company counts:** a counts row with a blank warehouse (or `Whole company`,
+        `Company`, `All warehouses`, `All locations`), or a file with no warehouse
+        column, is a count for the whole company. A month end is counted for the whole
+        company or by warehouse, never both; rows that would mix the two are reported
+        as `conflicts` and block the import.
+
+
+        **Dry run (`dry_run=1`):** nothing is saved and no job starts. The response
+        is 200 with a preview: the layout read, the month ends found, how many rows
+        are valid, the SKUs that match no product, rejected rows and conflicts (each
+        list capped; the `*_count` fields give the full totals), and `can_import`.
 
 
         Headers match case-insensitively. Dates are YYYY-MM-DD or MM/DD/YYYY. `sku`
         matches a product''s SKU, then a supplier SKU, then a barcode. `warehouse`
-        is a name or id; when blank, the account''s only warehouse is used. `landed_cost`
+        is a name or id; on a purchases row a blank warehouse takes the account''s
+        only warehouse, else `default_warehouse_id`. `basis` takes `full_count`, `partial_count`,
+        `estimate` or `opening_balance` (an opening balance needs a note). `landed_cost`
         is for the whole line. `source_document` is stored on the row''s note.
 
 
-        **Authentication:** Requires Bearer token + `accounting.manage_settings` permission.
-
-
         **Optional:** `default_warehouse_id`: the warehouse for purchase lines whose
-        file has none. The purchases file also accepts a `received_on` column.'
+        file has none.
+
+
+        **Authentication:** Requires Bearer token + `accounting.manage_settings` permission.'
       requestBody:
         content:
           multipart/form-data:
@@ -58477,8 +58584,128 @@ paths:
                   type: integer
                   description: Warehouse for lines with no warehouse
                   example: '1'
+                layout:
+                  type: string
+                  description: 'How a counts file is laid out: auto (default), long,
+                    wide or daily.'
+                  example: auto
+                dry_run:
+                  type: integer
+                  description: Send 1 to get a preview and save nothing.
+                  example: '1'
       parameters: []
       responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run:
+                        type: boolean
+                      kind:
+                        type: string
+                      layout:
+                        type: string
+                      dropped_dates:
+                        type: array
+                      notes:
+                        type: array
+                      cost_sheet:
+                        type: string
+                        nullable: true
+                      rows_read:
+                        type: integer
+                      rows_valid:
+                        type: integer
+                      months:
+                        type: array
+                        items:
+                          type: string
+                      month_ends:
+                        type: array
+                        items:
+                          type: string
+                      company_level_rows:
+                        type: integer
+                      warehouse_rows:
+                        type: integer
+                      unmatched_skus:
+                        type: array
+                        items:
+                          type: string
+                      unmatched_sku_count:
+                        type: integer
+                      conflicts:
+                        type: array
+                      conflict_count:
+                        type: integer
+                      rejected:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            row:
+                              type: integer
+                            column:
+                              type: string
+                            date:
+                              type: string
+                            warehouse:
+                              type: string
+                              nullable: true
+                            sku:
+                              type: string
+                            problem:
+                              type: string
+                      rejected_count:
+                        type: integer
+                      can_import:
+                        type: boolean
+                example:
+                  data:
+                    dry_run: true
+                    kind: counts
+                    layout: wide
+                    dropped_dates: []
+                    notes: []
+                    cost_sheet: null
+                    rows_read: 6
+                    rows_valid: 5
+                    months:
+                    - 2025-10
+                    - 2025-11
+                    - 2025-12
+                    month_ends:
+                    - '2025-10-31'
+                    - '2025-11-30'
+                    - '2025-12-31'
+                    company_level_rows: 5
+                    warehouse_rows: 0
+                    unmatched_skus:
+                    - SKU-999
+                    unmatched_sku_count: 1
+                    conflicts: []
+                    conflict_count: 0
+                    rejected:
+                    - row: 4
+                      column: Dec 2025 Qty
+                      date: '2025-12-31'
+                      warehouse: null
+                      sku: SKU-999
+                      problem: 'Unknown SKU "SKU-999": no product, supplier SKU or
+                        barcode matches.'
+                    rejected_count: 1
+                    can_import: true
         '202':
           description: Accepted
           headers:
@@ -58516,23 +58743,33 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 No start date
+                  value:
+                    message: Set the inventory start date first (Settings → Inventory).
+                      History is everything before it.
+                    errors:
                       history:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: Set the inventory start date first (Settings → Inventory).
-                    History is everything before it.
-                  errors:
-                    history:
-                    - Set the inventory start date first (Settings → Inventory). History
-                      is everything before it.
+                      - Set the inventory start date first (Settings → Inventory).
+                        History is everything before it.
+                example-1:
+                  summary: 422 Unknown layout
+                  value:
+                    message: Layout must be auto, long, wide or daily.
+                    errors:
+                      layout:
+                      - Layout must be auto, long, wide or daily.
+                example-2:
+                  summary: 422 File not in the layout asked for
+                  value:
+                    message: No date columns found. A wide file has one row per SKU
+                      and a column per date, for example "10/31/2023" or "Oct 2023
+                      Qty".
+                    errors:
+                      file:
+                      - No date columns found. A wide file has one row per SKU and
+                        a column per date, for example "10/31/2023" or "Oct 2023 Qty".
         '429': *id001
         '401': *id002
         '403': *id005
@@ -58543,8 +58780,8 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: Download History Import Template
-      description: 'A CSV with the import columns for counts or purchases and one
-        example row. Returns `text/csv`.
+      description: 'A CSV with the import columns for counts or purchases and example
+        rows. Returns `text/csv`.
 
 
         :::info[Required scope: `accounting:read`]
@@ -58553,6 +58790,13 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Counts come in three layouts: `long` (one row per SKU per date), `wide` (one
+        row per SKU, a quantity and a cost column per month end) and `daily` (one
+        row per SKU, a quantity column per day and one cost column). The wide and
+        daily templates have no warehouse column, so their rows are whole-company
+        counts.
 
 
         **Authentication:** Requires Bearer token + `accounting.index` permission.'
@@ -58569,12 +58813,34 @@ paths:
             text/plain:
               schema:
                 type: string
-                example: 'date,warehouse,sku,quantity,unit_cost,basis,cost_basis,reference,note
+              examples:
+                example-0:
+                  summary: 200 CSV
+                  value: 'date,warehouse,sku,quantity,unit_cost,basis,cost_basis,reference,note
 
-                  2025-12-31,Main Warehouse,SKU-123,120,4.50,full_count,count_entry,Year-end
-                  count,
+                    2025-12-31,Main Warehouse,SKU-123,120,4.50,full_count,count_entry,Year-end
+                    count,
 
-                  '
+                    '
+                example-1:
+                  summary: 200 CSV (wide counts)
+                  value: 'sku,Oct 2025 Qty,Oct 2025 Cost,Nov 2025 Qty,Nov 2025 Cost,Dec
+                    2025 Qty,Dec 2025 Cost
+
+                    SKU-123,140,4.40,132,4.40,120,4.50
+
+                    SKU-456,60,11.25,48,11.25,75,11.60
+
+                    '
+                example-2:
+                  summary: 200 CSV (daily counts)
+                  value: 'sku,unit_cost,12/28/2025,12/29/2025,12/30/2025,12/31/2025
+
+                    SKU-123,4.50,126,124,121,120
+
+                    SKU-456,11.60,79,78,76,75
+
+                    '
         '429': *id001
         '401': *id002
         '403': *id005
@@ -58585,10 +58851,10 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: Export History
-      description: 'Builds an XLSX of the history before go-live in the background:
-        Months (per warehouse and all warehouses, each month with `trust_percent`,
-        `trust_label` and whether it is an estimate), Counts, Purchases and Tie-out.
+      description: 'Builds an XLSX of the history before go-live in the background.
         The response gives the job id; the finished job carries the download link.
+        It is a download only: nothing is posted to your books or sent to an accounting
+        provider.
 
 
         :::info[Required scope: `accounting:write`]
@@ -58599,9 +58865,151 @@ paths:
         :::
 
 
-        **Authentication:** Requires Bearer token + `accounting.index` permission.'
+        With no body the workbook holds four sheets: Months (per warehouse and all
+        warehouses, each month with `trust_percent`, `trust_label` and whether it
+        is an estimate), Counts, Purchases and Tie-out.
+
+
+        **Body (all optional):**
+
+        - `sheets` (array): which sheets to write. Register sheets: `months`, `counts`,
+        `purchases`, `tie_out`. Journal sheets, built from the shipped-units COGS
+        by sales channel: `journal` (one balanced entry per month: a COGS debit per
+        channel and one Inventory credit), `xero` (the same entries in Xero''s manual
+        journal import columns), `qbo` (in QuickBooks Online''s journal import columns)
+        and `detail` (the product lines behind each entry). A notes sheet is added
+        whenever a journal sheet is written.
+
+        - `months.from`, `months.to` (YYYY-MM; plain `from` / `to` are also accepted):
+        the months the journal covers. Default: every month that has figures. `to`
+        must not be before `from`.
+
+        - `include_estimated` (boolean, default false): include channel-months whose
+        figures are estimates. When false they are left out and listed under `problems.estimated_excluded`
+        in the journal preview.
+
+        - `journal_mode`: `full` (default) writes the whole month''s COGS; `difference`
+        writes only the difference from the COGS your accounting provider already
+        holds on the same accounts. `difference` is refused with 422 until the provider''s
+        journals have been pulled.
+
+        - `account_overrides` (object): accounts and tracking for this request only,
+        laid over the saved overrides (see Update History Settings). Keys are sales
+        channel ids, plus `inventory` for the Inventory account. Each entry takes
+        `account_code` (≤50), `account_name` (≤255) and, for a channel, `tracking_category`
+        and `tracking_option` (≤255 each). Any other key is refused with 422.
+
+        - `date_format`: `m/d/Y` (default), `d/m/Y` or `Y-m-d`: how dates are written
+        in the sheets.
+
+        - `tax_rate` (≤100, default `Tax Exempt`): the tax rate name written on the
+        Xero import sheet.
+
+        - `split_by_month` (boolean, default false): when true, the workbook carries
+        one Xero import sheet and one QBO import sheet per month, titled by the month
+        (`Xero 2025-11`, `QBO 2025-11`), instead of one sheet for the whole range.
+        Use it when the books are posted month by month: Xero''s manual journal import
+        takes one journal per file. It only affects the `xero` and `qbo` sheets.
+
+
+        The journal options only shape the journal sheets. An import sheet (`xero`,
+        `qbo`) is left out when a channel in it has no account, no Inventory account
+        is mapped, or (Xero only) a line has a tracking option with no tracking category;
+        the response names it in `omitted_sheets` with the reason and the rest of
+        the workbook is still built. Use Preview History Journal to see the entries
+        and mapping problems first.
+
+
+        **Response:** `tracked_job_log_id`, `sheets` (the sheets that were asked for,
+        in workbook order), `omitted_sheets` (`sheet`, `reason`) and `split_by_month`.
+
+
+        **Authentication:** Requires Bearer token + `accounting.index` permission.
+
+
+        `months` narrows the journal sheets and the Months, Counts and Purchases sheets;
+        the Tie-out sheet is always as of go-live. With no `months` every sheet is
+        exported whole.
+
+
+        `replace_saved_overrides: true` says `account_overrides` is the complete set
+        for this export: a saved override it does not repeat is not applied, so a
+        channel falls back to its accounting mapping. Without it the overrides are
+        laid over the saved ones.
+
+
+        In `difference` mode a COGS account that several channels share is left out
+        of a month''s entry when the amount already posted there cannot be given to
+        one channel (the mirrored journals hold no tracking); the workbook''s Journal
+        notes sheet lists each one. The notes sheet also says when the figures were
+        computed.'
       requestBody:
-        content: {}
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sheets:
+                  type: array
+                  items:
+                    type: string
+                months:
+                  type: object
+                  properties:
+                    from:
+                      type: string
+                    to:
+                      type: string
+                include_estimated:
+                  type: boolean
+                journal_mode:
+                  type: string
+                account_overrides:
+                  type: object
+                  properties:
+                    '5':
+                      type: object
+                      properties:
+                        account_code:
+                          type: string
+                        tracking_category:
+                          type: string
+                        tracking_option:
+                          type: string
+                    inventory:
+                      type: object
+                      properties:
+                        account_code:
+                          type: string
+                replace_saved_overrides:
+                  type: boolean
+                date_format:
+                  type: string
+                tax_rate:
+                  type: string
+                split_by_month:
+                  type: boolean
+              example:
+                sheets:
+                - journal
+                - xero
+                - detail
+                months:
+                  from: 2025-07
+                  to: 2025-12
+                include_estimated: false
+                journal_mode: full
+                account_overrides:
+                  '5':
+                    account_code: '5010'
+                    tracking_category: Sales Channel
+                    tracking_option: Amazon US
+                  inventory:
+                    account_code: '1400'
+                replace_saved_overrides: false
+                date_format: m/d/Y
+                tax_rate: Tax Exempt
+                split_by_month: false
       parameters: []
       responses:
         '202':
@@ -58615,24 +59023,602 @@ paths:
             application/json:
               schema:
                 type: object
+              examples:
+                example-0:
+                  summary: 202 Accepted
+                  value:
+                    data:
+                      tracked_job_log_id: 90212
+                      sheets:
+                      - months
+                      - counts
+                      - purchases
+                      - tie_out
+                      omitted_sheets: []
+                      split_by_month: false
+                    message: Export started.
+                example-1:
+                  summary: 202 Accepted (journal sheets)
+                  value:
+                    data:
+                      tracked_job_log_id: 90240
+                      sheets:
+                      - journal
+                      - xero
+                      - detail
+                      omitted_sheets: []
+                      split_by_month: false
+                    message: Export started.
+                example-2:
+                  summary: 202 Accepted (an import sheet left out)
+                  value:
+                    data:
+                      tracked_job_log_id: 90241
+                      sheets:
+                      - journal
+                      - xero
+                      - detail
+                      omitted_sheets:
+                      - sheet: xero
+                        reason: 'The Xero import sheet is left out: no Inventory account
+                          is mapped. Map it, or set an override, then export again.'
+                      split_by_month: false
+                    message: 'Export started. The Xero import sheet is left out: no
+                      Inventory account is mapped. Map it, or set an override, then
+                      export again.'
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Validation error
+                  value:
+                    message: 'Sheets can be: months, counts, purchases, tie_out, journal,
+                      xero, qbo, detail. (and 1 more error)'
+                    errors:
+                      sheets.0:
+                      - 'Sheets can be: months, counts, purchases, tie_out, journal,
+                        xero, qbo, detail.'
+                      account_overrides:
+                      - Journal account overrides are keyed by sales channel id, or
+                        "inventory" for the Inventory account. "shopify" is neither.
+                example-1:
+                  summary: 422 Difference journal not possible
+                  value:
+                    message: A difference journal needs the journals your accounting
+                      connection already holds, and none are mirrored yet for it.
+                      Pull the Xero journals or the QuickBooks general ledger first,
+                      or export the full entry.
+                    errors:
+                      journal_mode:
+                      - A difference journal needs the journals your accounting connection
+                        already holds, and none are mirrored yet for it. Pull the
+                        Xero journals or the QuickBooks general ledger first, or export
+                        the full entry.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:write
+      operationId: post-api-ledger-history-export
+  /api/ledger/history/journal-preview:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Preview History Journal
+      description: 'The journal that Export History would write, as data: one entry
+        per month of shipped-units COGS by sales channel, the account mapping it resolved
+        and what is wrong with it. Nothing is posted or sent anywhere.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Query (all optional):**
+
+        - `months.from`, `months.to` (YYYY-MM; plain `from` / `to` are also accepted):
+        the months the journal covers. Default: every month that has figures. `to`
+        must not be before `from`.
+
+        - `include_estimated` (boolean, default false): include channel-months whose
+        figures are estimates. When false they are left out and listed under `problems.estimated_excluded`
+        in the journal preview.
+
+        - `journal_mode`: `full` (default) writes the whole month''s COGS; `difference`
+        writes only the difference from the COGS your accounting provider already
+        holds on the same accounts. `difference` is refused with 422 until the provider''s
+        journals have been pulled.
+
+        - `account_overrides` (object): accounts and tracking for this request only,
+        laid over the saved overrides (see Update History Settings). Keys are sales
+        channel ids, plus `inventory` for the Inventory account. Each entry takes
+        `account_code` (≤50), `account_name` (≤255) and, for a channel, `tracking_category`
+        and `tracking_option` (≤255 each). Any other key is refused with 422.
+
+        - `date_format`: `m/d/Y` (default), `d/m/Y` or `Y-m-d`: how dates are written
+        in the sheets.
+
+        - `tax_rate` (≤100, default `Tax Exempt`): the tax rate name written on the
+        Xero import sheet.
+
+
+        **Response:**
+
+        - `entries`: one per month that has something to post. Each has `journal_no`
+        (`HIST-YYYY-MM`), `date` (the month end), `narration`, `trust` (`label`: high,
+        medium, low, estimate, unknown or not_applicable; `percent`; `estimated`),
+        `total_debits`, `total_credits`, `balanced` and `lines`. A line''s `kind`
+        is `cogs` (a channel''s COGS for the month), `posted_adjustment` (difference
+        mode: less what is already posted to that account) or `inventory` (the balancing
+        Inventory line); `amount` is positive for a debit and negative for a credit.
+
+        - `balanced`: month → whether its entry balances. `totals`: the entry count,
+        total debits and credits, and whether every entry balances.
+
+        - `mapping`: the accounting `provider` (`xero`, `qbo`, `qbd` or null), the
+        `inventory` account and each channel''s COGS account and tracking option.
+        `account_source` is `channel` (set on the channel''s connection), `default`
+        (the default COGS account), `mapping` (the mapped Inventory account), `override`
+        or `none`; `tracking_source` is `mapping`, `override` or `none`. `missing`
+        lists `account` and/or `tracking`; `mapped` is true when nothing is missing.
+
+        - `problems`: `unmapped_channels`, `inventory_account_missing`, `estimated_excluded`
+        (channel-months left out because `include_estimated` is false) and `no_data`
+        (channel-months with no figures). A sales channel with no units source in
+        any month and no account override is inactive for history: it is not in `mapping.channels`,
+        never listed under `no_data` or `unmapped_channels`, and does not count as
+        sharing a COGS account in `difference` mode.
+
+        - `provider_sheets`: whether the `xero` and `qbo` import sheets can be written,
+        with the reason when not.
+
+        - `difference`: whether a difference journal is possible, and which provider''s
+        journals it would use.
+
+        - `stale`: true when counts, imports or settings changed after the figures
+        were last worked out; run Recompute History COGS first.
+
+
+        **Authentication:** Requires Bearer token + `accounting.index` permission.
+
+
+        `method` is always `shipped_units` and `date_basis` is the basis the stored
+        figures were computed on, whatever the settings now say. Months on or after
+        the inventory start date are never returned. A channel-month whose units net
+        to nothing is a known zero: it has no line and is not listed under `problems.no_data`.
+
+
+        In `difference` mode, what is already posted to a COGS account is taken back
+        on that channel''s tracking option when one channel alone is mapped to the
+        account. For an account several channels share, SKU does not guess the split:
+        the account is left out of that month''s entry and listed under `problems.difference_unavailable`
+        with the reason. Each row there is `{month, account_code, account_name, posted,
+        channels, reason}`. A month the mirrored provider journals do not cover (QuickBooks:
+        no full general ledger read of the month; Xero: outside the dates of the journals
+        pulled) has no difference entry at all and is listed as one whole-month row
+        with no account: `{"month": "2025-10", "account_code": null, "account_name":
+        null, "posted": null, "channels": [], "reason": "Xero journals for Oct 2025
+        have not been pulled, so SKU cannot tell what is already posted. The month
+        is left out of the difference journal: pull them first, or use the full entry."}`.
+        `posted` is also null when the amount cannot be attributed.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
                 properties:
                   data:
                     type: object
                     properties:
-                      tracked_job_log_id:
-                        type: integer
-                  message:
-                    type: string
+                      from:
+                        type: string
+                      to:
+                        type: string
+                      journal_mode:
+                        type: string
+                      include_estimated:
+                        type: boolean
+                      method:
+                        type: string
+                      method_label:
+                        type: string
+                      date_basis:
+                        type: string
+                      date_basis_label:
+                        type: string
+                      computed_at:
+                        type: string
+                      stale:
+                        type: boolean
+                      entries:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            month:
+                              type: string
+                            month_label:
+                              type: string
+                            date:
+                              type: string
+                            journal_no:
+                              type: string
+                            narration:
+                              type: string
+                            trust:
+                              type: object
+                              properties:
+                                label:
+                                  type: string
+                                percent:
+                                  type: integer
+                                estimated:
+                                  type: boolean
+                            lines:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  kind:
+                                    type: string
+                                  sales_channel_id:
+                                    type: integer
+                                  channel_name:
+                                    type: string
+                                  account_code:
+                                    type: string
+                                  account_name:
+                                    type: string
+                                  tracking_category:
+                                    type: string
+                                  tracking_option:
+                                    type: string
+                                  debit:
+                                    type: number
+                                  credit:
+                                    type: integer
+                                  amount:
+                                    type: number
+                                  description:
+                                    type: string
+                                  units:
+                                    type: integer
+                                  estimated:
+                                    type: boolean
+                            total_debits:
+                              type: number
+                            total_credits:
+                              type: number
+                            balanced:
+                              type: boolean
+                      balanced:
+                        type: object
+                        properties:
+                          2025-11:
+                            type: boolean
+                      totals:
+                        type: object
+                        properties:
+                          entries:
+                            type: integer
+                          debits:
+                            type: number
+                          credits:
+                            type: number
+                          balanced:
+                            type: boolean
+                      problems:
+                        type: object
+                        properties:
+                          unmapped_channels:
+                            type: array
+                          inventory_account_missing:
+                            type: boolean
+                          estimated_excluded:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                month:
+                                  type: string
+                                sales_channel_id:
+                                  type: integer
+                                channel_name:
+                                  type: string
+                                cogs:
+                                  type: number
+                          no_data:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                month:
+                                  type: string
+                                sales_channel_id:
+                                  type: integer
+                                channel_name:
+                                  type: string
+                          difference_unavailable:
+                            type: array
+                      provider_sheets:
+                        type: object
+                        properties:
+                          xero:
+                            type: object
+                            properties:
+                              available:
+                                type: boolean
+                              reason:
+                                type: string
+                                nullable: true
+                          qbo:
+                            type: object
+                            properties:
+                              available:
+                                type: boolean
+                              reason:
+                                type: string
+                                nullable: true
+                      mapping:
+                        type: object
+                        properties:
+                          provider:
+                            type: string
+                          tracking_expected:
+                            type: boolean
+                          inventory:
+                            type: object
+                            properties:
+                              nominal_code_id:
+                                type: integer
+                              account_code:
+                                type: string
+                              account_name:
+                                type: string
+                              provider_account_id:
+                                type: string
+                                nullable: true
+                              provider_linked:
+                                type: boolean
+                              account_source:
+                                type: string
+                          channels:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                sales_channel_id:
+                                  type: integer
+                                channel_name:
+                                  type: string
+                                nominal_code_id:
+                                  type: integer
+                                account_code:
+                                  type: string
+                                account_name:
+                                  type: string
+                                provider_account_id:
+                                  type: string
+                                  nullable: true
+                                provider_linked:
+                                  type: boolean
+                                account_source:
+                                  type: string
+                                tracking_category:
+                                  type: string
+                                tracking_option:
+                                  type: string
+                                tracking_source:
+                                  type: string
+                                missing:
+                                  type: array
+                                mapped:
+                                  type: boolean
+                      difference:
+                        type: object
+                        properties:
+                          available:
+                            type: boolean
+                          provider:
+                            type: string
+                          reason:
+                            type: string
+                            nullable: true
                 example:
                   data:
-                    tracked_job_log_id: 90212
-                  message: Export started.
+                    from: 2025-11
+                    to: 2025-12
+                    journal_mode: full
+                    include_estimated: false
+                    method: shipped_units
+                    method_label: Shipped units × month cost
+                    date_basis: ship_date
+                    date_basis_label: Ship date
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                    stale: false
+                    entries:
+                    - month: 2025-11
+                      month_label: Nov 2025
+                      date: '2025-11-30'
+                      journal_no: HIST-2025-11
+                      narration: 'Historical COGS by sales channel, Nov 2025. Method:
+                        Shipped units × month cost. Date basis: Ship date. Trust:
+                        high (92%).'
+                      trust:
+                        label: high
+                        percent: 92
+                        estimated: false
+                      lines:
+                      - kind: cogs
+                        sales_channel_id: 3
+                        channel_name: Shopify
+                        account_code: '5000'
+                        account_name: Cost of Goods Sold
+                        tracking_category: Sales Channel
+                        tracking_option: Shopify
+                        debit: 14320.1
+                        credit: 0
+                        amount: 14320.1
+                        description: COGS Nov 2025, Shopify
+                        units: 1840
+                        estimated: false
+                      - kind: cogs
+                        sales_channel_id: 5
+                        channel_name: Amazon US
+                        account_code: '5010'
+                        account_name: Cost of Goods Sold - Amazon
+                        tracking_category: Sales Channel
+                        tracking_option: Amazon US
+                        debit: 7520.25
+                        credit: 0
+                        amount: 7520.25
+                        description: COGS Nov 2025, Amazon US
+                        units: 960
+                        estimated: false
+                      - kind: inventory
+                        sales_channel_id: null
+                        channel_name: null
+                        account_code: '1400'
+                        account_name: Inventory
+                        tracking_category: null
+                        tracking_option: null
+                        debit: 0
+                        credit: 21840.35
+                        amount: -21840.35
+                        description: Inventory sold Nov 2025
+                        units: null
+                        estimated: false
+                      total_debits: 21840.35
+                      total_credits: 21840.35
+                      balanced: true
+                    balanced:
+                      2025-11: true
+                    totals:
+                      entries: 1
+                      debits: 21840.35
+                      credits: 21840.35
+                      balanced: true
+                    problems:
+                      unmapped_channels: []
+                      inventory_account_missing: false
+                      estimated_excluded:
+                      - month: 2025-12
+                        sales_channel_id: 5
+                        channel_name: Amazon US
+                        cogs: 6890.4
+                      no_data:
+                      - month: 2025-12
+                        sales_channel_id: 3
+                        channel_name: Shopify
+                      difference_unavailable: []
+                    provider_sheets:
+                      xero:
+                        available: true
+                        reason: null
+                      qbo:
+                        available: true
+                        reason: null
+                    mapping:
+                      provider: xero
+                      tracking_expected: true
+                      inventory:
+                        nominal_code_id: 14
+                        account_code: '1400'
+                        account_name: Inventory
+                        provider_account_id: null
+                        provider_linked: true
+                        account_source: mapping
+                      channels:
+                      - sales_channel_id: 3
+                        channel_name: Shopify
+                        nominal_code_id: 31
+                        account_code: '5000'
+                        account_name: Cost of Goods Sold
+                        provider_account_id: null
+                        provider_linked: true
+                        account_source: default
+                        tracking_category: Sales Channel
+                        tracking_option: Shopify
+                        tracking_source: mapping
+                        missing: []
+                        mapped: true
+                      - sales_channel_id: 5
+                        channel_name: Amazon US
+                        nominal_code_id: 32
+                        account_code: '5010'
+                        account_name: Cost of Goods Sold - Amazon
+                        provider_account_id: null
+                        provider_linked: true
+                        account_source: override
+                        tracking_category: Sales Channel
+                        tracking_option: Amazon US
+                        tracking_source: override
+                        missing: []
+                        mapped: true
+                    difference:
+                      available: true
+                      provider: xero
+                      reason: null
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Validation error
+                  value:
+                    message: Give the first month as YYYY-MM, for example 2024-03.
+                      (and 1 more error)
+                    errors:
+                      months.from:
+                      - Give the first month as YYYY-MM, for example 2024-03.
+                      journal_mode:
+                      - 'Choose a journal mode: full or difference.'
+                example-1:
+                  summary: 422 Difference journal not possible
+                  value:
+                    message: A difference journal needs the journals your accounting
+                      connection already holds, and none are mirrored yet for it.
+                      Pull the Xero journals or the QuickBooks general ledger first,
+                      or export the full entry.
+                    errors:
+                      journal_mode:
+                      - A difference journal needs the journals your accounting connection
+                        already holds, and none are mirrored yet for it. Pull the
+                        Xero journals or the QuickBooks general ledger first, or export
+                        the full entry.
         '429': *id001
         '401': *id002
         '403': *id005
-        '422': *id004
-      x-required-scope: accounting:write
-      operationId: post-api-ledger-history-export
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-history-journal-preview
   /api/ledger/history/documents:
     get:
       tags:
@@ -60102,6 +61088,1103 @@ paths:
         '422': *id004
       x-required-scope: accounting:write
       operationId: post-api-ledger-history-documents-document-rescan
+  /api/ledger/history/channel-cogs:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: List History COGS by Channel
+      description: 'Shipped-units COGS for the months before go-live, by month and
+        sales channel: each month''s units sold through each channel, costed at the
+        month''s count cost. Read from the last recompute; nothing here changes live
+        inventory or your books.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Per month:** `opening_value` and `closing_value` (inventory value at the
+        month ends, null where a month end has no count), `cogs_total`, `implied_purchases`
+        (closing − opening + COGS, null when either value is missing; `implied_purchases_negative`
+        flags a result below zero), `provider_inventory_debits` (what your accounting
+        provider shows posted to inventory in the month) and `provider_difference`
+        (implied purchases less those debits), `trust`, and counts of what could not
+        be used: `unmatched_lines` (order lines with no product), `no_ship_date_orders`,
+        `sold_with_no_cost` (products sold with no cost on any count), `a2x_unmatched_units`
+        and `a2x_units_not_spread`.
+
+
+        **Per channel cell:** `units`, `cogs`, `units_source` (`orders`, `a2x` or
+        `none`), `estimated`, `reasons` (why a figure is an estimate or was adjusted),
+        `trust` (`label`: high, medium, low, estimate, unknown or not_applicable;
+        `percent`; `estimated`), `products` and `no_cost_products`. A channel with
+        no figures in a month reads `units_source: none` with null `units`, `cogs`
+        and `trust`: never zero.
+
+
+        **Channels with no history:** `channels` and each month''s `channels` list
+        only sales channels that have a units source in at least one month (order
+        lines, A2X units, a known zero, an incomplete figure) or a saved journal account
+        override. Every other channel, such as the built-in ones never sold through
+        before go-live, is left out and named once under `inactive_channels` (`id`,
+        `name`). A channel with data in any month keeps its `none` cells in the months
+        it has none.
+
+
+        Month totals always cover every channel, whatever `sales_channel_ids` narrows
+        the cells to. `stale` is true when counts, imports or settings changed since
+        `computed_at`, when an order placed before go-live was added or changed since,
+        or when A2X monthly units were pulled since; run Recompute History COGS to
+        refresh. `method` and `date_basis` are the saved history settings.
+
+
+        **Channels:** each entry of `channels` carries `id`, `name`, and the connection
+        it belongs to: `integration_instance_id` and `integration_name` (for example
+        `Shopify`). Both are null for a channel with no connection, such as one SKU.io
+        provides itself or one since deleted. A channel with no units source in any
+        month is left out of `channels`; List History COGS by Channel names those
+        under `inactive_channels`.
+
+
+        **Authentication:** Requires Bearer token + `accounting.index` permission.
+
+
+        `method` is always `shipped_units`; `register_cogs_method` is the register''s
+        setting (which figure its Months view leads with). `date_basis` is the basis
+        the stored figures were computed on and `date_basis_setting` the current setting.
+        Months on or after the inventory start date are never returned, and the figures
+        are `stale` when that date is no longer the one they were computed up to.
+        A channel-month whose units net to nothing is returned as units 0 and COGS
+        0, not as no data.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      method:
+                        type: string
+                      method_label:
+                        type: string
+                      register_cogs_method:
+                        type: string
+                      register_cogs_method_label:
+                        type: string
+                      date_basis:
+                        type: string
+                      date_basis_label:
+                        type: string
+                      date_basis_setting:
+                        type: string
+                      start_date:
+                        type: string
+                      has_counts:
+                        type: boolean
+                      computed_at:
+                        type: string
+                      inputs_changed_at:
+                        type: string
+                      stale:
+                        type: boolean
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_instance_id:
+                              type: integer
+                            integration_name:
+                              type: string
+                      inactive_channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                      months:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            month:
+                              type: string
+                            month_label:
+                              type: string
+                            opening_value:
+                              type: number
+                            closing_value:
+                              type: integer
+                            cogs_total:
+                              type: number
+                            implied_purchases:
+                              type: number
+                            implied_purchases_negative:
+                              type: boolean
+                            provider_inventory_debits:
+                              type: integer
+                            provider_difference:
+                              type: number
+                            trust:
+                              type: object
+                              properties:
+                                label:
+                                  type: string
+                                percent:
+                                  type: integer
+                                estimated:
+                                  type: boolean
+                            channels:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  sales_channel_id:
+                                    type: integer
+                                  units:
+                                    type: integer
+                                  cogs:
+                                    type: number
+                                  units_source:
+                                    type: string
+                                  estimated:
+                                    type: boolean
+                                  reasons:
+                                    type: array
+                                    items:
+                                      type: string
+                                  trust:
+                                    type: object
+                                    properties:
+                                      label:
+                                        type: string
+                                      percent:
+                                        type: integer
+                                      estimated:
+                                        type: boolean
+                                  products:
+                                    type: integer
+                                  no_cost_products:
+                                    type: integer
+                            unmatched_lines:
+                              type: integer
+                            no_ship_date_orders:
+                              type: integer
+                            sold_with_no_cost:
+                              type: integer
+                            a2x_unmatched_units:
+                              type: integer
+                            a2x_units_not_spread:
+                              type: integer
+                example:
+                  data:
+                    method: shipped_units
+                    method_label: Shipped units × month cost
+                    register_cogs_method: periodic
+                    register_cogs_method_label: Opening + purchases − closing
+                    date_basis: ship_date
+                    date_basis_label: Ship date
+                    date_basis_setting: ship_date
+                    start_date: '2026-01-01'
+                    has_counts: true
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                    inputs_changed_at: '2026-12-08T17:40:00+00:00'
+                    stale: false
+                    channels:
+                    - id: 3
+                      name: Shopify
+                      integration_instance_id: 7
+                      integration_name: Shopify
+                    - id: 5
+                      name: Amazon US
+                      integration_instance_id: 9
+                      integration_name: Amazon
+                    - id: 8
+                      name: Wholesale
+                      integration_instance_id: null
+                      integration_name: null
+                    inactive_channels:
+                    - id: 1
+                      name: SKU.io
+                    - id: 2
+                      name: Customer Portal
+                    months:
+                    - month: 2025-11
+                      month_label: Nov 2025
+                      opening_value: 48210.5
+                      closing_value: 45120
+                      cogs_total: 21840.35
+                      implied_purchases: 18749.85
+                      implied_purchases_negative: false
+                      provider_inventory_debits: 18500
+                      provider_difference: 249.85
+                      trust:
+                        label: high
+                        percent: 92
+                        estimated: false
+                      channels:
+                      - sales_channel_id: 3
+                        units: 1840
+                        cogs: 14320.1
+                        units_source: orders
+                        estimated: false
+                        reasons:
+                        - Cost carried from an earlier month
+                        trust:
+                          label: high
+                          percent: 95
+                          estimated: false
+                        products: 64
+                        no_cost_products: 0
+                      - sales_channel_id: 5
+                        units: 960
+                        cogs: 7520.25
+                        units_source: a2x
+                        estimated: true
+                        reasons:
+                        - A2X units spread by the product mix of another month
+                        - Units from A2X
+                        trust:
+                          label: estimate
+                          percent: 0
+                          estimated: true
+                        products: 41
+                        no_cost_products: 2
+                      - sales_channel_id: 8
+                        units: null
+                        cogs: null
+                        units_source: none
+                        estimated: false
+                        reasons: []
+                        trust: null
+                        products: 0
+                        no_cost_products: 0
+                      unmatched_lines: 3
+                      no_ship_date_orders: 1
+                      sold_with_no_cost: 2
+                      a2x_unmatched_units: 12
+                      a2x_units_not_spread: 0
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      to:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The last month must not be before the first month.
+                  errors:
+                    to:
+                    - The last month must not be before the first month.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-history-channel-cogs
+  /api/ledger/history/channel-cogs/{month}:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: List History COGS Month Lines
+      description: 'The product lines behind one month of shipped-units COGS, largest
+        COGS first: units, unit cost and COGS per product and sales channel, where
+        the units came from (`units_source`: `orders` or `a2x`) and which count the
+        cost came from (`cost_source`: `month_count`, `earlier_month`, `later_month`
+        or `no_cost`). A `no_cost` line is a product sold with no cost on any count:
+        it carries no COGS and stays out of the journal. `reasons` explains each estimate.
+        A sales channel deleted since is named `Sales channel #<id>`.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Paginated: `per_page` 1-200, default 10.
+
+
+        **Authentication:** Requires Bearer token + `accounting.index` permission.'
+      parameters:
+      - name: month
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The month, YYYY-MM.
+        example: 2025-11
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_page:
+                    type: integer
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        month:
+                          type: string
+                        sales_channel_id:
+                          type: integer
+                        sales_channel_name:
+                          type: string
+                        product_id:
+                          type: integer
+                        sku:
+                          type: string
+                        product_name:
+                          type: string
+                        units:
+                          type: integer
+                        unit_cost:
+                          type: number
+                        cogs:
+                          type: number
+                        units_source:
+                          type: string
+                        units_source_label:
+                          type: string
+                        cost_source:
+                          type: string
+                        cost_source_label:
+                          type: string
+                        estimated:
+                          type: boolean
+                        reasons:
+                          type: array
+                        computed_at:
+                          type: string
+                  first_page_url:
+                    type: string
+                  from:
+                    type: integer
+                  last_page:
+                    type: integer
+                  last_page_url:
+                    type: string
+                  links:
+                    type: array
+                  next_page_url:
+                    type: string
+                    nullable: true
+                  path:
+                    type: string
+                  per_page:
+                    type: integer
+                  prev_page_url:
+                    type: string
+                    nullable: true
+                  to:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  current_page: 1
+                  data:
+                  - id: 9012
+                    month: 2025-11
+                    sales_channel_id: 3
+                    sales_channel_name: Shopify
+                    product_id: 88
+                    sku: CHAI-500G
+                    product_name: Masala Chai Loose Leaf 500g
+                    units: 312
+                    unit_cost: 9.85
+                    cogs: 3073.2
+                    units_source: orders
+                    units_source_label: Orders
+                    cost_source: month_count
+                    cost_source_label: This month's count
+                    estimated: false
+                    reasons: []
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                  - id: 9040
+                    month: 2025-11
+                    sales_channel_id: 3
+                    sales_channel_name: Shopify
+                    product_id: 131
+                    sku: OOLONG-250G
+                    product_name: Oolong Loose Leaf 250g
+                    units: 96
+                    unit_cost: 7.1
+                    cogs: 681.6
+                    units_source: orders
+                    units_source_label: Orders
+                    cost_source: earlier_month
+                    cost_source_label: Carried from an earlier month
+                    estimated: true
+                    reasons:
+                    - Cost carried from an earlier month (Oct 2025)
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                  first_page_url: https://example.sku.io/api/ledger/history/channel-cogs/2025-11?page=1
+                  from: 1
+                  last_page: 1
+                  last_page_url: https://example.sku.io/api/ledger/history/channel-cogs/2025-11?page=1
+                  links: []
+                  next_page_url: null
+                  path: https://example.sku.io/api/ledger/history/channel-cogs/2025-11
+                  per_page: 10
+                  prev_page_url: null
+                  to: 2
+                  total: 2
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      per_page:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: A page holds at most 200 lines.
+                  errors:
+                    per_page:
+                    - A page holds at most 200 lines.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-history-channel-cogs-month
+  /api/ledger/history/coverage:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Get History Coverage
+      description: 'Where each sales channel''s units come from, month by month, for
+        the months before go-live: `orders` (order history held in SKU.io), `a2x`
+        (monthly units from a connected A2X account) or `none` (no data, so the channel
+        has no COGS that month). Check it before relying on any figure. `a2x_connected`
+        says whether an A2X connection is available as a source. Read from the last
+        recompute; `stale` is true when counts, settings, orders placed before go-live
+        or A2X monthly units changed since.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Channels:** each entry of `channels` carries `id`, `name`, and the connection
+        it belongs to: `integration_instance_id` and `integration_name` (for example
+        `Shopify`). Both are null for a channel with no connection, such as one SKU.io
+        provides itself or one since deleted. A channel with no units source in any
+        month is left out of `channels`; List History COGS by Channel names those
+        under `inactive_channels`.
+
+
+        **Authentication:** Requires Bearer token + `accounting.index` permission.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      a2x_connected:
+                        type: boolean
+                      computed_at:
+                        type: string
+                      stale:
+                        type: boolean
+                      months:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            month:
+                              type: string
+                            label:
+                              type: string
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_instance_id:
+                              type: integer
+                            integration_name:
+                              type: string
+                            cells:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  month:
+                                    type: string
+                                  source:
+                                    type: string
+                                  source_label:
+                                    type: string
+                example:
+                  data:
+                    a2x_connected: true
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                    stale: false
+                    months:
+                    - month: 2025-10
+                      label: Oct 2025
+                    - month: 2025-11
+                      label: Nov 2025
+                    channels:
+                    - id: 3
+                      name: Shopify
+                      integration_instance_id: 7
+                      integration_name: Shopify
+                      cells:
+                      - month: 2025-10
+                        source: orders
+                        source_label: Orders
+                      - month: 2025-11
+                        source: orders
+                        source_label: Orders
+                    - id: 5
+                      name: Amazon US
+                      integration_instance_id: 9
+                      integration_name: Amazon
+                      cells:
+                      - month: 2025-10
+                        source: a2x
+                        source_label: A2X
+                      - month: 2025-11
+                        source: a2x
+                        source_label: A2X
+                    - id: 8
+                      name: Wholesale
+                      integration_instance_id: null
+                      integration_name: null
+                      cells:
+                      - month: 2025-10
+                        source: none
+                        source_label: No data
+                      - month: 2025-11
+                        source: none
+                        source_label: No data
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-history-coverage
+  /api/ledger/history/recompute:
+    post:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Recompute History COGS
+      description: 'Rebuild the shipped-units COGS figures for every month before
+        go-live, in the background: shipped units by month, channel and product from
+        order history, returns, A2X monthly units and month-end count costs. The response
+        gives the job id to follow. If a recompute is already queued or running, no
+        second one starts and the id of the run in flight is returned.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        It replaces only the stored history figures. Live inventory and your books
+        are not touched, and nothing is sent to an accounting provider. Needs an inventory
+        start date; without one it is refused with 422.
+
+
+        No body.
+
+
+        **Authentication:** Requires Bearer token + `accounting.manage_settings` permission.'
+      requestBody:
+        content: {}
+      parameters: []
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
+                  message:
+                    type: string
+                example:
+                  data:
+                    tracked_job_log_id: 90233
+                  message: Recompute started.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      history:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Set the inventory start date first (Settings → Inventory).
+                    History is everything before it.
+                  errors:
+                    history:
+                    - Set the inventory start date first (Settings → Inventory). History
+                      is everything before it.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:write
+      operationId: post-api-ledger-history-recompute
+  /api/ledger/history/settings:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Get History Settings
+      description: 'The settings of the history before go-live. `cogs_method` is how
+        a month''s COGS is worked out: `periodic` (opening + purchases − closing)
+        or `shipped_units` (shipped units × the month''s count cost). `date_basis`
+        is the date that puts an order''s units in a month: `ship_date` or `order_date`
+        (an order with no ship date is counted on its order date either way). `journal_account_overrides`
+        are the saved accounts and tracking for the history journal export, keyed
+        by sales channel id plus `inventory` for the Inventory account; null when
+        none are saved.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `inputs_changed_at` is when a count, import or setting last changed, `computed_at`
+        when the COGS-by-channel figures were last worked out, and `stale` is true
+        when the first is later than the second, or when an order placed before go-live
+        or an A2X monthly pull is newer than `computed_at`. `cogs_methods` and `date_bases`
+        list the allowed values with their labels.
+
+
+        **Authentication:** Requires Bearer token + `accounting.index` permission.
+
+
+        `cogs_method` chooses the register''s primary COGS figure: with `shipped_units`
+        the all-warehouses months, the Months export sheet and the e-commerce P&L
+        use the shipped-units total and keep the periodic figure alongside. COGS by
+        channel is always shipped units. `computed_date_basis` and `computed_start_date`
+        are what the stored figures were computed with.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      cogs_method:
+                        type: string
+                      cogs_method_label:
+                        type: string
+                      date_basis:
+                        type: string
+                      date_basis_label:
+                        type: string
+                      journal_account_overrides:
+                        type: object
+                        properties:
+                          '5':
+                            type: object
+                            properties:
+                              account_code:
+                                type: string
+                              tracking_category:
+                                type: string
+                              tracking_option:
+                                type: string
+                          inventory:
+                            type: object
+                            properties:
+                              account_code:
+                                type: string
+                      inputs_changed_at:
+                        type: string
+                      computed_at:
+                        type: string
+                      computed_date_basis:
+                        type: string
+                      computed_start_date:
+                        type: string
+                      stale:
+                        type: boolean
+                      cogs_methods:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                      date_bases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                example:
+                  data:
+                    cogs_method: shipped_units
+                    cogs_method_label: Shipped units × month cost
+                    date_basis: ship_date
+                    date_basis_label: Ship date
+                    journal_account_overrides:
+                      '5':
+                        account_code: '5010'
+                        tracking_category: Sales Channel
+                        tracking_option: Amazon US
+                      inventory:
+                        account_code: '1400'
+                    inputs_changed_at: '2026-12-08T17:40:00+00:00'
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                    computed_date_basis: ship_date
+                    computed_start_date: '2026-01-01'
+                    stale: false
+                    cogs_methods:
+                    - value: periodic
+                      label: Opening + purchases − closing
+                    - value: shipped_units
+                      label: Shipped units × month cost
+                    date_bases:
+                    - value: ship_date
+                      label: Ship date
+                    - value: order_date
+                      label: Order date
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-history-settings
+    put:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Update History Settings
+      description: 'Change the settings of the history before go-live. Send only what
+        changes.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body (all optional):**
+
+        - `cogs_method`: `periodic` or `shipped_units`.
+
+        - `date_basis`: `ship_date` or `order_date`. Changing it moves units between
+        months, so the figures are marked stale and a recompute starts by itself (when
+        an inventory start date is set).
+
+        - `journal_account_overrides` (object or null): accounts and tracking for
+        the history journal export. Keys are sales channel ids, plus `inventory` for
+        the Inventory account; any other key is refused with 422. Each entry takes
+        `account_code` (≤50), `account_name` (≤255) and, for a channel, `tracking_category`
+        and `tracking_option` (≤255 each). The object replaces the saved overrides
+        whole; send `null` or `{}` to clear them.
+
+
+        The method and the overrides change no stored figure.
+
+
+        **Authentication:** Requires Bearer token + `accounting.manage_settings` permission.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date_basis:
+                  type: string
+                journal_account_overrides:
+                  type: object
+                  properties:
+                    '5':
+                      type: object
+                      properties:
+                        account_code:
+                          type: string
+                        tracking_category:
+                          type: string
+                        tracking_option:
+                          type: string
+                    inventory:
+                      type: object
+                      properties:
+                        account_code:
+                          type: string
+              example:
+                date_basis: order_date
+                journal_account_overrides:
+                  '5':
+                    account_code: '5010'
+                    tracking_category: Sales Channel
+                    tracking_option: Amazon US
+                  inventory:
+                    account_code: '1400'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      cogs_method:
+                        type: string
+                      cogs_method_label:
+                        type: string
+                      date_basis:
+                        type: string
+                      date_basis_label:
+                        type: string
+                      journal_account_overrides:
+                        type: object
+                        properties:
+                          '5':
+                            type: object
+                            properties:
+                              account_code:
+                                type: string
+                              tracking_category:
+                                type: string
+                              tracking_option:
+                                type: string
+                          inventory:
+                            type: object
+                            properties:
+                              account_code:
+                                type: string
+                      inputs_changed_at:
+                        type: string
+                      computed_at:
+                        type: string
+                      computed_date_basis:
+                        type: string
+                      computed_start_date:
+                        type: string
+                      stale:
+                        type: boolean
+                      cogs_methods:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                      date_bases:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    cogs_method: shipped_units
+                    cogs_method_label: Shipped units × month cost
+                    date_basis: order_date
+                    date_basis_label: Order date
+                    journal_account_overrides:
+                      '5':
+                        account_code: '5010'
+                        tracking_category: Sales Channel
+                        tracking_option: Amazon US
+                      inventory:
+                        account_code: '1400'
+                    inputs_changed_at: '2026-12-08T18:05:00+00:00'
+                    computed_at: '2026-12-08T17:42:11+00:00'
+                    computed_date_basis: ship_date
+                    computed_start_date: '2026-01-01'
+                    stale: true
+                    cogs_methods:
+                    - value: periodic
+                      label: Opening + purchases − closing
+                    - value: shipped_units
+                      label: Shipped units × month cost
+                    date_bases:
+                    - value: ship_date
+                      label: Ship date
+                    - value: order_date
+                      label: Order date
+                  message: History settings saved.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date_basis:
+                        type: array
+                        items:
+                          type: string
+                      journal_account_overrides:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: 'Choose a date basis: ship_date or order_date. (and 1 more
+                    error)'
+                  errors:
+                    date_basis:
+                    - 'Choose a date basis: ship_date or order_date.'
+                    journal_account_overrides:
+                    - Journal account overrides are keyed by sales channel id, or
+                      "inventory" for the Inventory account. "shopify" is neither.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:write
+      operationId: put-api-ledger-history-settings
   /api/ledger/health-check:
     get:
       tags:
@@ -1134746,7 +1136829,11 @@ paths:
         is empty when nothing explains the line or the integration offers no explanations.
         The top-level `explained_count` is how many unaccepted lines of the whole
         snapshot are explained, whatever the filters. Explained lines are not counted
-        in `acceptable_count`.'
+        in `acceptable_count`.
+
+
+        `three_pl_non_sellable` is the part of `three_pl_on_hand` the 3PL holds as
+        non-sellable (damaged or quarantined); null on a row the 3PL did not report.'
       parameters:
       - name: integrationInstance
         in: path
@@ -1134822,6 +1136909,8 @@ paths:
                           properties:
                             incoming:
                               type: integer
+                        three_pl_non_sellable:
+                          type: integer
                         sku_on_hand_at_snapshot:
                           type: integer
                         sku_allocated_at_snapshot:
@@ -1134920,6 +1137009,7 @@ paths:
                     three_pl_available: 37
                     three_pl_extra:
                       incoming: 24
+                    three_pl_non_sellable: 0
                     sku_on_hand_at_snapshot: 46
                     sku_allocated_at_snapshot: 3
                     sku_on_hold_at_snapshot: 0
@@ -1135082,6 +1137172,8 @@ paths:
                             properties:
                               incoming:
                                 type: integer
+                          three_pl_non_sellable:
+                            type: integer
                           sku_on_hand_at_snapshot:
                             type: integer
                           sku_allocated_at_snapshot:
@@ -1135198,6 +1137290,7 @@ paths:
                       three_pl_available: 37
                       three_pl_extra:
                         incoming: 24
+                      three_pl_non_sellable: 0
                       sku_on_hand_at_snapshot: 46
                       sku_allocated_at_snapshot: 3
                       sku_on_hold_at_snapshot: 0
@@ -1135324,7 +1137417,14 @@ paths:
         Each warehouse also lists `conversion_pairs`: lines in the selection that
         look like relabels (one product short, its labelled kit or SKU sibling over).
         Save the stock take as a draft and record those as assemblies before finalising.
-        Each pair has the same shape as `conversion_pairs` on Get Stock Take.'
+        Each pair has the same shape as `conversion_pairs` on Get Stock Take.
+
+
+        `non_sellable` lists the selected rows whose 3PL count includes units the
+        3PL holds as non-sellable (damaged or quarantined). Those units are part of
+        the 3PL on hand, so accepting does not write them off, but they stay in SKU.io
+        as sellable stock: move them to a non-sellable location or write them off
+        separately. `warehouses[].three_pl_non_sellable` totals them per warehouse.'
       requestBody:
         content:
           application/json:
@@ -1135391,6 +1137491,8 @@ paths:
                               type: integer
                             value:
                               type: number
+                            three_pl_non_sellable:
+                              type: integer
                             conversion_pairs:
                               type: array
                               items:
@@ -1135426,6 +1137528,21 @@ paths:
                                     type: string
                                   suggested_action:
                                     type: string
+                      non_sellable:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            line_id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            sku:
+                              type: string
+                            three_pl_non_sellable:
+                              type: integer
+                            difference:
+                              type: integer
                       skipped:
                         type: object
                         properties:
@@ -1135446,6 +1137563,7 @@ paths:
                       line_count: 31
                       units: -118
                       value: -512.6
+                      three_pl_non_sellable: 3
                       conversion_pairs:
                       - base_product_id: 4101
                         base_sku: HD-V3.0
@@ -1135463,6 +1137581,12 @@ paths:
                         summary: HD-V3.0 −86 and HD-V3.0-TC +10
                         suggested_action: Record 10 × HD-V3.0-TC as an assembly from
                           HD-V3.0 before finalising.
+                    non_sellable:
+                    - line_id: 9912
+                      product_id: 455
+                      sku: EN-CHARGER-1
+                      three_pl_non_sellable: 3
+                      difference: 4
                     skipped:
                       already_accepted: 0
                       not_acceptable: 0
