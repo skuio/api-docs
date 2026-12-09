@@ -47,6 +47,25 @@ const config: Config = {
     apiOperationCount,
   },
 
+  // Static-site generation (rendering ~10,000 pages to HTML) was 47 of the
+  // build's 78 minutes on 2026-12-07 because it ran on one thread. This
+  // renders in a worker-thread pool across the runner's cores instead.
+  // ssgWorkerThreads requires removeLegacyPostBuildHeadAttribute; no plugin
+  // here reads `head` in postBuild. The other `faster` flags
+  // (swc, rspack) stay OFF: measured 2026-07-30, they cost more memory and
+  // OOM (see the note in .github/workflows/pages.yml).
+  future: {
+    v4: {
+      removeLegacyPostBuildHeadAttribute: true,
+    },
+    faster: {
+      // Needs ~32 GB at 16 cores (measured 2026-12-08), so the deploy workflow
+      // sets SSG_WORKERS=off on the 16 GB fallback runner, where the pool died
+      // of memory after 29 minutes. Anywhere else (local, the spot VM) it is on.
+      ssgWorkerThreads: process.env.SSG_WORKERS !== "off",
+    },
+  },
+
   // Branded apple-touch-icon (iOS home-screen / bookmark). The standard
   // favicon is wired via `favicon` above; OG/Twitter card via themeConfig.image.
   headTags: [
@@ -87,6 +106,7 @@ const config: Config = {
   ],
 
   plugins: [
+    "./plugins/webpack-hash-snapshot",
     // Click-to-zoom (lightbox) for every image across the docs site, including
     // release-notes screenshots. Without this, images render at their column
     // width with no way to enlarge them.
