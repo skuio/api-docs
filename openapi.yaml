@@ -618618,7 +618618,12 @@ paths:
         `purpose` (optional): `payments_only` creates a connection that only reads
         payments and payouts, for use as the Square payout source of a WooCommerce
         store (link it with Update WooCommerce Finance Settings). Leave it out for
-        a full Square sales channel.'
+        a full Square sales channel.
+
+
+        `environment` (optional): `production` connects your real Square account,
+        `sandbox` connects Square''s test environment. It defaults to `production`
+        when left out, and cannot be changed after the connection is made.'
       requestBody:
         content:
           application/json:
@@ -860215,8 +860220,8 @@ paths:
       - A2X
       summary: Import A2X History
       description: 'Imports monthly channel revenue and units per mapped A2X account,
-        back to `from` and up to last month, for reporting. It never creates orders
-        or ledger entries.
+        back to `from` and up to `to` (last month when `to` is left out), for reporting.
+        It never creates orders or ledger entries.
 
 
         :::info[Required scope: `accounting:write`]
@@ -860246,6 +860251,11 @@ paths:
         - from (string, required): first month, YYYY-MM (a full date is accepted),
         before the current month.
 
+        - to (string, optional): last month, YYYY-MM (a full date is accepted). Not
+        before `from` and not later than last month. Leave it out to import up to
+        last month. Without the subledger each month costs two exports per account,
+        so a shorter range finishes sooner.
+
 
         Authentication: Requires a Bearer token with the `accounting` write scope
         and the `integrations.sync` or `accounting.sync` permission.'
@@ -860257,8 +860267,11 @@ paths:
               properties:
                 from:
                   type: string
+                to:
+                  type: string
               example:
-                from: 2023-01
+                from: 2023-10
+                to: 2024-11
       parameters:
       - name: instance
         in: path
@@ -860308,15 +860321,15 @@ paths:
                   errors:
                     type: object
                     properties:
-                      from:
+                      to:
                         type: array
                         items:
                           type: string
                 example:
                   message: The given data was invalid.
                   errors:
-                    from:
-                    - The start month is YYYY-MM, e.g. 2023-01.
+                    to:
+                    - The last month can't be before the start month.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -863907,6 +863920,11 @@ paths:
 
         **Payout fields**
 
+        - `booked_by` — the store that books this payout instead of the Stripe integration,
+        or null when it posts here: `channel` (`woocommerce` or `storefront`), `integration_instance_id`,
+        `name`, `payout_id` (that store''s payout, null until it reads it). A payout
+        with `booked_by` is never posted here, whatever its `ledger_status`.
+
         - `amount` — the net deposit to the bank. `gross_amount` — charges; `fee_amount`
         — Stripe fees; `refund_amount` — refunds plus disputes; `adjustment_amount`
         — other balance adjustments. All in `currency`.
@@ -864006,6 +864024,17 @@ paths:
                           type: boolean
                         has_drift:
                           type: boolean
+                        booked_by:
+                          type: object
+                          properties:
+                            channel:
+                              type: string
+                            integration_instance_id:
+                              type: integer
+                            name:
+                              type: string
+                            payout_id:
+                              type: integer
                         balance_transaction_count:
                           type: integer
                         unlinked_count:
@@ -864073,6 +864102,11 @@ paths:
                     posted_at: null
                     is_bank_matched: false
                     has_drift: false
+                    booked_by:
+                      channel: woocommerce
+                      integration_instance_id: 12
+                      name: Example Store
+                      payout_id: 88
                     balance_transaction_count: 14
                     unlinked_count: 1
                     stripe_created_at: '2026-10-26T00:12:09Z'
@@ -864100,6 +864134,7 @@ paths:
                     posted_at: '2026-10-22T14:03:51Z'
                     is_bank_matched: true
                     has_drift: false
+                    booked_by: null
                     balance_transaction_count: 9
                     unlinked_count: 0
                     stripe_created_at: '2026-10-19T00:10:44Z'
@@ -864175,7 +864210,12 @@ paths:
 
         - `unposted_count` — paid payouts not yet posted to the ledger; `blocked_count`
         — of those, how many cannot post because the nominal code mappings are incomplete
-        (0 when complete).
+        (0 when complete), never counting a payout a store books; `booked_elsewhere_count`
+        — of those, how many a store books instead.
+
+        - `booked_by` — the store that books this account''s new payouts (`channel`,
+        `integration_instance_id`, `name`, `payout_id` null), or null when the Stripe
+        integration posts them.
 
         - `unmatched_count` — paid payouts not matched to a bank statement line; `drift_count`
         — payouts Stripe changed after posting; `total_count` — all payouts held.
@@ -864218,8 +864258,10 @@ paths:
                       unposted_count: 3
                       unmatched_count: 2
                       blocked_count: 0
+                      booked_elsewhere_count: 0
                       drift_count: 0
                       total_count: 38
+                      booked_by: null
                       mapping:
                         complete: true
                         missing: []
@@ -864240,8 +864282,10 @@ paths:
                       unposted_count: 3
                       unmatched_count: 2
                       blocked_count: 3
+                      booked_elsewhere_count: 0
                       drift_count: 0
                       total_count: 38
+                      booked_by: null
                       mapping:
                         complete: false
                         missing:
@@ -1127675,6 +1127719,195 @@ paths:
         '404': *id003
       x-required-scope: send-plans:write
       operationId: post-api-send-plans-sendplan-lines-line-resolve
+  /api/send-plans/{sendPlan}/lines/{line}/listing:
+    get:
+      tags:
+      - Send Planner
+      summary: Get Send Plan Line Listing
+      description: 'Which marketplace listing (Amazon MSKU) this plan line is sent
+        under. The choice is made per plan line, at review time, and applies to THIS
+        plan only: it is kept when the same plan is rebalanced and carried into the
+        next working plan. A saved rule (PUT send-planner/networks/{warehouse}/products/{product}/listings)
+        only pre-fills plans; a plan line''s choice wins over it.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        The response is the line''s candidates (as GET send-planner/networks/{warehouse}/products/{product}/listings,
+        with every reason a listing can''t be used), read as this plan sends it, plus
+        `plan_choice` (the listing chosen for this plan, or null), `source` (`plan`,
+        `rule`, or null for the planner''s pick) and `plan_line` (`id`, `send_plan_id`,
+        `need`, `would_send` = units it would send once a listing is chosen, `status`,
+        `editable`, `listing_sku`, `chosen_by`, `chosen_at`). On the plan''s lines,
+        `meta.listing` ({sku, source, count}) names the listing each line sends under
+        whenever its product has more than one at the network, and `listing_choice`
+        is the line''s own choice.'
+      parameters:
+      - name: sendPlan
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Send plan ID
+        example: '48'
+      - name: line
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Send plan line ID
+        example: '90412'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json: {}
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: send-plans:read
+      operationId: get-api-send-plans-sendplan-lines-line-listing
+    put:
+      tags:
+      - Send Planner
+      summary: Choose Send Plan Line Listing
+      description: 'Which marketplace listing (Amazon MSKU) this plan line is sent
+        under. The choice is made per plan line, at review time, and applies to THIS
+        plan only: it is kept when the same plan is rebalanced and carried into the
+        next working plan. A saved rule (PUT send-planner/networks/{warehouse}/products/{product}/listings)
+        only pre-fills plans; a plan line''s choice wins over it.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        The response is the line''s candidates (as GET send-planner/networks/{warehouse}/products/{product}/listings,
+        with every reason a listing can''t be used), read as this plan sends it, plus
+        `plan_choice` (the listing chosen for this plan, or null), `source` (`plan`,
+        `rule`, or null for the planner''s pick) and `plan_line` (`id`, `send_plan_id`,
+        `need`, `would_send` = units it would send once a listing is chosen, `status`,
+        `editable`, `listing_sku`, `chosen_by`, `chosen_at`). On the plan''s lines,
+        `meta.listing` ({sku, source, count}) names the listing each line sends under
+        whenever its product has more than one at the network, and `listing_choice`
+        is the line''s own choice.
+
+
+        Chooses the listing for this line and re-plans the line at once (no recalculation
+        needed). `listing_sku` must be a candidate with `selectable: true`, else 422.
+        `always: true` also saves it as the rule that pre-fills future plans (off
+        by default). A drafted or skipped line can''t change its listing (422 on `line`).
+        Drafts made from this plan send under the chosen listing.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                listing_sku:
+                  type: string
+                always:
+                  type: boolean
+              example:
+                listing_sku: 1727569-TC
+                always: false
+      parameters:
+      - name: sendPlan
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Send plan ID
+        example: '48'
+      - name: line
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Send plan line ID
+        example: '90412'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json: {}
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: send-plans:write
+      operationId: put-api-send-plans-sendplan-lines-line-listing
+    delete:
+      tags:
+      - Send Planner
+      summary: Clear Send Plan Line Listing
+      description: 'Which marketplace listing (Amazon MSKU) this plan line is sent
+        under. The choice is made per plan line, at review time, and applies to THIS
+        plan only: it is kept when the same plan is rebalanced and carried into the
+        next working plan. A saved rule (PUT send-planner/networks/{warehouse}/products/{product}/listings)
+        only pre-fills plans; a plan line''s choice wins over it.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        The response is the line''s candidates (as GET send-planner/networks/{warehouse}/products/{product}/listings,
+        with every reason a listing can''t be used), read as this plan sends it, plus
+        `plan_choice` (the listing chosen for this plan, or null), `source` (`plan`,
+        `rule`, or null for the planner''s pick) and `plan_line` (`id`, `send_plan_id`,
+        `need`, `would_send` = units it would send once a listing is chosen, `status`,
+        `editable`, `listing_sku`, `chosen_by`, `chosen_at`). On the plan''s lines,
+        `meta.listing` ({sku, source, count}) names the listing each line sends under
+        whenever its product has more than one at the network, and `listing_choice`
+        is the line''s own choice.
+
+
+        Forgets this line''s choice and re-plans it: it goes back to the saved rule,
+        else the planner''s pick (and waits for a choice again if that listing can''t
+        be used).'
+      parameters:
+      - name: sendPlan
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Send plan ID
+        example: '48'
+      - name: line
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Send plan line ID
+        example: '90412'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json: {}
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: send-plans:write
+      operationId: delete-api-send-plans-sendplan-lines-line-listing
   /api/send-plans/{sendPlan}/products/{product}/production:
     post:
       tags:
@@ -1132677,9 +1132910,12 @@ paths:
         Token scope: `send-plans:read`. Permission: `send_planner.view`.
 
 
-        A line with nothing to send is not waiting on a choice: `pending` leaves it
-        out (it shows under `all`), and `line.need` is what the line would need once
-        a listing is chosen. `line.status_reason` is the line''s whole reason.'
+        A line waiting on a choice sends nothing until one is made, so it is judged
+        by what it would send under a usable listing: `line.would_send` (the allocator''s
+        need as if the listing were usable). `pending` leaves out a line whose `would_send`
+        is 0 (it shows under `all`); a line calculated before that figure existed
+        has `would_send` null and is always pending. `line.status_reason` is the line''s
+        whole reason.'
       parameters:
       - name: filter
         in: query
@@ -1586634,10 +1586870,11 @@ paths:
         `unassigned`, `mine` (assigned to the caller), `triage` (unassigned and untriaged),
         `waiting`, `awaiting_release`, `breaching`, `snoozed`, `resolved`, `all` (any
         status), `mentioned` (resolved tickets where the caller was @mentioned in
-        a note), `trash` (deleted tickets still restorable), `needs_you` (an approval
-        card is waiting on a human decision), `ai_working` (owned by the AI agent),
-        `stale` (owned by the AI agent with no sign of life for 4 hours or more),
-        `ai_paused` (owned by the AI agent and paused by a human).
+        a note), `trash` (deleted tickets still restorable), `needs_reply` (unresolved,
+        not waiting on the customer or snoozed, and the customer spoke last), `needs_you`
+        (an approval card is waiting on a human decision), `ai_working` (owned by
+        the AI agent), `stale` (owned by the AI agent with no sign of life for 4 hours
+        or more), `ai_paused` (owned by the AI agent and paused by a human).
 
         - `inbound_mail` (integer) — mails on the quarantine list.
 
@@ -1586689,6 +1586926,8 @@ paths:
                             type: integer
                           trash:
                             type: integer
+                          needs_reply:
+                            type: integer
                           needs_you:
                             type: integer
                           ai_working:
@@ -1586714,6 +1586953,7 @@ paths:
                       all: 2258
                       mentioned: 3
                       trash: 2
+                      needs_reply: 3
                       needs_you: 5
                       ai_working: 17
                       stale: 1

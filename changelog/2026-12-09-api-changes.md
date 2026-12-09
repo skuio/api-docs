@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-09
-description: This release includes 137 additions, 2 changes.
+description: This release includes 140 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-09
 ---
 
-This release includes 137 additions, 2 changes.
+This release includes 140 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -75,8 +75,6 @@ This release includes 137 additions, 2 changes.
 
 ### eBay
 - `GET /api/ebay/best-offer-rules` — List eBay Best Offer Rules
-- `POST /api/ebay/best-offer-rules` — Create eBay Best Offer Rule
-- `POST /api/ebay/best-offer-rules/reorder` — Reorder eBay Best Offer Rules
 - `DELETE /api/ebay/best-offer-rules/{rule}` — Delete eBay Best Offer Rule
 - `GET /api/ebay/best-offer-settings` — Get eBay Best Offer Settings
 - `GET /api/ebay/best-offers` — List eBay Best Offers
@@ -124,6 +122,8 @@ This release includes 137 additions, 2 changes.
 - `GET /api/send-planner/listing-choices` — List Listing Choices
 - `DELETE /api/send-planner/networks/{warehouse}/products/{product}/listings` — Clear Product Listing Choice
 - `GET /api/send-planner/networks/{warehouse}/products/{product}/listings` — Get Product Listing Choices
+- `DELETE /api/send-plans/{sendPlan}/lines/{line}/listing` — Clear Send Plan Line Listing
+- `GET /api/send-plans/{sendPlan}/lines/{line}/listing` — Get Send Plan Line Listing
 
 ### WooCommerce
 - `GET /api/woo-commerce/payout-lines` — List WooCommerce Payout Lines
@@ -136,7 +136,7 @@ This release includes 137 additions, 2 changes.
 - `GET /api/woo-commerce/payouts/{wooCommercePayout}` — Get WooCommerce Payout
 - `GET /api/woo-commerce/{integrationInstance}/finance-settings` — Get WooCommerce Finance Settings
 
-_…plus 37 more (see the API reference)._
+_…plus 40 more (see the API reference)._
 
 ## Changed
 
