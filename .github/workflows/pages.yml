@@ -74,7 +74,9 @@ jobs:
           fi
           # SKU_READ_TOKEN: fine-grained, Contents read on skuio/sku only.
           # GH_PAT: fine-grained, Administration RW on skuio/api-docs only
-          # (registers the one-job runner). Both expire 2027-12-07.
+          # (registers the one-job runner). Neither expires (regenerated
+          # 2026-12-09 with no expiration); a revoked one lands here as a
+          # fallback to ubuntu-latest.
           GH_TOKEN="$SKU_READ_TOKEN" gh api repos/skuio/sku/contents/scripts/ci/gcp-runner.sh \
             -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/gcp-runner.sh"
           bash "$RUNNER_TEMP/gcp-runner.sh" launch
@@ -86,9 +88,16 @@ jobs:
     timeout-minutes: 150
     # Only on a spot VM, whose loss build-retry covers.
     continue-on-error: ${{ needs.place.outputs.gcp == 'true' }}
+    # A spot build publishes the site itself, then saves the webpack cache:
+    # the separate deploy job cost ~50 s (job start, artifact listing) and the
+    # cache upload ~23 s, both before the site went live (2026-12-09). The
+    # `deploy` job below only runs for a fallback build or a failed publish.
+    environment:
+      name: github-pages
     outputs:
       passed: ${{ steps.end.outputs.passed }}
       finished: ${{ steps.end.outputs.finished }}
+      deployed: ${{ steps.published.outputs.deployed }}
     env:
       # Heap ceiling of the MAIN process (the two webpack compiles). History:
       #   2026-07-07 — OOM at Node's default ~4 GB (4,700 operations) → 6 GB
@@ -122,13 +131,52 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-site
       # Reached whenever the runner survives the job. An empty `finished`
-      # therefore means the runner was lost (spot preemption).
+      # therefore means the runner was lost (spot preemption). Recorded before
+      # the publish, so a failed publish never reads as a failed build.
       - name: Record the outcome
         id: end
         if: always()
         run: |
           echo "finished=true" >> "$GITHUB_OUTPUT"
           echo "passed=${{ job.status == 'success' }}" >> "$GITHUB_OUTPUT"
+      # Publish from here (spot builds only; see `environment` above). Same
+      # artifact-listing wait as the deploy job, one try: on failure the
+      # deploy job takes over with its three.
+      - name: Wait for the github-pages artifact to be listed
+        if: needs.place.outputs.gcp == 'true' && steps.end.outputs.passed == 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            for (let i = 1; i <= 20; i++) {
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.runId,
+                name: 'github-pages',
+              });
+              if (data.artifacts.length > 0) {
+                core.info(`Listed on check ${i}`);
+                return;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            }
+            core.warning('Not listed after 100 s; trying the deploy anyway');
+      - id: publish
+        if: needs.place.outputs.gcp == 'true' && steps.end.outputs.passed == 'true'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - id: published
+        if: always()
+        run: echo "deployed=${{ steps.publish.outcome == 'success' }}" >> "$GITHUB_OUTPUT"
+      # Saved after the publish, so the upload no longer delays the site.
+      - name: Save the webpack cache
+        if: steps.end.outputs.passed == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: node_modules/.cache
+          key: webpack-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Only after a spot build that did not pass. Runner lost (preempted): build
   # again on ubuntu-latest. Runner survived: the build itself failed, and a
@@ -151,11 +199,17 @@ jobs:
       - run: echo "::warning::the spot runner ${{ needs.place.outputs.vm }} was lost; rebuilding on ubuntu-latest."
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-site
+      - uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: node_modules/.cache
+          key: webpack-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # Publishes a fallback build, or a spot build whose own publish failed.
   deploy:
     name: Deploy
     needs: [build, build-retry]
-    if: ${{ !cancelled() && (needs.build.outputs.passed == 'true' || needs.build-retry.result == 'success') }}
+    if: ${{ !cancelled() && ((needs.build.outputs.passed == 'true' && needs.build.outputs.deployed != 'true') || needs.build-retry.result == 'success') }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

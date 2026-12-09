@@ -10,12 +10,21 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: 20
-        # Reuse npm's download cache (keyed on package-lock.json) so npm ci
-        # installs from disk instead of the registry.
-        cache: npm
+    # node_modules itself, keyed on the lockfile and patch-package patches, so
+    # an unchanged tree skips npm ci (38 s even with npm's download cache,
+    # 2026-12-09: installing, not downloading, is the slow part). The webpack
+    # cache inside it is cached separately below.
+    - id: modules
+      uses: actions/cache@v4
+      with:
+        path: |
+          node_modules
+          !node_modules/.cache
+        key: node-modules-v1-${{ runner.os }}-${{ runner.arch }}-node20-${{ hashFiles('package-lock.json', 'patches/**') }}
     - shell: bash
       run: nproc && free -g
-    - shell: bash
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
       run: npm ci
     # Purges docs/api (except the hand-written introduction.mdx) before
     # regenerating — same as the publisher bot in skuio/sku. gen-api-docs is
@@ -29,7 +38,10 @@ runs:
     # 2 min instead of 16 (measured 2026-12-08: whole build 11 min vs 34).
     # Must come after npm ci, which empties node_modules. It is safe to lose:
     # a miss only means a cold compile. If a build ever looks stale, bump v1.
-    - uses: actions/cache@v4
+    # Restore only: the calling job saves it (actions/cache/save, same key)
+    # after the site is published, so the 650 MB upload is off the critical
+    # path.
+    - uses: actions/cache/restore@v4
       with:
         path: node_modules/.cache
         key: webpack-v1-${{ github.run_id }}-${{ github.run_attempt }}
