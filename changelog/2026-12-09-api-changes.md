@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-09
-description: This release includes 116 additions, 2 changes.
+description: This release includes 117 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-09
 ---
 
-This release includes 116 additions, 2 changes.
+This release includes 117 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -113,7 +113,6 @@ This release includes 116 additions, 2 changes.
 - `GET /api/fitment/vocabulary/values` — List Fitment Vocabulary Values
 - `GET /api/products/{product}/fitment` — Get Product Fitment
 - `GET /api/products/{product}/fitment/channels` — List Product Fitment Channels
-- `POST /api/products/{product}/fitment/channels/{channel}/import` — Import Product Fitment from Channel
 - `GET /api/products/{product}/fitment/channels/{channel}/import/preview` — Preview Product Fitment Import from Channel
 - `GET /api/products/{product}/fitment/expanded` — List Product Fitment Vehicles
 - `GET /api/products/{product}/fitment/export` — Export Product Fitment
@@ -131,10 +130,11 @@ This release includes 116 additions, 2 changes.
 
 ### Send Planner
 - `GET /api/send-planner/capacity/headroom` — Get Network Capacity Headroom
+- `GET /api/send-planner/listing-choices` — List Listing Choices
 - `DELETE /api/send-planner/networks/{warehouse}/products/{product}/listings` — Clear Product Listing Choice
 - `GET /api/send-planner/networks/{warehouse}/products/{product}/listings` — Get Product Listing Choices
 
-_…plus 16 more (see the API reference)._
+_…plus 17 more (see the API reference)._
 
 ## Changed
 

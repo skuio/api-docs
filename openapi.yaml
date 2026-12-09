@@ -58669,6 +58669,36 @@ paths:
                               type: string
                       rejected_count:
                         type: integer
+                      new_rows:
+                        type: integer
+                      changed_rows:
+                        type: integer
+                      unchanged_rows:
+                        type: integer
+                      changed:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            row:
+                              type: integer
+                            date:
+                              type: string
+                            warehouse:
+                              type: string
+                              nullable: true
+                            sku:
+                              type: string
+                            changes:
+                              type: object
+                              properties:
+                                quantity:
+                                  type: object
+                                  properties:
+                                    from:
+                                      type: integer
+                                    to:
+                                      type: integer
                       can_import:
                         type: boolean
                 example:
@@ -58705,6 +58735,18 @@ paths:
                       problem: 'Unknown SKU "SKU-999": no product, supplier SKU or
                         barcode matches.'
                     rejected_count: 1
+                    new_rows: 31
+                    changed_rows: 2
+                    unchanged_rows: 341
+                    changed:
+                    - row: 14
+                      date: '2025-12-31'
+                      warehouse: null
+                      sku: CHAI-500G
+                      changes:
+                        quantity:
+                          from: 100
+                          to: 120
                     can_import: true
         '202':
           description: Accepted
@@ -59212,7 +59254,26 @@ paths:
         null, "posted": null, "channels": [], "reason": "Xero journals for Oct 2025
         have not been pulled, so SKU cannot tell what is already posted. The month
         is left out of the difference journal: pull them first, or use the full entry."}`.
-        `posted` is also null when the amount cannot be attributed.'
+        `posted` is also null when the amount cannot be attributed.
+
+
+        **When a month''s entry leaves channels out** (estimates not included, or
+        incomplete ones), the entry''s `partial` is `{channels_included, channels_total,
+        cogs_included, cogs_total}` and its narration reads "Partial: N of M channels,
+        X of Y COGS; estimated channels left out" with the trust of the exported lines
+        only; otherwise `partial` is null.
+
+
+        **When SKU has no chart of accounts** `mapping.sku_accounts` is false and
+        `mapping.provider_chart` lists the active accounts of the connected Xero chart
+        (`code`, `name`, `type`) to choose from: send the chosen code as `account_overrides[<channel
+        id>|inventory][account_code]`. `mapping.tracking_options` lists the Xero tracking
+        options as (`category`, `option`) pairs; two categories can hold options of
+        the same name, so send both names in an override (`tracking_category` and
+        `tracking_option`). An override with an option and no category that more than
+        one category holds is not guessed: the row''s `tracking_unresolved` says so,
+        `tracking` is in its `missing`, and the Xero sheet is left out until the category
+        is given.'
       parameters: []
       responses:
         '200':
@@ -59265,6 +59326,9 @@ paths:
                               type: string
                             narration:
                               type: string
+                            partial:
+                              type: string
+                              nullable: true
                             trust:
                               type: object
                               properties:
@@ -59386,6 +59450,19 @@ paths:
                             type: string
                           tracking_expected:
                             type: boolean
+                          sku_accounts:
+                            type: boolean
+                          provider_chart:
+                            type: array
+                          tracking_options:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                category:
+                                  type: string
+                                option:
+                                  type: string
                           inventory:
                             type: object
                             properties:
@@ -59464,6 +59541,7 @@ paths:
                       narration: 'Historical COGS by sales channel, Nov 2025. Method:
                         Shipped units × month cost. Date basis: Ship date. Trust:
                         high (92%).'
+                      partial: null
                       trust:
                         label: high
                         percent: 92
@@ -59541,6 +59619,11 @@ paths:
                     mapping:
                       provider: xero
                       tracking_expected: true
+                      sku_accounts: true
+                      provider_chart: []
+                      tracking_options:
+                      - category: Sales Channel
+                        option: Amazon
                       inventory:
                         nominal_code_id: 14
                         account_code: '1400'
@@ -61113,17 +61196,21 @@ paths:
         flags a result below zero), `provider_inventory_debits` (what your accounting
         provider shows posted to inventory in the month) and `provider_difference`
         (implied purchases less those debits), `trust`, and counts of what could not
-        be used: `unmatched_lines` (order lines with no product), `no_ship_date_orders`,
+        be used: `unmatched_lines` (order lines with no product), `no_ship_date_orders`
+        and `load_stamped_orders` (orders counted on their order date: with no ship
+        date, or with a ship date that is only the day the order history was loaded),
         `sold_with_no_cost` (products sold with no cost on any count), `a2x_unmatched_units`
         and `a2x_units_not_spread`.
 
 
-        **Per channel cell:** `units`, `cogs`, `units_source` (`orders`, `a2x` or
-        `none`), `estimated`, `reasons` (why a figure is an estimate or was adjusted),
-        `trust` (`label`: high, medium, low, estimate, unknown or not_applicable;
-        `percent`; `estimated`), `products` and `no_cost_products`. A channel with
-        no figures in a month reads `units_source: none` with null `units`, `cogs`
-        and `trust`: never zero.
+        **Per channel cell:** `notes` (how the figure was placed, e.g. "Ship date
+        not in the order history: order date used (…)"; a note does not make the cell
+        an estimate), `units`, `cogs`, `units_source` (`orders`, `a2x` or `none`),
+        `estimated`, `reasons` (why a figure is an estimate or was adjusted), `trust`
+        (`label`: high, medium, low, estimate, unknown or not_applicable; `percent`;
+        `estimated`), `products` and `no_cost_products`. A channel with no figures
+        in a month reads `units_source: none` with null `units`, `cogs` and `trust`:
+        never zero.
 
 
         **Channels with no history:** `channels` and each month''s `channels` list
@@ -61287,9 +61374,13 @@ paths:
                                     type: integer
                                   no_cost_products:
                                     type: integer
+                                  notes:
+                                    type: array
                             unmatched_lines:
                               type: integer
                             no_ship_date_orders:
+                              type: integer
+                            load_stamped_orders:
                               type: integer
                             sold_with_no_cost:
                               type: integer
@@ -61357,6 +61448,7 @@ paths:
                           estimated: false
                         products: 64
                         no_cost_products: 0
+                        notes: []
                       - sales_channel_id: 5
                         units: 960
                         cogs: 7520.25
@@ -61371,6 +61463,7 @@ paths:
                           estimated: true
                         products: 41
                         no_cost_products: 2
+                        notes: []
                       - sales_channel_id: 8
                         units: null
                         cogs: null
@@ -61380,8 +61473,10 @@ paths:
                         trust: null
                         products: 0
                         no_cost_products: 0
+                        notes: []
                       unmatched_lines: 3
                       no_ship_date_orders: 1
+                      load_stamped_orders: 0
                       sold_with_no_cost: 2
                       a2x_unmatched_units: 12
                       a2x_units_not_spread: 0
@@ -1131064,6 +1131159,50 @@ paths:
         '404': *id003
       x-required-scope: send-plans:write
       operationId: delete-api-send-planner-product-settings-setting
+  /api/send-planner/listing-choices:
+    get:
+      tags:
+      - Send Planner
+      summary: List Listing Choices
+      description: 'Every listing choice in one place, for the Send Planner''s Listing
+        choices tab: the lines of a plan waiting on a choice (status `needs_listing`)
+        and the choices users saved.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Returns `plan` (`id`, `name`, `calculated_at`), `filter`, `counts` (`pending`,
+        `chosen`) and `rows`. Each row has `network_label`, `line` (`id`, `need`,
+        `status_reason`; null for a saved choice with no waiting line) and everything
+        Get Product Listing Choices returns for that product and network, candidates
+        included.
+
+
+        Token scope: `send-plans:read`. Permission: `send_planner.view`.'
+      parameters:
+      - name: filter
+        in: query
+        schema:
+          type: string
+        description: 'pending (default): lines of the plan waiting on a listing choice.
+          chosen: products with a saved choice. all: both.'
+        example: pending
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json: {}
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-send-planner-listing-choices
   /api/send-planner/networks/{warehouse}/products/{product}/listings:
     get:
       tags:
@@ -1131104,7 +1131243,26 @@ paths:
 
         Token scope: `send-plans:read`. Permission: `send_planner.view`. 422 when
         the network sends each product under one listing, or the product has no listing
-        there.'
+        there.
+
+
+        To compare listings, each candidate also carries its own sales from Amazon
+        orders (`units_7d`, `units_30d`, `units_90d`, `units_365d`, `revenue_*` for
+        the same windows, `last_sold_at`, `monthly`: 12 calendar months of units and
+        revenue), the ASIN''s `rank_history` over 90 days (`avg_30d`, `avg_90d`, `best_90d`,
+        `worst_90d`, `readings`, `since`, `points`), `traffic_30d` from the Business
+        Report where SKU.io has it (`sessions`, `page_views`, `unit_session_pct`,
+        `buy_box_pct`), `buy_box` (`status`, `label`, `held_by_us`, `price`, `competing_offers`,
+        `our_offers`, `observed_at`), `listing_status`, `fba_reserved` and `fba_unfulfillable`.
+        The response adds `recommendation` (`sku`, `text`: the listing the figures
+        favour and why; never applied), `gives_up` (the refused listing''s own sales),
+        `shared_asin_note` (set when candidates share one ASIN, whose rank, traffic
+        and Buy Box cannot tell them apart), `traffic_note` and `not_available`.
+
+
+        When a plan is calculated, SKU.io records today''s sales rank of the ASINs
+        of products waiting on a choice or sent under a saved one, so the rank history
+        builds up.'
       parameters:
       - name: warehouse
         in: path
@@ -1164496,8 +1164654,8 @@ paths:
       tags:
       - Manufacturing Orders
       summary: MO Events (Audit Log)
-      description: 'Returns audit log of every status transition and significant action
-        on the MO.
+      description: 'Returns the audit log of every status transition and significant
+        action on the manufacturing order, newest first.
 
 
         :::info[Required scope: `manufacturing:read`]
@@ -1164506,6 +1164664,16 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Each event carries `payload`, the values recorded with it, and `payload_labels`,
+        the name or number of each record a payload id points at, keyed by the same
+        payload key: `bom_id` (recipe name), `product_id` (SKU), `warehouse_id`, `source_warehouse_id`,
+        `destination_warehouse_id` and `contractor_warehouse_id` (warehouse name),
+        `contractor_supplier_id` and `supplier_id` (supplier name), `purchase_order_id`
+        and `outsourced_purchase_order_id` (PO number), `sales_order_id` (order number).
+        A key is left out of `payload_labels` when its record no longer exists, so
+        fall back to the id.
 
 
         Event type `line_options_changed` records a change to the linked sales order
@@ -1164520,9 +1164688,114 @@ paths:
         description: The id identifier
       responses:
         '200':
-          description: Successful response
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
           content:
-            application/json: {}
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        manufacturing_order_id:
+                          type: integer
+                        event_type:
+                          type: string
+                        actor_user_id:
+                          type: integer
+                        actor:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                        payload:
+                          type: object
+                          properties:
+                            from:
+                              type: string
+                            to:
+                              type: string
+                            contractor_supplier_id:
+                              type: integer
+                            contractor_warehouse_id:
+                              type: integer
+                            outsourced_purchase_order_id:
+                              type: integer
+                            scheduled_start:
+                              type: string
+                              nullable: true
+                            scheduled_end:
+                              type: string
+                              nullable: true
+                            service_fee_amount:
+                              type: integer
+                            service_fee_rate:
+                              type: string
+                              nullable: true
+                            notes:
+                              type: string
+                              nullable: true
+                        payload_labels:
+                          type: object
+                          properties:
+                            contractor_supplier_id:
+                              type: string
+                            contractor_warehouse_id:
+                              type: string
+                            outsourced_purchase_order_id:
+                              type: string
+                        created_at:
+                          type: string
+                example:
+                  data:
+                  - id: 412
+                    manufacturing_order_id: 4
+                    event_type: production_method_changed
+                    actor_user_id: 1
+                    actor:
+                      id: 1
+                      name: Administrator
+                    payload:
+                      from: outsourced
+                      to: outsourced
+                      contractor_supplier_id: 4
+                      contractor_warehouse_id: 9
+                      outsourced_purchase_order_id: 2
+                      scheduled_start: null
+                      scheduled_end: null
+                      service_fee_amount: 480
+                      service_fee_rate: null
+                      notes: null
+                    payload_labels:
+                      contractor_supplier_id: Harbor Fill Works
+                      contractor_warehouse_id: Harbor Fill Works (Contractor)
+                      outsourced_purchase_order_id: PO-0002
+                    created_at: '2026-12-07T19:28:31.000000Z'
+                  - id: 411
+                    manufacturing_order_id: 4
+                    event_type: created
+                    actor_user_id: 1
+                    actor:
+                      id: 1
+                      name: Administrator
+                    payload:
+                      planned_quantity: 240
+                      bom_id: 1
+                      production_method: outsourced
+                    payload_labels:
+                      bom_id: Cold Brew Concentrate — 1L batch
+                    created_at: '2026-12-07T19:28:31.000000Z'
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1220171,6 +1220444,11 @@ paths:
         report `hold_reason: "credit_hold"` and `credit_hold_status: "pending"`. Each
         row also includes `payment_term_name`, `payment_due_date` (derived from the
         order''s effective payment term unless manually overridden), and `credit_hold_status`.
+        `tracking_number` is the tracking number of the order''s shipments, comma-separated,
+        oldest shipment first, when there are several (for example `"1ZE3616B0110340728,
+        399204472656"`); cancelled shipments are left out, and it is `null` until
+        a shipment has a tracking number. Per-shipment detail (carrier, tracking link,
+        shipped date) is in the `fulfillment` array of Get Sales Order.
 
 
         The response is standard Laravel pagination with an extra top-level `unfiltered_total`
@@ -1220488,6 +1220766,9 @@ paths:
                           type: integer
                         currency_code:
                           type: string
+                        tracking_number:
+                          type: string
+                          nullable: true
                         shipping_method:
                           type: string
                         tags:
@@ -1220674,6 +1220955,7 @@ paths:
                     tax_total: 19.98
                     discount_total: 0
                     currency_code: USD
+                    tracking_number: null
                     shipping_method: UPS Ground
                     tags:
                     - priority
