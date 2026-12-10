@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-10
-description: This release includes 31 additions, 17 changes.
+description: This release includes 40 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-10
 ---
 
-This release includes 31 additions, 17 changes.
+This release includes 40 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -34,8 +34,21 @@ This release includes 31 additions, 17 changes.
 - `POST /api/listing-mapping/past-lines/{id}/resume` — Resume A Past Order Change
 - `POST /api/listing-mapping/past-lines/{id}/undo` — Undo A Past Order Change
 
+### Organization
+- `PUT /api/v2/attributes/applies-to` — Update Attribute Applies-To Rules
+- `GET /api/v2/attributes/applies-to/health` — Get Attribute Health
+- `PUT /api/v2/attributes/applies-to/health-attributes` — Update Attribute Health Attributes
+- `GET /api/v2/attributes/applies-to/matrix` — Get Applies-To Matrix
+- `GET /api/v2/attributes/applies-to/options` — List Applies-To Values
+- `GET /api/v2/attributes/applies-to/products/{product_id}` — Get Product Attribute Applicability
+- `GET /api/v2/attributes/{attribute_id}/applies-to` — Get Attribute Applies-To Rule
+- `POST /api/v2/attributes/{attribute_id}/applies-to/preview` — Preview Attribute Applies-To Rule
+
 ### Purchase Orders
 - `POST /api/purchase-orders/{purchaseOrder}/apply-supplier-promotions` — Apply Supplier Promotions to Lines
+
+### Send Planner
+- `GET /api/send-planner/listing-defaults` — List Listing Defaults
 
 ### Suppliers
 - `GET /api/suppliers/{supplier}/promotions` — List Supplier Promotions
