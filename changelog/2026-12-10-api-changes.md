@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-10
-description: This release includes 16 additions, 17 changes.
+description: This release includes 31 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-10
 ---
 
-This release includes 16 additions, 17 changes.
+This release includes 31 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -33,6 +33,25 @@ This release includes 16 additions, 17 changes.
 - `GET /api/listing-mapping/past-lines/{id}/lines` — List A Past Order Change's Lines
 - `POST /api/listing-mapping/past-lines/{id}/resume` — Resume A Past Order Change
 - `POST /api/listing-mapping/past-lines/{id}/undo` — Undo A Past Order Change
+
+### Purchase Orders
+- `POST /api/purchase-orders/{purchaseOrder}/apply-supplier-promotions` — Apply Supplier Promotions to Lines
+
+### Suppliers
+- `GET /api/suppliers/{supplier}/promotions` — List Supplier Promotions
+- `POST /api/suppliers/{supplier}/promotions` — Create Supplier Promotion
+- `POST /api/suppliers/{supplier}/promotions/bulk` — Bulk End or Delete Supplier Promotions
+- `POST /api/suppliers/{supplier}/promotions/import` — Import Supplier Promotions
+- `POST /api/suppliers/{supplier}/promotions/import/preview` — Preview Supplier Promotion Import
+- `GET /api/suppliers/{supplier}/promotions/import/template` — Download Supplier Promotion Import Template
+- `POST /api/suppliers/{supplier}/promotions/preview` — Preview Supplier Promotion
+- `GET /api/suppliers/{supplier}/promotions/summary` — Get Supplier Promotion Summary
+- `DELETE /api/suppliers/{supplier}/promotions/{supplierPromotion}` — Delete Supplier Promotion
+- `GET /api/suppliers/{supplier}/promotions/{supplierPromotion}` — Get Supplier Promotion
+- `PUT /api/suppliers/{supplier}/promotions/{supplierPromotion}` — Update Supplier Promotion
+- `POST /api/suppliers/{supplier}/promotions/{supplierPromotion}/apply-to-draft-purchase-orders` — Apply Supplier Promotion to Draft Purchase Orders
+- `GET /api/suppliers/{supplier}/promotions/{supplierPromotion}/draft-purchase-orders` — List Draft Purchase Orders for Supplier Promotion
+- `POST /api/suppliers/{supplier}/promotions/{supplierPromotion}/end` — End Supplier Promotion
 
 ## Changed
 
