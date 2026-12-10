@@ -406086,7 +406086,15 @@ paths:
         A row whose id is not in the catalog but is on this connection''s orders (a
         discontinued Amazon seller SKU, say) is previewed as `map` with `order_only:
         true`; its waiting order lines are counted, and applying the mapping adds
-        it to the catalog first. Nothing is written by the preview.'
+        it to the catalog first. Nothing is written by the preview.
+
+
+        **New SKU products.** A `{sales_channel_listing_id, mapped_sku}` row may also
+        carry `create_product_name`: when no product has `mapped_sku` yet, applying
+        the row creates a SKU product with that SKU and name and maps the listing
+        to it (in the same transaction as the listing). The preview shows such a row
+        as `map` (or `remap`) with a message naming the new product, instead of `skipped`;
+        when a product already has the SKU, the row maps to it as usual.'
       requestBody:
         content:
           application/json:
@@ -406522,8 +406530,9 @@ paths:
         ask again when it finishes; while it runs the count is not started again),
         `failed` for 10 minutes after a background count failed or was cancelled (Recount
         starts another), or `unsupported` when this channel cannot add products from
-        orders yet (currently only Amazon can). A finished count is kept for 30 minutes;
-        mapping a product clears it.
+        orders yet (currently only Amazon can). A product added from orders but never
+        mapped (no listing) stays in the list until it is mapped. A finished count
+        is kept for 30 minutes; mapping a product takes it out.
 
 
         Authentication: Requires Bearer token.'
@@ -406599,17 +406608,24 @@ paths:
         :::
 
 
-        Each id must be on this connection''s orders with no catalog entry; other
-        ids are ignored, and an id already added is not added twice. The added product
-        is marked as not on the channel (Amazon status `Not in catalog`), and SKU.io
-        never sends its stock or price to the channel: once mapped, its listing is
-        set so neither price nor stock is sent. If the channel''s catalog later returns
-        the product, the catalog import takes the row over.
+        Each id must be on this connection''s orders with no catalog entry, or with
+        one added from orders and never mapped (that row is returned again); other
+        ids are ignored, and an id is never added twice. An added product stays in
+        the list until it is mapped. The added product is marked as not on the channel
+        (Amazon status `Not in catalog`), and SKU.io never sends its stock or price
+        to the channel: once mapped, its listing is set so neither price nor stock
+        is sent. If the channel''s catalog later returns the product, the catalog
+        import takes the row over.
 
 
         Bulk mapping and CSV uploads add these by themselves: a row whose id is only
         on orders shows as `map` with `order_only: true` in the bulk preview, and
-        is added when applied.
+        is added when applied, in the same transaction as its listing. The app''s
+        Map dialog uses that path, so opening and cancelling it adds nothing.
+
+
+        To map them as revenue lines (fees, add-ons) instead of to a product, use
+        `POST /api/listing-mapping/order-only-products/revenue-mapping`.
 
 
         Returns 422 `order_only_unavailable` when this channel cannot add products
@@ -406763,6 +406779,1677 @@ paths:
         '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-listing-mapping-order-only-products-refresh
+  /api/listing-mapping/order-only-products/revenue-mapping:
+    post:
+      tags:
+      - Listing Mapping
+      summary: Map Products Sold On Orders As Revenue Lines
+      description: 'Maps products that are only on this connection''s orders (the
+        ones the order-only list shows) as revenue lines, as a catalog listing mapped
+        as a revenue line: future orders with them create a financial line of the
+        chosen revenue type instead of a sales order line, and orders held for them
+        are released to fulfillment without them. Creates no SKU product.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Each product gets its catalog row (marked as added from orders, Amazon status
+        `Not in catalog`) and its revenue listing in one transaction, so a failure
+        leaves neither. Past order lines already imported are left as they are, without
+        a product. Ids that are not on this connection''s orders without a catalog
+        entry are ignored; `mapped` counts the products mapped.
+
+
+        **Body**
+
+        - `integration_instance_id` (integer, required)
+
+        - `external_ids` (string[], required, 1-1000): the channel''s ids for the
+        products, as on its orders (Amazon seller SKUs)
+
+        - `financial_line_type_id` (integer, required): a financial line type classified
+        as revenue
+
+
+        Returns 422 `financial_line_type_id` when the type is not a revenue type,
+        and 422 `order_only_unavailable` when this channel cannot add products from
+        orders.
+
+
+        Authentication: Requires Bearer token. Permission: `integrations.update`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                integration_instance_id:
+                  type: integer
+                external_ids:
+                  type: array
+                  items:
+                    type: string
+                financial_line_type_id:
+                  type: integer
+              example:
+                integration_instance_id: 3
+                external_ids:
+                - shipping-protection
+                financial_line_type_id: 4
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      mapped:
+                        type: integer
+                  message:
+                    type: string
+                example:
+                  data:
+                    mapped: 1
+                  message: 1 product(s) mapped as a revenue line. Their future orders
+                    create a financial line instead of a sales order line.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      financial_line_type_id:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Only revenue financial line types can be mapped to a sales-channel
+                    product.
+                  errors:
+                    financial_line_type_id:
+                    - Only revenue financial line types can be mapped to a sales-channel
+                      product.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:write
+      operationId: post-api-listing-mapping-order-only-products-revenue-mapping
+  /api/listing-mapping/past-lines/preview:
+    get:
+      tags:
+      - Listing Mapping
+      summary: Preview Moving A Listing's Past Order Lines
+      description: 'Show exactly what would happen to a listing''s past order lines,
+        including shipped and closed ones, before anything changes. Nothing is written.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Choices (`intent`):
+
+        - `correction` — every past line moves to `to_product_id` ("it was always
+        this product").
+
+        - `from_date` — only lines ordered on or after `effective_from` move.
+
+        - `clear` — the product comes off the lines; they go back to waiting for a
+        product (used with unmap and to undo an earlier fill-in). `to_product_id`
+        must be omitted.
+
+
+        Lines are grouped (`groups[].key`): `clean` (shipped by the channel, no stock),
+        `restated` (in a locked period, restated on the lock date), `fba` (moves with
+        its FNSKU), `open` (unshipped), `stock` (SKU took stock: unwound and re-taken
+        on the ship date), `stock_debt` (short, the tenant allows negative stock),
+        `short` (short; moves only with `allow_stock_correction`), `ripple` (later
+        shipments of the same stock whose cost is re-walked), and groups that stay:
+        `locked`, `not_controlled` (Amazon-side), `keeps`, `shipped_by_sku`, `stock_kept`.
+        Each carries a plain `reason`.
+
+
+        Also returns counts, order date range, cost before/after, COGS by month, ledger
+        entries, locked periods, stock on hand, the stock corrections needed, an example
+        line, `risks` that need confirming and `estimated_seconds`. Over 20,000 lines
+        the preview counts the first 20,000 and sets `partial`.
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: product_listing_id
+        in: query
+        schema:
+          type: integer
+        description: Required. The listing.
+        example: '5521'
+      - name: intent
+        in: query
+        schema:
+          type: string
+        description: Required. correction | from_date | clear
+        example: correction
+      - name: to_product_id
+        in: query
+        schema:
+          type: integer
+        description: The product the lines move to. Defaults to the listing's product;
+          not allowed with clear.
+        example: '1991'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      product_listing_id:
+                        type: integer
+                      intent:
+                        type: string
+                      effective_from:
+                        type: string
+                        nullable: true
+                      to_product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      lines_checked:
+                        type: integer
+                      lines_total:
+                        type: integer
+                      partial:
+                        type: boolean
+                      lines_moving:
+                        type: integer
+                      orders_moving:
+                        type: integer
+                      units_moving:
+                        type: integer
+                      first_order_date:
+                        type: string
+                      last_order_date:
+                        type: string
+                      cost_before:
+                        type: integer
+                      cost_after:
+                        type: integer
+                      cost_after_estimated:
+                        type: boolean
+                      groups:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            title:
+                              type: string
+                            reason:
+                              type: string
+                            moves:
+                              type: boolean
+                            lines:
+                              type: integer
+                            units:
+                              type: integer
+                            cost_before:
+                              type: integer
+                            cost_after:
+                              type: integer
+                            order_ids:
+                              type: object
+                              properties: {}
+                            first_order_date:
+                              type: string
+                            last_order_date:
+                              type: string
+                            samples:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  sales_order_line_id:
+                                    type: integer
+                                  sales_order_id:
+                                    type: integer
+                                  sales_order_number:
+                                    type: string
+                                  order_date:
+                                    type: string
+                                  quantity:
+                                    type: integer
+                            product_listing_id:
+                              type: integer
+                      months:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            month:
+                              type: string
+                            lines:
+                              type: integer
+                            cost_before:
+                              type: integer
+                            cost_after:
+                              type: integer
+                            blocked_lines:
+                              type: integer
+                            locked:
+                              type: boolean
+                      ledger:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            kind:
+                              type: string
+                            entries:
+                              type: integer
+                            months:
+                              type: array
+                              items:
+                                type: string
+                      periods:
+                        type: array
+                        items:
+                          type: string
+                      lock_date:
+                        type: string
+                        nullable: true
+                      locked_period_policy:
+                        type: string
+                      channel_step:
+                        type: string
+                        nullable: true
+                      channel_note:
+                        type: string
+                      risks:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            level:
+                              type: string
+                            text:
+                              type: string
+                            confirm:
+                              type: boolean
+                      example:
+                        type: object
+                        properties:
+                          sales_order_id:
+                            type: integer
+                          sales_order_number:
+                            type: string
+                          sales_order_line_id:
+                            type: integer
+                          order_date:
+                            type: string
+                          quantity:
+                            type: integer
+                          before:
+                            type: object
+                            properties:
+                              product:
+                                type: object
+                                properties:
+                                  id:
+                                    type: integer
+                                  sku:
+                                    type: string
+                              cost:
+                                type: integer
+                          after:
+                            type: object
+                            properties:
+                              product:
+                                type: object
+                                properties:
+                                  id:
+                                    type: integer
+                                  sku:
+                                    type: string
+                              cost:
+                                type: integer
+                      active_move_id:
+                        type: string
+                        nullable: true
+                      stock:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            product:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                            warehouse:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                            available:
+                              type: integer
+                      stock_corrections:
+                        type: array
+                      estimated_seconds:
+                        type: integer
+                  message:
+                    type: string
+                example:
+                  data:
+                    product_listing_id: 5521
+                    intent: correction
+                    effective_from: null
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                      name: Blue mug 12 oz
+                    lines_checked: 312
+                    lines_total: 312
+                    partial: false
+                    lines_moving: 296
+                    orders_moving: 288
+                    units_moving: 341
+                    first_order_date: '2025-03-02T17:00:00+00:00'
+                    last_order_date: '2026-12-07T15:20:00+00:00'
+                    cost_before: 1364
+                    cost_after: 2387
+                    cost_after_estimated: true
+                    groups:
+                    - key: clean
+                      title: Changes cleanly
+                      reason: SKU took no stock for these (shipped by the sales channel,
+                        or before your inventory start date). Only the product and
+                        its cost change.
+                      moves: true
+                      lines: 280
+                      units: 322
+                      cost_before: 1288
+                      cost_after: 2254
+                      order_ids: {}
+                      first_order_date: '2025-03-02T17:00:00+00:00'
+                      last_order_date: '2026-12-07T15:20:00+00:00'
+                      samples:
+                      - sales_order_line_id: 88120
+                        sales_order_id: 40211
+                        sales_order_number: SO-40211
+                        order_date: '2026-02-11T17:00:00+00:00'
+                        quantity: 1
+                      product_listing_id: 5521
+                    - key: stock
+                      title: Stock and cost redone
+                      reason: SKU took stock for these. It puts that stock back on
+                        the old product and takes the same units from MUG-BLUE-12
+                        on each ship date, at MUG-BLUE-12's cost then.
+                      moves: true
+                      lines: 16
+                      units: 19
+                      cost_before: 76
+                      cost_after: 133
+                      order_ids: {}
+                      first_order_date: '2026-10-01T15:00:00+00:00'
+                      last_order_date: '2026-11-30T15:00:00+00:00'
+                      samples: []
+                      product_listing_id: 5521
+                    - key: stock_kept
+                      title: 'Kept: recorded against the old product'
+                      reason: Has a return or credit recorded against MUG-BLUE-OLD.
+                      moves: false
+                      lines: 16
+                      units: 16
+                      cost_before: 64
+                      cost_after: 64
+                      order_ids: {}
+                      first_order_date: '2026-09-01T15:00:00+00:00'
+                      last_order_date: '2026-11-01T15:00:00+00:00'
+                      samples: []
+                      product_listing_id: 5521
+                    - key: ripple
+                      title: Other orders whose cost changes
+                      reason: Moving shipped stock changes which purchase each later
+                        shipment of these products drew from. SKU re-works their cost
+                        in date order (first in, first out) after the move.
+                      moves: false
+                      lines: 12
+                      units: 0
+                      cost_before: 540
+                      cost_after: 540
+                      orders: 12
+                      first_order_date: null
+                      last_order_date: null
+                      samples: []
+                      product_listing_id: 5521
+                      pools:
+                      - product:
+                          id: 1991
+                          sku: MUG-BLUE-12
+                        warehouse:
+                          id: 1
+                          name: Main
+                        from: '2026-10-01'
+                        shipments: 12
+                        locked: 0
+                        value: 540
+                    months:
+                    - month: 2026-11
+                      lines: 40
+                      cost_before: 160
+                      cost_after: 280
+                      blocked_lines: 2
+                      locked: false
+                    ledger:
+                    - kind: Shipment cost entries
+                      entries: 16
+                      months:
+                      - 2026-10
+                      - 2026-11
+                    periods:
+                    - 2026-11
+                    lock_date: null
+                    locked_period_policy: redate
+                    channel_step: null
+                    channel_note: Nothing is sent to Shopify.
+                    risks:
+                    - level: warning
+                      text: Cost of goods sold changes by +$1,023.00. Reports and
+                        the P&L for those months will show the new figures.
+                      confirm: true
+                    example:
+                      sales_order_id: 40211
+                      sales_order_number: SO-40211
+                      sales_order_line_id: 88120
+                      order_date: '2026-02-11T17:00:00+00:00'
+                      quantity: 1
+                      before:
+                        product:
+                          id: 1990
+                          sku: MUG-BLUE-OLD
+                        cost: 4
+                      after:
+                        product:
+                          id: 1991
+                          sku: MUG-BLUE-12
+                        cost: 7
+                    active_move_id: null
+                    stock:
+                    - product:
+                        id: 1991
+                        sku: MUG-BLUE-12
+                      warehouse:
+                        id: 1
+                        name: Main
+                      available: 120
+                    stock_corrections: []
+                    estimated_seconds: 16
+                  message: Success
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      effective_from:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                example:
+                  message: The given data was invalid.
+                  errors:
+                    effective_from:
+                    - message: Pick the date the change starts from.
+                      code: RequiredIf
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:read
+      operationId: get-api-listing-mapping-past-lines-preview
+  /api/listing-mapping/past-lines:
+    post:
+      tags:
+      - Listing Mapping
+      summary: Start Moving A Listing's Past Order Lines
+      description: 'Start moving a listing''s past order lines as previewed. Runs
+        as a background job; `tracked_job_log_id` follows its progress. The run is
+        idempotent and resumable, and every line gets a result in the line report.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Only one change per listing can run at a time, and a line is in at most one
+        change. Returns 422 `past_line_move_refused` when another change is running
+        or nothing would move.
+
+
+        With `unmap: true` (only with `intent: clear`) the listing is unmapped in
+        the same transaction, exactly as each channel''s Unmap does; an Amazon FBA
+        listing orders use is refused with 422 `fba_listing_has_orders`.
+
+
+        The same choice can also ride on any channel''s map or unmap request (single,
+        bulk and CSV) as `past_lines` (`correction` | `from_date` | `clear`), with
+        `past_lines_from` (Y-m-d) for `from_date` and `past_lines_allow_correction`
+        (boolean) to confirm the stock corrections the preview listed. Wherever `past_lines`
+        is sent it needs the `sales_orders.update` permission and, for an API token,
+        the `orders:write` scope; without them the map or unmap request is refused
+        with 403 and nothing changes.
+
+
+        Lines whose product was changed on the order itself (a substitution or Replace
+        line) keep it. A listing is not unmapped while a change to its past orders
+        is running (422 `past_lines_busy`).
+
+
+        Authentication: Requires Bearer token.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                product_listing_id:
+                  type: integer
+                intent:
+                  type: string
+                to_product_id:
+                  type: integer
+                allow_stock_correction:
+                  type: boolean
+                unmap:
+                  type: boolean
+              example:
+                product_listing_id: 5521
+                intent: correction
+                to_product_id: 1991
+                allow_stock_correction: false
+                unmap: false
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      product_listing_id:
+                        type: integer
+                      listing_label:
+                        type: string
+                      intent:
+                        type: string
+                      effective_from:
+                        type: string
+                        nullable: true
+                      to_product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      status:
+                        type: string
+                      lines_total:
+                        type: integer
+                      lines_moved:
+                        type: integer
+                      lines_skipped:
+                        type: integer
+                      lines_failed:
+                        type: integer
+                      tracked_job_log_id:
+                        type: integer
+                      reverses_move_id:
+                        type: string
+                        nullable: true
+                      reversed_by_move_id:
+                        type: string
+                        nullable: true
+                      can_resume:
+                        type: boolean
+                      stock_corrections:
+                        type: array
+                      can_undo:
+                        type: boolean
+                      result:
+                        type: string
+                        nullable: true
+                      user:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      started_at:
+                        type: string
+                      finished_at:
+                        type: string
+                        nullable: true
+                      created_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 42
+                    product_listing_id: 5521
+                    listing_label: Shopify · BLUE-MUG-12
+                    intent: correction
+                    effective_from: null
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                      name: Blue mug 12 oz
+                    status: pending
+                    lines_total: 312
+                    lines_moved: 0
+                    lines_skipped: 0
+                    lines_failed: 0
+                    tracked_job_log_id: 9081
+                    reverses_move_id: null
+                    reversed_by_move_id: null
+                    can_resume: false
+                    stock_corrections: []
+                    can_undo: false
+                    result: null
+                    user:
+                      id: 3
+                      name: Alex Rivera
+                    started_at: '2026-12-09T15:02:11+00:00'
+                    finished_at: null
+                    created_at: '2026-12-09T15:02:10+00:00'
+                  message: Moving the past orders in the background. Follow it in
+                    the jobs tray.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      past_line_move_refused:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                example:
+                  message: Another change to this listing's past orders is still running.
+                    Wait for it to finish first.
+                  errors:
+                    past_line_move_refused:
+                    - message: Another change to this listing's past orders is still
+                        running. Wait for it to finish first.
+                      code: past_line_move_refused
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:write
+      operationId: post-api-listing-mapping-past-lines
+    get:
+      tags:
+      - Listing Mapping
+      summary: List A Listing's Past Order Changes
+      description: 'The listing''s history of past-order changes, newest first, paginated.
+        Each finished change carries a plain `result` and `can_undo`.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: product_listing_id
+        in: query
+        schema:
+          type: integer
+        description: Required. The listing.
+        example: '5521'
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+        description: Page size, 1-200 (default 10).
+        example: '10'
+      - name: page
+        in: query
+        schema:
+          type: integer
+        description: Page number.
+        example: '1'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        product_listing_id:
+                          type: integer
+                        listing_label:
+                          type: string
+                        intent:
+                          type: string
+                        effective_from:
+                          type: string
+                          nullable: true
+                        to_product:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                            name:
+                              type: string
+                        status:
+                          type: string
+                        lines_total:
+                          type: integer
+                        lines_moved:
+                          type: integer
+                        lines_skipped:
+                          type: integer
+                        lines_failed:
+                          type: integer
+                        tracked_job_log_id:
+                          type: integer
+                        reverses_move_id:
+                          type: string
+                          nullable: true
+                        reversed_by_move_id:
+                          type: string
+                          nullable: true
+                        can_resume:
+                          type: boolean
+                        stock_corrections:
+                          type: array
+                        can_undo:
+                          type: boolean
+                        result:
+                          type: object
+                          properties:
+                            sentence:
+                              type: string
+                            groups:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  key:
+                                    type: string
+                                  title:
+                                    type: string
+                                  moved:
+                                    type: integer
+                            skipped:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  reason:
+                                    type: string
+                                  lines:
+                                    type: integer
+                            failed:
+                              type: array
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                        started_at:
+                          type: string
+                        finished_at:
+                          type: string
+                        created_at:
+                          type: string
+                  current_page:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  data:
+                  - id: 42
+                    product_listing_id: 5521
+                    listing_label: Shopify · BLUE-MUG-12
+                    intent: correction
+                    effective_from: null
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                      name: Blue mug 12 oz
+                    status: completed
+                    lines_total: 312
+                    lines_moved: 296
+                    lines_skipped: 16
+                    lines_failed: 0
+                    tracked_job_log_id: 9081
+                    reverses_move_id: null
+                    reversed_by_move_id: null
+                    can_resume: false
+                    stock_corrections: []
+                    can_undo: true
+                    result:
+                      sentence: 296 of 312 lines moved. 16 stayed where they were.
+                      groups:
+                      - key: clean
+                        title: Shipped by the channel
+                        moved: 280
+                      - key: stock
+                        title: Shipped from your stock
+                        moved: 16
+                      skipped:
+                      - reason: Has a return or credit recorded against MUG-BLUE-OLD.
+                        lines: 16
+                      failed: []
+                    user:
+                      id: 3
+                      name: Alex Rivera
+                    started_at: '2026-12-09T15:02:11+00:00'
+                    finished_at: '2026-12-09T15:03:40+00:00'
+                    created_at: '2026-12-09T15:02:10+00:00'
+                  current_page: 1
+                  last_page: 1
+                  per_page: 10
+                  total: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:read
+      operationId: get-api-listing-mapping-past-lines
+  /api/listing-mapping/past-lines/{id}:
+    get:
+      tags:
+      - Listing Mapping
+      summary: Get A Past Order Change
+      description: 'One change with its status, counts and result.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The id identifier
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      product_listing_id:
+                        type: integer
+                      listing_label:
+                        type: string
+                      intent:
+                        type: string
+                      effective_from:
+                        type: string
+                        nullable: true
+                      to_product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      status:
+                        type: string
+                      lines_total:
+                        type: integer
+                      lines_moved:
+                        type: integer
+                      lines_skipped:
+                        type: integer
+                      lines_failed:
+                        type: integer
+                      tracked_job_log_id:
+                        type: integer
+                      reverses_move_id:
+                        type: string
+                        nullable: true
+                      reversed_by_move_id:
+                        type: string
+                        nullable: true
+                      can_resume:
+                        type: boolean
+                      stock_corrections:
+                        type: array
+                      can_undo:
+                        type: boolean
+                      result:
+                        type: object
+                        properties:
+                          sentence:
+                            type: string
+                          groups:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                key:
+                                  type: string
+                                title:
+                                  type: string
+                                moved:
+                                  type: integer
+                          skipped:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                reason:
+                                  type: string
+                                lines:
+                                  type: integer
+                          failed:
+                            type: array
+                      user:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      started_at:
+                        type: string
+                      finished_at:
+                        type: string
+                      created_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 42
+                    product_listing_id: 5521
+                    listing_label: Shopify · BLUE-MUG-12
+                    intent: correction
+                    effective_from: null
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                      name: Blue mug 12 oz
+                    status: completed
+                    lines_total: 312
+                    lines_moved: 296
+                    lines_skipped: 16
+                    lines_failed: 0
+                    tracked_job_log_id: 9081
+                    reverses_move_id: null
+                    reversed_by_move_id: null
+                    can_resume: false
+                    stock_corrections: []
+                    can_undo: true
+                    result:
+                      sentence: 296 of 312 lines moved. 16 stayed where they were.
+                      groups:
+                      - key: clean
+                        title: Shipped by the channel
+                        moved: 280
+                      - key: stock
+                        title: Shipped from your stock
+                        moved: 16
+                      skipped:
+                      - reason: Has a return or credit recorded against MUG-BLUE-OLD.
+                        lines: 16
+                      failed: []
+                    user:
+                      id: 3
+                      name: Alex Rivera
+                    started_at: '2026-12-09T15:02:11+00:00'
+                    finished_at: '2026-12-09T15:03:40+00:00'
+                    created_at: '2026-12-09T15:02:10+00:00'
+                  message: Success
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:read
+      operationId: get-api-listing-mapping-past-lines-id
+  /api/listing-mapping/past-lines/{id}/lines:
+    get:
+      tags:
+      - Listing Mapping
+      summary: List A Past Order Change's Lines
+      description: 'The per-line report of a change: every line with its class (`no_stock`,
+        `fba_ledger`, `open`, `stock`), result (`pending`, `moved`, `skipped`, `failed`)
+        and the reason when it did not move. Paginated.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The id identifier
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+        description: Page size, 1-200 (default 10).
+        example: '10'
+      - name: page
+        in: query
+        schema:
+          type: integer
+        description: Page number.
+        example: '1'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        sales_order_line_id:
+                          type: integer
+                        sales_order_id:
+                          type: integer
+                        sales_order_number:
+                          type: string
+                        order_date:
+                          type: string
+                        line_class:
+                          type: string
+                        line_class_label:
+                          type: string
+                        result:
+                          type: string
+                        reason:
+                          type: string
+                          nullable: true
+                        from_product:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                        to_product:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                        replaced_by_sales_order_line_id:
+                          type: string
+                          nullable: true
+                        processed_at:
+                          type: string
+                  current_page:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  data:
+                  - id: 7001
+                    sales_order_line_id: 88120
+                    sales_order_id: 40211
+                    sales_order_number: SO-40211
+                    order_date: '2026-02-11T17:00:00+00:00'
+                    line_class: no_stock
+                    line_class_label: Shipped by the channel
+                    result: moved
+                    reason: null
+                    from_product:
+                      id: 1990
+                      sku: MUG-BLUE-OLD
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                    replaced_by_sales_order_line_id: null
+                    processed_at: '2026-12-09T15:02:30+00:00'
+                  current_page: 1
+                  last_page: 1
+                  per_page: 10
+                  total: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:read
+      operationId: get-api-listing-mapping-past-lines-id-lines
+  /api/listing-mapping/past-lines/{id}/undo:
+    post:
+      tags:
+      - Listing Mapping
+      summary: Undo A Past Order Change
+      description: 'Reverse a finished change: starts a new change that puts each
+        moved line back the way it was, checking every line as it is now (a line changed
+        since stays and is reported). The undo is itself recorded and listed in the
+        history. Returns 422 when the change is still running, was already undone,
+        moved nothing, is itself an undo (start a new change instead), or stopped
+        before reaching every line (carry it on first).
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.'
+      requestBody:
+        content: {}
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The id identifier
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      product_listing_id:
+                        type: integer
+                      listing_label:
+                        type: string
+                      intent:
+                        type: string
+                      effective_from:
+                        type: string
+                        nullable: true
+                      to_product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      status:
+                        type: string
+                      lines_total:
+                        type: integer
+                      lines_moved:
+                        type: integer
+                      lines_skipped:
+                        type: integer
+                      lines_failed:
+                        type: integer
+                      tracked_job_log_id:
+                        type: integer
+                      reverses_move_id:
+                        type: integer
+                      reversed_by_move_id:
+                        type: string
+                        nullable: true
+                      can_resume:
+                        type: boolean
+                      stock_corrections:
+                        type: array
+                      can_undo:
+                        type: boolean
+                      result:
+                        type: string
+                        nullable: true
+                      user:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      started_at:
+                        type: string
+                      finished_at:
+                        type: string
+                        nullable: true
+                      created_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 43
+                    product_listing_id: 5521
+                    listing_label: Shopify · BLUE-MUG-12
+                    intent: correction
+                    effective_from: null
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                      name: Blue mug 12 oz
+                    status: pending
+                    lines_total: 312
+                    lines_moved: 0
+                    lines_skipped: 0
+                    lines_failed: 0
+                    tracked_job_log_id: 9081
+                    reverses_move_id: 42
+                    reversed_by_move_id: null
+                    can_resume: false
+                    stock_corrections: []
+                    can_undo: false
+                    result: null
+                    user:
+                      id: 3
+                      name: Alex Rivera
+                    started_at: '2026-12-09T15:02:11+00:00'
+                    finished_at: null
+                    created_at: '2026-12-09T15:02:10+00:00'
+                  message: Undoing the change in the background. Follow it in the
+                    jobs tray.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      past_line_move_refused:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                example:
+                  message: This change was already undone.
+                  errors:
+                    past_line_move_refused:
+                    - message: This change was already undone.
+                      code: past_line_move_refused
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:write
+      operationId: post-api-listing-mapping-past-lines-id-undo
+  /api/listing-mapping/past-lines/{id}/resume:
+    post:
+      tags:
+      - Listing Mapping
+      summary: Resume A Past Order Change
+      description: 'Continue a change that stopped (failed or cancelled) from its
+        next pending line, or try the failed lines of a finished change again. Failed
+        lines go back to pending and each re-checks itself before it moves; lines
+        already moved or kept are not touched again. Refused (422) while the change
+        is still running, once it was undone, while a newer change on the listing
+        runs, or when the listing no longer maps to the change''s new product. `can_resume`
+        on a change says when this is offered, including a change that stopped after
+        its last line but before it re-costed later shipments of the stock it moved.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.'
+      requestBody:
+        content: {}
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The id identifier
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      product_listing_id:
+                        type: integer
+                      listing_label:
+                        type: string
+                      intent:
+                        type: string
+                      effective_from:
+                        type: string
+                        nullable: true
+                      to_product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      status:
+                        type: string
+                      lines_total:
+                        type: integer
+                      lines_moved:
+                        type: integer
+                      lines_skipped:
+                        type: integer
+                      lines_failed:
+                        type: integer
+                      tracked_job_log_id:
+                        type: integer
+                      reverses_move_id:
+                        type: string
+                        nullable: true
+                      reversed_by_move_id:
+                        type: string
+                        nullable: true
+                      can_resume:
+                        type: boolean
+                      stock_corrections:
+                        type: array
+                      can_undo:
+                        type: boolean
+                      result:
+                        type: object
+                        properties:
+                          sentence:
+                            type: string
+                          groups:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                key:
+                                  type: string
+                                title:
+                                  type: string
+                                moved:
+                                  type: integer
+                          skipped:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                reason:
+                                  type: string
+                                lines:
+                                  type: integer
+                          failed:
+                            type: array
+                      user:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      started_at:
+                        type: string
+                      finished_at:
+                        type: string
+                      created_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 42
+                    product_listing_id: 5521
+                    listing_label: Shopify · BLUE-MUG-12
+                    intent: correction
+                    effective_from: null
+                    to_product:
+                      id: 1991
+                      sku: MUG-BLUE-12
+                      name: Blue mug 12 oz
+                    status: pending
+                    lines_total: 312
+                    lines_moved: 296
+                    lines_skipped: 16
+                    lines_failed: 0
+                    tracked_job_log_id: 9081
+                    reverses_move_id: null
+                    reversed_by_move_id: null
+                    can_resume: false
+                    stock_corrections: []
+                    can_undo: true
+                    result:
+                      sentence: 296 of 312 lines moved. 16 stayed where they were.
+                      groups:
+                      - key: clean
+                        title: Shipped by the channel
+                        moved: 280
+                      - key: stock
+                        title: Shipped from your stock
+                        moved: 16
+                      skipped:
+                      - reason: Has a return or credit recorded against MUG-BLUE-OLD.
+                        lines: 16
+                      failed: []
+                    user:
+                      id: 3
+                      name: Alex Rivera
+                    started_at: '2026-12-09T15:02:11+00:00'
+                    finished_at: '2026-12-09T15:03:40+00:00'
+                    created_at: '2026-12-09T15:02:10+00:00'
+                  message: Carrying on with the lines left.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: integrations:write
+      operationId: post-api-listing-mapping-past-lines-id-resume
   /api/amazon/list:
     get:
       tags:
@@ -468261,7 +469948,10 @@ paths:
         \ reserved and no fulfillment is created. A row whose listing is already mapped\
         \ to the same product (`outcome: unchanged`) still fills in the lines the\
         \ choice now reaches, so a listing mapped with `future_only` or `from_date`\
-        \ can be filled in later. `past_orders` is null when nothing was queued."
+        \ can be filled in later. `past_orders` is null when nothing was queued.\n\
+        \n`mapping[].create_product_name` (string, optional): create a SKU product\
+        \ with `mapped_sku` and this name when no product has that SKU yet, and map\
+        \ to it. Used by the order-only card's \"A new SKU product\" choice."
       requestBody:
         content:
           application/json:
@@ -1187613,7 +1189303,13 @@ paths:
         and `revenue_line` — the three things a channel listing can be mapped to.
         `is_mapped` is true when ANY of them is set, so a listing mapped to a revenue
         line reports mapped even though it has no product (revenue lines never touch
-        inventory). `mapped_at` is when the mapping was created.'
+        inventory). `mapped_at` is when the mapping was created.
+
+
+        **Past orders:** send `past_lines: clear` to also take the product off the
+        listings'' past orders (their lines go back to waiting for a product). A listing
+        whose past orders another change is still working on stays mapped, and the
+        message says how many.'
       requestBody:
         content:
           application/json:
