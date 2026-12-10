@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-10
-description: This release includes 15 additions, 17 changes.
+description: This release includes 16 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-10
 ---
 
-This release includes 15 additions, 17 changes.
+This release includes 16 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -25,6 +25,7 @@ This release includes 15 additions, 17 changes.
 - `POST /api/listing-mapping/order-only-products` — Add Products Sold On Orders To The Catalog
 - `POST /api/listing-mapping/order-only-products/refresh` — Recount Products Sold On Orders But Not In The Catalog
 - `POST /api/listing-mapping/order-only-products/revenue-mapping` — Map Products Sold On Orders As Revenue Lines
+- `GET /api/listing-mapping/order-only-products/suggestions` — Suggest SKU Products For A Product Sold On Orders
 - `GET /api/listing-mapping/past-lines` — List A Listing's Past Order Changes
 - `POST /api/listing-mapping/past-lines` — Start Moving A Listing's Past Order Lines
 - `GET /api/listing-mapping/past-lines/preview` — Preview Moving A Listing's Past Order Lines
