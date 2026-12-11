@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-11
-description: This release includes 40 additions, 3 changes, 12 deprecations.
+description: This release includes 46 additions, 3 changes, 12 deprecations.
 authors: [product-team]
 tags: [added, changed, deprecated]
 date: 2026-12-11
 ---
 
-This release includes 40 additions, 3 changes, 12 deprecations.
+This release includes 46 additions, 3 changes, 12 deprecations.
 
 <!-- truncate -->
 
@@ -43,6 +43,14 @@ This release includes 40 additions, 3 changes, 12 deprecations.
 - `GET /api/v2/quality/incidents/{incident}/lots/{incidentLot}/dispositions` — Get Incident Lot Dispositions
 - `POST /api/v2/quality/incidents/{incident}/lots/{incidentLot}/dispositions` — Execute Incident Lot Dispositions
 - `POST /api/v2/quality/incidents/{incident}/lots/{incidentLot}/dispositions/{disposition}/retry` — Retry Incident Lot Disposition
+
+### Merchandise Planning
+- `GET /api/open-to-buy/vendor-budgets` — List Vendor Budgets For A Season
+- `PUT /api/open-to-buy/vendor-budgets` — Update Vendor Budget
+- `POST /api/open-to-buy/vendor-budgets/copy` — Copy Vendor Budgets From A Season
+- `GET /api/open-to-buy/vendor-budgets/copy-preview` — Get Vendor Budget Copy Preview
+- `GET /api/open-to-buy/vendor-budgets/settings` — Get Vendor Budget Settings
+- `PUT /api/open-to-buy/vendor-budgets/settings` — Update Vendor Budget Settings
 
 ### Receiving Inspections
 - `GET /api/v2/check-templates/receiving_inspection` — List Receiving Checklist Templates
