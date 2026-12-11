@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-11
-description: This release includes 46 additions, 3 changes, 12 deprecations.
+description: This release includes 48 additions, 3 changes, 12 deprecations.
 authors: [product-team]
 tags: [added, changed, deprecated]
 date: 2026-12-11
 ---
 
-This release includes 46 additions, 3 changes, 12 deprecations.
+This release includes 48 additions, 3 changes, 12 deprecations.
 
 <!-- truncate -->
 
@@ -51,6 +51,10 @@ This release includes 46 additions, 3 changes, 12 deprecations.
 - `GET /api/open-to-buy/vendor-budgets/copy-preview` — Get Vendor Budget Copy Preview
 - `GET /api/open-to-buy/vendor-budgets/settings` — Get Vendor Budget Settings
 - `PUT /api/open-to-buy/vendor-budgets/settings` — Update Vendor Budget Settings
+
+### Organization
+- `GET /api/v2/product-types/duplicates` — List Possible Duplicate Product Types
+- `DELETE /api/v2/product-types/{type}/aliases/{alias}` — Remove Product Type Alias
 
 ### Receiving Inspections
 - `GET /api/v2/check-templates/receiving_inspection` — List Receiving Checklist Templates
