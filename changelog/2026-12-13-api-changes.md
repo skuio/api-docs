@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-13
-description: This release includes 55 additions, 6 changes.
+description: This release includes 82 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-13
 ---
 
-This release includes 55 additions, 6 changes.
+This release includes 82 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -65,6 +65,35 @@ This release includes 55 additions, 6 changes.
 - `GET /api/v2/quality/incidents/board/columns/{stage}` — Get Incident Board Column
 - `POST /api/v2/quality/incidents/{incident}/board-move` — Move Incident on Board
 - `PUT /api/v2/quality/incidents/{incident}/owner` — Set Incident Owner
+
+### Process Control
+- `GET /api/v2/quality/spc/characteristics` — List Process Characteristics
+- `POST /api/v2/quality/spc/characteristics` — Create Process Characteristic
+- `GET /api/v2/quality/spc/characteristics/export` — Export Process Characteristics
+- `DELETE /api/v2/quality/spc/characteristics/{characteristic}` — Delete Process Characteristic
+- `GET /api/v2/quality/spc/characteristics/{characteristic}` — Get Process Characteristic
+- `PUT /api/v2/quality/spc/characteristics/{characteristic}` — Update Process Characteristic
+- `POST /api/v2/quality/spc/characteristics/{characteristic}/archive` — Archive Process Characteristic
+- `GET /api/v2/quality/spc/characteristics/{characteristic}/capability` — Get Process Capability
+- `GET /api/v2/quality/spc/characteristics/{characteristic}/chart` — Get Control Chart
+- `GET /api/v2/quality/spc/characteristics/{characteristic}/chart/export` — Export Control Chart
+- `GET /api/v2/quality/spc/characteristics/{characteristic}/limit-sets` — List Control Limit Sets
+- `POST /api/v2/quality/spc/characteristics/{characteristic}/limit-sets` — Lock Control Limits
+- `POST /api/v2/quality/spc/characteristics/{characteristic}/limit-sets/trial` — Compute Trial Control Limits
+- `POST /api/v2/quality/spc/characteristics/{characteristic}/pause` — Pause Process Characteristic
+- `POST /api/v2/quality/spc/characteristics/{characteristic}/resume` — Resume Process Characteristic
+- `POST /api/v2/quality/spc/characteristics/{characteristic}/unarchive` — Unarchive Process Characteristic
+- `GET /api/v2/quality/spc/signals` — List Process Signals
+- `GET /api/v2/quality/spc/signals/export` — Export Process Signals
+- `GET /api/v2/quality/spc/signals/pareto` — Get Process Signal Pareto
+- `GET /api/v2/quality/spc/signals/{signal}` — Get Process Signal
+- `POST /api/v2/quality/spc/signals/{signal}/acknowledge` — Acknowledge Process Signal
+- `POST /api/v2/quality/spc/signals/{signal}/raise-incident` — Raise Incident From Process Signal
+- `POST /api/v2/quality/spc/signals/{signal}/resolve` — Resolve Process Signal
+- `GET /api/v2/quality/spc/subgroups/{subgroup}` — Get Control Chart Point
+- `POST /api/v2/quality/spc/subgroups/{subgroup}/exclude` — Exclude Control Chart Point
+- `POST /api/v2/quality/spc/subgroups/{subgroup}/include` — Include Control Chart Point
+- `PUT /api/v2/quality/spc/subgroups/{subgroup}/note` — Set Control Chart Point Note
 
 ### Product Listings
 - `GET /api/integration-instances/{integrationInstance}/field-mappings` — Get Channel Field Mapping
