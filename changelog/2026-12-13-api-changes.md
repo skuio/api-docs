@@ -1,18 +1,31 @@
 ---
 title: API changes — 2026-12-13
-description: This release includes 42 additions.
+description: This release includes 55 additions, 6 changes.
 authors: [product-team]
-tags: [added]
+tags: [added, changed]
 date: 2026-12-13
 ---
 
-This release includes 42 additions.
+This release includes 55 additions, 6 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Board Stages
+- `GET /api/v2/quality/board-stages` — List Board Stages
+- `POST /api/v2/quality/board-stages` — Create Board Stage
+- `POST /api/v2/quality/board-stages/reorder` — Reorder Board Stages
+- `DELETE /api/v2/quality/board-stages/{stage}` — Delete Board Stage
+- `PUT /api/v2/quality/board-stages/{stage}` — Update Board Stage
+
+### CAPA
+- `GET /api/v2/quality/capa/board` — Get CAPA Board
+- `GET /api/v2/quality/capa/board/columns/{stage}` — Get CAPA Board Column
+- `POST /api/v2/quality/capa/{capa}/board-move` — Move CAPA on Board
+- `PUT /api/v2/quality/capa/{capa}/owner` — Set CAPA Owner
 
 ### Checks
 - `GET /api/v2/floor/checks/offline-pack` — Get Offline Pack
@@ -47,6 +60,12 @@ This release includes 42 additions.
 - `POST /api/v2/quality/labs/{lab}/archive` — Archive Lab
 - `POST /api/v2/quality/labs/{lab}/unarchive` — Unarchive Lab
 
+### Incidents
+- `GET /api/v2/quality/incidents/board` — Get Incident Board
+- `GET /api/v2/quality/incidents/board/columns/{stage}` — Get Incident Board Column
+- `POST /api/v2/quality/incidents/{incident}/board-move` — Move Incident on Board
+- `PUT /api/v2/quality/incidents/{incident}/owner` — Set Incident Owner
+
 ### Product Listings
 - `GET /api/integration-instances/{integrationInstance}/field-mappings` — Get Channel Field Mapping
 - `PUT /api/integration-instances/{integrationInstance}/field-mappings/target` — Set Channel Field Source
@@ -63,5 +82,23 @@ This release includes 42 additions.
 ### Sales Channel Product Templates
 - `GET /api/v2/sales-channels/{salesChannel}/categories/used` — List Sales Channel Categories Used by Products
 - `GET /api/v2/sales-channels/{salesChannel}/core-fields` — Get Sales Channel Core Fields
+
+## Changed
+
+### CAPA
+- `PUT /api/v2/quality/capa/{capa}` — Update CAPA
+  - new response code(s): `409`
+- `POST /api/v2/quality/capa/{capa}/cancel` — Cancel CAPA
+  - new response code(s): `409`
+- `POST /api/v2/quality/capa/{capa}/effectiveness-checks` — Record Effectiveness Check
+  - new response code(s): `409`
+
+### Incidents
+- `PUT /api/v2/quality/incidents/{incident}` — Update Incident
+  - new response code(s): `409`
+- `POST /api/v2/quality/incidents/{incident}/close` — Close Incident
+  - new response code(s): `409`
+- `POST /api/v2/quality/incidents/{incident}/void` — Void Incident
+  - new response code(s): `409`
 
 _Spec version 1.0.0 → 1.0.0._
