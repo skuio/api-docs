@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-13
-description: This release includes 21 additions.
+description: This release includes 42 additions.
 authors: [product-team]
 tags: [added]
 date: 2026-12-13
 ---
 
-This release includes 21 additions.
+This release includes 42 additions.
 
 <!-- truncate -->
 
@@ -25,6 +25,27 @@ This release includes 21 additions.
 - `GET /api/v2/quality/checks/offline-syncs/{sync}/photos/{document}` — Get Offline Sync Photo
 - `POST /api/v2/quality/checks/offline-syncs/{sync}/resolve` — Resolve Offline Sync
 - `POST /api/v2/quality/checks/runs/{run}/void` — Void Check Run
+- `POST /api/v2/quality/lab-results` — Submit Lab Results
+- `GET /api/v2/quality/lab-results/imports` — List Lab Results Imports
+- `POST /api/v2/quality/lab-results/imports` — Upload Lab Results File
+- `GET /api/v2/quality/lab-results/imports/{import}` — Get Lab Results Import
+- `POST /api/v2/quality/lab-results/imports/{import}/apply` — Apply Lab Results Import
+- `POST /api/v2/quality/lab-results/imports/{import}/discard` — Discard Lab Results Import
+- `GET /api/v2/quality/lab-results/imports/{import}/file` — Download Lab Results Import File
+- `POST /api/v2/quality/lab-results/imports/{import}/lots/{lot}/retry` — Retry Lab Results Import Lot
+- `PUT /api/v2/quality/lab-results/imports/{import}/mapping` — Set Lab Results Import Mapping
+- `GET /api/v2/quality/lab-results/imports/{import}/problems.csv` — Download Lab Results Import Problems CSV
+- `POST /api/v2/quality/lab-results/imports/{import}/resolve` — Resolve Lab Results Import Rows
+- `GET /api/v2/quality/lab-results/imports/{import}/rows` — List Lab Results Import Rows
+- `GET /api/v2/quality/lab-results/waiting` — List Lab Results Waiting for Their Lot
+- `POST /api/v2/quality/lab-results/waiting/resolve` — Resolve Waiting Lab Results
+- `GET /api/v2/quality/labs` — List Labs
+- `POST /api/v2/quality/labs` — Create Lab
+- `GET /api/v2/quality/labs/{lab}` — Get Lab
+- `PUT /api/v2/quality/labs/{lab}` — Update Lab
+- `PUT /api/v2/quality/labs/{lab}/aliases` — Replace Lab Analyte Aliases
+- `POST /api/v2/quality/labs/{lab}/archive` — Archive Lab
+- `POST /api/v2/quality/labs/{lab}/unarchive` — Unarchive Lab
 
 ### Product Listings
 - `GET /api/integration-instances/{integrationInstance}/field-mappings` — Get Channel Field Mapping
