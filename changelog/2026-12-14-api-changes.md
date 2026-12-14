@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-14
-description: This release includes 220 additions, 1 change.
+description: This release includes 227 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-14
 ---
 
-This release includes 220 additions, 1 change.
+This release includes 227 additions, 1 change.
 
 <!-- truncate -->
 
@@ -16,6 +16,13 @@ This release includes 220 additions, 1 change.
 
 ### Amazon
 - `GET /api/amazon/{integrationInstance}/draft-inbound-plans/{draftInboundPlan}/shipments/{planShipment}/box-map.csv` — Download Shipment Box Map CSV
+
+### Customers
+- `GET /api/v2/customers/dedup-decisions` — List Customer Not-Duplicate Decisions
+- `DELETE /api/v2/customers/dedup-decisions/{decision}` — Delete Customer Not-Duplicate Decision
+- `GET /api/v2/customers/duplicates` — List Customer Duplicates
+- `GET /api/v2/customers/duplicates/summary` — Get Customer Duplicates Summary
+- `GET /api/v2/customers/merge-logs` — List Customer Merge Logs
 
 ### Inspections
 - `GET /api/supplier-portal/inspections` — List Inspections
@@ -42,11 +49,6 @@ This release includes 220 additions, 1 change.
 - `GET /api/v2/quality/kpis/holds/export` — Export KPI Holds
 - `GET /api/v2/quality/kpis/inspections` — List KPI Inspections
 - `GET /api/v2/quality/kpis/inspections/breakdown` — Get KPI Inspection Breakdown
-- `GET /api/v2/quality/kpis/inspections/export` — Export KPI Inspections
-- `GET /api/v2/quality/kpis/inspections/trend` — Get KPI Inspection Trend
-- `GET /api/v2/quality/kpis/options` — Get Quality KPI Options
-- `GET /api/v2/quality/kpis/rejects` — List KPI Rejects
-- `GET /api/v2/quality/kpis/rejects/breakdown` — Get KPI Reject Breakdown
 
 ### Lot Compliance
 - `GET /api/v2/coa-extraction-settings` — Get COA Reading Settings
@@ -126,7 +128,7 @@ This release includes 220 additions, 1 change.
 ### Pre-shipment Inspections
 - `DELETE /api/v2/quality/pre-shipment-inspections/requirements/{requirement}` — Delete Pre-shipment Inspection Requirement
 
-_…plus 120 more (see the API reference)._
+_…plus 127 more (see the API reference)._
 
 ## Changed
 
