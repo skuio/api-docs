@@ -1206193,7 +1206193,19 @@ paths:
         3PL holds as non-sellable (damaged or quarantined). Those units are part of
         the 3PL on hand, so accepting does not write them off, but they stay in SKU.io
         as sellable stock: move them to a non-sellable location or write them off
-        separately. `warehouses[].three_pl_non_sellable` totals them per warehouse.'
+        separately. `warehouses[].three_pl_non_sellable` totals them per warehouse.
+
+
+        Each warehouse also lists `recent_removal_receipts`: lines that would write
+        stock off where units of the same product were received at that warehouse
+        from an Amazon FBA or Walmart WFS removal shipment in the 60 days before the
+        snapshot. A 3PL can take weeks to restock returned units and leaves them out
+        of its count until it does, so accepting would write them off now and they
+        would come back as found stock later. Each entry gives `write_off_units`,
+        `received_units` (removal receipts in the window), `units_at_risk` (the smaller
+        of the two), `last_received_on` (date in the account''s timezone), `receipt_count`
+        and a readable `summary`. Nothing is left out automatically: check with the
+        3PL, or drop those lines from the selection.'
       requestBody:
         content:
           application/json:
@@ -1206297,6 +1206309,29 @@ paths:
                                     type: string
                                   suggested_action:
                                     type: string
+                            recent_removal_receipts:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  product_id:
+                                    type: integer
+                                  sku:
+                                    type: string
+                                  warehouse_id:
+                                    type: integer
+                                  write_off_units:
+                                    type: integer
+                                  received_units:
+                                    type: integer
+                                  units_at_risk:
+                                    type: integer
+                                  last_received_on:
+                                    type: string
+                                  receipt_count:
+                                    type: integer
+                                  summary:
+                                    type: string
                       non_sellable:
                         type: array
                         items:
@@ -1206350,6 +1206385,18 @@ paths:
                         summary: HD-V3.0 −86 and HD-V3.0-TC +10
                         suggested_action: Record 10 × HD-V3.0-TC as an assembly from
                           HD-V3.0 before finalising.
+                      recent_removal_receipts:
+                      - product_id: 466
+                        sku: REMOTELF
+                        warehouse_id: 7
+                        write_off_units: 18
+                        received_units: 18
+                        units_at_risk: 18
+                        last_received_on: '2026-05-25'
+                        receipt_count: 11
+                        summary: 'REMOTELF: writes off 18 units; 18 units received
+                          from removal shipments in the 60 days before the count (last
+                          on 2026-05-25)'
                     non_sellable:
                     - line_id: 9912
                       product_id: 455
@@ -1504308,6 +1504355,18 @@ paths:
         - lines (optional): Array of shipment lines — each line requires purchase_order_line_id
         and expected_quantity
 
+        - ship (optional, boolean): create the shipment and mark it shipped (In Transit)
+        in the same request. The pre-shipment inspection gate runs as for Mark As
+        Shipped, before anything is saved: when it refuses, the response is 422 with
+        `code: psi_not_released` and no shipment is created.
+
+        - shipped_at (optional, date): when the goods shipped; only read with `ship:
+        true` (defaults to now)
+
+        - psi_override_reason (optional, string, max 2000): ship past a blocking pre-shipment
+        inspection gate, recording the reason; only read with `ship: true`, and needs
+        the `quality.psi.override_shipment` permission (403 otherwise)
+
 
         **Logistics dates** (optional): `port_eta` and `warehouse_eta` are persisted
         as `LogisticsTrackingFieldValue` rows (slugs `port-arrived` / `warehouse-arrival`)
@@ -1504530,28 +1504589,38 @@ paths:
           content:
             text/plain:
               schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+                type: string
+              examples:
+                example-0:
+                  summary: 422 Validation Error
+                  value:
+                    message: The destination warehouse id field is required.
+                    errors:
                       destination_warehouse_id:
-                        type: array
-                        items:
-                          type: string
+                      - A destination warehouse is required.
                       lines.0.expected_quantity:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: The destination warehouse id field is required.
-                  errors:
-                    destination_warehouse_id:
-                    - A destination warehouse is required.
-                    lines.0.expected_quantity:
-                    - Expected quantity must be greater than zero.
+                      - Expected quantity must be greater than zero.
+                example-1:
+                  summary: 422 Pre-shipment Inspection Not Released
+                  value:
+                    message: This shipment needs a released pre-shipment inspection
+                      for BW-LAMP-01 (2,400 units).
+                    code: psi_not_released
+                    lines:
+                    - purchase_order_line_id: 5521
+                      purchase_order_id: 1043
+                      purchase_order_number: PO-1043
+                      product_id: 812
+                      sku: BW-LAMP-01
+                      uncovered_quantity: 2400
+                      inspection:
+                        id: 12
+                        number: PSI-0012
+                        status: inspected
+                        result: fail
+                        decision: null
+                        url: /quality/pre-shipment-inspections/12
+                    can_override: true
             application/json:
               schema:
                 type: object
@@ -1749346,7 +1749415,12 @@ paths:
 
 
         Returns 403 with `code: feature_disabled` while Quality, or its Pre-shipment
-        inspections module, is turned off for the account.'
+        inspections module, is turned off for the account.
+
+
+        **Past dates:** a past `inspection_date` is accepted; the response''s `warnings`
+        then carry `code: date_passed`, naming the earliest date with the minimum
+        notice.'
       requestBody:
         content:
           application/json:
@@ -1750303,7 +1750377,19 @@ paths:
 
 
         Returns 403 with `code: feature_disabled` while Quality, or its Pre-shipment
-        inspections module, is turned off for the account.'
+        inspections module, is turned off for the account.
+
+
+        `location.formatted` is the inspection site on one line: the picked address,
+        else the typed `location.text`. Each `events[]` entry carries `description`,
+        a one-line account where the label alone is not enough (a booking saved as
+        a draft, and each email: what was sent and to whom, e.g. "Booking sent to
+        Clearline Inspections", "Result sent to Bright Works"); it is null otherwise.
+
+
+        `supplier_ready_date` is set when the supplier confirmed readiness for a day
+        other than the booked `inspection_date`: the booking does not move, the buyer
+        is alerted, and keeps the date or reschedules (which clears it).'
       parameters:
       - name: psi
         in: path
@@ -1750399,6 +1750485,8 @@ paths:
                           address_id:
                             type: integer
                           text:
+                            type: string
+                          formatted:
                             type: string
                           contact_name:
                             type: string
@@ -1750553,6 +1750641,9 @@ paths:
                             type: string
                       confirmed_packed_percent:
                         type: integer
+                      supplier_ready_date:
+                        type: string
+                        nullable: true
                       rebook:
                         type: string
                         nullable: true
@@ -1750744,6 +1750835,9 @@ paths:
                               type: string
                             label:
                               type: string
+                            description:
+                              type: string
+                              nullable: true
                             actor:
                               type: object
                               properties:
@@ -1750859,6 +1750953,8 @@ paths:
                       address_id: 88
                       text: Building 4, Brightway Industrial Park, Bao'an District,
                         Shenzhen
+                      formatted: Building 4, Brightway Industrial Park, Bao'an District,
+                        Shenzhen
                       contact_name: Lily Chen
                       contact_phone: +86 755 2768 4410
                       contact_email: lily.chen@brightway-lighting.example
@@ -1750942,6 +1751038,7 @@ paths:
                       id: 14
                       name: Lily Chen
                     confirmed_packed_percent: 85
+                    supplier_ready_date: null
                     rebook: null
                     result: fail
                     result_label: Fail
@@ -1751024,6 +1751121,7 @@ paths:
                     - id: 101
                       event: booked
                       label: Booked
+                      description: null
                       actor:
                         type: user
                         id: 5
@@ -1751034,6 +1751132,7 @@ paths:
                     - id: 102
                       event: sent
                       label: Booking sent
+                      description: null
                       actor:
                         type: user
                         id: 5
@@ -1751046,6 +1751145,7 @@ paths:
                     - id: 103
                       event: confirmed
                       label: Confirmed
+                      description: null
                       actor:
                         type: supplier_portal_user
                         id: 14
@@ -1751057,6 +1751157,7 @@ paths:
                     - id: 104
                       event: result_recorded
                       label: Result recorded
+                      description: null
                       actor:
                         type: user
                         id: 9
@@ -1751896,7 +1751997,12 @@ paths:
 
 
         Returns 403 with `code: feature_disabled` while Quality, or its Pre-shipment
-        inspections module, is turned off for the account.'
+        inspections module, is turned off for the account.
+
+
+        **Past dates:** a past `inspection_date` is accepted; the response''s `warnings`
+        then carry `code: date_passed`, naming the earliest date with the minimum
+        notice.'
       requestBody:
         content:
           application/json:
@@ -1771157,7 +1771263,11 @@ paths:
         Authentication: supplier-portal bearer token. Every request re-checks the
         user and supplier: a deactivated user gets 401 with `reason: user_inactive`;
         a supplier whose portal was switched off (or that was archived) gets 401 with
-        `reason: portal_disabled`.'
+        `reason: portal_disabled`.
+
+
+        `merchant.timezone` is the merchant''s timezone. Dates and times read in the
+        user''s `timezone`, else the supplier''s, else the merchant''s.'
       parameters: []
       responses:
         '200':
@@ -1771217,6 +1771327,8 @@ paths:
                         type: string
                       accent_color:
                         type: string
+                      timezone:
+                        type: string
                   capabilities:
                     type: object
                     properties:
@@ -1771258,6 +1771370,7 @@ paths:
                     name: Example Outdoor
                     logo_url: https://northwind.sku.io/images/logo.png
                     accent_color: '#1F6FEB'
+                    timezone: America/Los_Angeles
                   capabilities:
                     invoices: true
                     inventory_feed: true
@@ -1789237,6 +1789350,8 @@ paths:
                             type: string
                           confirmed_date:
                             type: string
+                          ready_date_differs:
+                            type: boolean
                           packed_percent:
                             type: integer
                           comment:
@@ -1789363,6 +1789478,7 @@ paths:
                       confirmed_at: '2026-12-09T02:41:05+00:00'
                       confirmed_by_name: Lily Chen
                       confirmed_date: '2026-12-18'
+                      ready_date_differs: false
                       packed_percent: 85
                       comment: null
                     rebook: null
@@ -1789417,7 +1789533,13 @@ paths:
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; an inspection of another supplier, a booking the
         merchant hasn''t sent yet, or any inspection while the merchant has Pre-shipment
-        inspections off returns 404.'
+        inspections off returns 404.
+
+
+        **Date:** `confirmed_date` defaults to the booked date. Another day is accepted
+        as the day the goods will be ready: the inspection stays booked for its `inspection_date`,
+        the customer is alerted and keeps or moves it, and the response''s `confirmation`
+        carries `confirmed_date` (the ready day) with `ready_date_differs: true`.'
       requestBody:
         content:
           application/json:
@@ -1789577,6 +1789699,8 @@ paths:
                             type: string
                           confirmed_date:
                             type: string
+                          ready_date_differs:
+                            type: boolean
                           packed_percent:
                             type: integer
                           comment:
@@ -1789643,6 +1789767,7 @@ paths:
                       confirmed_at: '2026-12-09T02:41:05+00:00'
                       confirmed_by_name: Lily Chen
                       confirmed_date: '2026-12-18'
+                      ready_date_differs: false
                       packed_percent: 85
                       comment: null
                     rebook: null
