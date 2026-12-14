@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-14
-description: This release includes 45 additions, 1 change.
+description: This release includes 95 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-14
 ---
 
-This release includes 45 additions, 1 change.
+This release includes 95 additions, 1 change.
 
 <!-- truncate -->
 
@@ -15,6 +15,13 @@ This release includes 45 additions, 1 change.
 ## Added
 
 ### Inspections
+- `GET /api/supplier-portal/inspections` — List Inspections
+- `GET /api/supplier-portal/inspections/needs-action-count` — Get Inspections Needing Action Count
+- `GET /api/supplier-portal/inspections/{inspection}` — Get Inspection
+- `POST /api/supplier-portal/inspections/{inspection}/acknowledge` — Acknowledge Inspection Result
+- `POST /api/supplier-portal/inspections/{inspection}/confirm` — Confirm Inspection
+- `GET /api/supplier-portal/inspections/{inspection}/documents/{document}` — Download Inspection Document
+- `POST /api/supplier-portal/inspections/{inspection}/rebook` — Request Inspection Rebook
 - `GET /api/v2/inspections` — List Inspections
 - `POST /api/v2/inspections/bulk-assign` — Bulk Assign Inspections
 - `GET /api/v2/inspections/checklists` — List Inspection Checklists
@@ -64,6 +71,53 @@ This release includes 45 additions, 1 change.
 - `POST /api/v2/coa-extractions/{coaExtraction}/reject` — Reject COA Reading
 - `POST /api/v2/coa-extractions/{coaExtraction}/retry` — Retry COA Reading
 - `POST /api/v2/fifo-layers/{fifoLayer}/documents/{document}/coa-extraction` — Read Lot COA Document
+
+### Pre-shipment Inspections
+- `GET /api/v2/quality/pre-shipment-inspections` — List Pre-shipment Inspections
+- `POST /api/v2/quality/pre-shipment-inspections` — Book Pre-shipment Inspection
+- `GET /api/v2/quality/pre-shipment-inspections/agencies` — List Inspection Agencies
+- `POST /api/v2/quality/pre-shipment-inspections/agencies` — Create Inspection Agency
+- `PUT /api/v2/quality/pre-shipment-inspections/agencies/{agency}` — Update Inspection Agency
+- `POST /api/v2/quality/pre-shipment-inspections/agencies/{agency}/archive` — Archive Inspection Agency
+- `POST /api/v2/quality/pre-shipment-inspections/agencies/{agency}/unarchive` — Unarchive Inspection Agency
+- `GET /api/v2/quality/pre-shipment-inspections/inbound-shipments/{inboundShipment}/gate` — Get Inbound Shipment Inspection Gate
+- `POST /api/v2/quality/pre-shipment-inspections/inbound-shipments/{inboundShipment}/override` — Override Inbound Shipment Inspection Gate
+- `GET /api/v2/quality/pre-shipment-inspections/purchase-orders/{purchaseOrder}` — Get Purchase Order Pre-shipment Inspections
+- `GET /api/v2/quality/pre-shipment-inspections/purchase-orders/{purchaseOrder}/coverage` — Get Purchase Order Inspection Coverage
+- `GET /api/v2/quality/pre-shipment-inspections/requirements` — List Pre-shipment Inspection Requirements
+- `POST /api/v2/quality/pre-shipment-inspections/requirements` — Create Pre-shipment Inspection Requirement
+- `POST /api/v2/quality/pre-shipment-inspections/requirements/reorder` — Reorder Pre-shipment Inspection Requirements
+- `GET /api/v2/quality/pre-shipment-inspections/requirements/test` — Test Pre-shipment Inspection Requirements
+- `DELETE /api/v2/quality/pre-shipment-inspections/requirements/{requirement}` — Delete Pre-shipment Inspection Requirement
+- `PUT /api/v2/quality/pre-shipment-inspections/requirements/{requirement}` — Update Pre-shipment Inspection Requirement
+- `GET /api/v2/quality/pre-shipment-inspections/sampling-plans` — List Sampling Plans for Inspections
+- `POST /api/v2/quality/pre-shipment-inspections/sampling-plans/preview` — Preview Sampling Plan for Inspections
+- `GET /api/v2/quality/pre-shipment-inspections/sampling-plans/{plan}` — Get Sampling Plan for Inspections
+- `GET /api/v2/quality/pre-shipment-inspections/settings` — Get Pre-shipment Inspection Settings
+- `PUT /api/v2/quality/pre-shipment-inspections/settings` — Update Pre-shipment Inspection Settings
+- `GET /api/v2/quality/pre-shipment-inspections/stats` — Get Pre-shipment Inspection Stats
+- `GET /api/v2/quality/pre-shipment-inspections/{psi}` — Get Pre-shipment Inspection
+- `PUT /api/v2/quality/pre-shipment-inspections/{psi}` — Update Pre-shipment Inspection
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/cancel` — Cancel Pre-shipment Inspection
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/confirm` — Confirm Pre-shipment Inspection
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/decision` — Record Pre-shipment Inspection Decision
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/decision/void` — Void Pre-shipment Inspection Decision
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/documents` — Upload Pre-shipment Inspection Document
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/fee-vendor-credit` — Create Pre-shipment Inspection Fee Vendor Credit
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/missed` — Mark Pre-shipment Inspection Missed
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/raise-incident` — Raise Pre-shipment Inspection Incident
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/rebook/accept` — Accept Rebook Request
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/rebook/decline` — Decline Rebook Request
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/reschedule` — Reschedule Pre-shipment Inspection
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/resend` — Resend Pre-shipment Inspection
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/result` — Record Pre-shipment Inspection Result
+- `PUT /api/v2/quality/pre-shipment-inspections/{psi}/result` — Update Pre-shipment Inspection Result
+- `GET /api/v2/quality/pre-shipment-inspections/{psi}/result-form` — Get Pre-shipment Inspection Result Form
+- `PUT /api/v2/quality/pre-shipment-inspections/{psi}/result/draft` — Save Pre-shipment Inspection Result Draft
+- `POST /api/v2/quality/pre-shipment-inspections/{psi}/send` — Send Pre-shipment Inspection
+
+### Vendor Deposits
+- `POST /api/v2/vendor-deposits/{vendorDepositId}/qc-override` — Allow Vendor Deposit Payment Before QC
 
 ## Changed
 
