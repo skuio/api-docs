@@ -1,18 +1,21 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 42 additions, 1 change.
+description: This release includes 80 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 42 additions, 1 change.
+This release includes 80 additions, 1 change.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Billing & Invoices
+- `POST /api/portal/invoices/{invoice}/worldpay-checkout` — Pay Invoice on Worldpay's Hosted Page
 
 ### Customers
 - `GET /api/v2/customers/export/mailing/download` — Download Customer Mailing File
@@ -67,6 +70,45 @@ This release includes 42 additions, 1 change.
 - `PUT /api/suppliers/{supplier}/bank-accounts/{account}` — Update Supplier Bank Account
 - `POST /api/suppliers/{supplier}/bank-accounts/{account}/unverify` — Unverify Supplier Bank Account
 - `POST /api/suppliers/{supplier}/bank-accounts/{account}/verify` — Verify Supplier Bank Account
+
+### Worldpay
+- `GET /api/public/worldpay/pay/{token}` — Get Worldpay Public Pay Page
+- `POST /api/public/worldpay/pay/{token}/confirm` — Confirm Worldpay Public Pay Page Payment
+- `POST /api/public/worldpay/pay/{token}/session` — Start Worldpay Public Pay Page Session
+- `GET /api/sales-orders/{salesOrder}/worldpay/transactions` — List Sales Order Worldpay Transactions
+- `POST /api/webhooks/worldpay/{webhook_token}` — Receive Worldpay Event
+- `GET /api/worldpay/integrations` — List Worldpay Connections
+- `POST /api/worldpay/integrations` — Connect Worldpay Account
+- `DELETE /api/worldpay/integrations/{id}` — Delete Worldpay Connection
+- `GET /api/worldpay/integrations/{id}` — Get Worldpay Connection
+- `PUT /api/worldpay/integrations/{id}` — Update Worldpay Connection
+- `GET /api/worldpay/integrations/{id}/checkout-config` — Get Worldpay Checkout Config
+- `POST /api/worldpay/integrations/{id}/disconnect` — Disconnect Worldpay Account
+- `POST /api/worldpay/integrations/{id}/recheck` — Re-check Worldpay Account
+- `POST /api/worldpay/integrations/{id}/reconcile` — Reconcile Worldpay Account
+- `GET /api/worldpay/integrations/{id}/settlements` — List Worldpay Settlements
+- `POST /api/worldpay/integrations/{id}/settlements/import` — Import Worldpay Settlements
+- `POST /api/worldpay/integrations/{id}/settlements/preview` — Preview Worldpay Settlement Import
+- `GET /api/worldpay/integrations/{id}/settlements/summary` — Get Worldpay Settlements Summary
+- `GET /api/worldpay/integrations/{id}/sync-status` — Get Worldpay Sync Status
+- `GET /api/worldpay/integrations/{id}/transactions` — List Worldpay Transactions
+- `GET /api/worldpay/integrations/{id}/webhook-events` — List Worldpay Webhook Events
+- `GET /api/worldpay/payment-links` — List Worldpay Payment Links
+- `POST /api/worldpay/payment-links` — Create Worldpay Payment Link
+- `POST /api/worldpay/payment-links/{id}/void` — Void Worldpay Payment Link
+- `GET /api/worldpay/settlement-lines/{line}/candidates` — List Worldpay Settlement Line Match Candidates
+- `POST /api/worldpay/settlement-lines/{line}/mark-external` — Mark Worldpay Settlement Line External
+- `POST /api/worldpay/settlement-lines/{line}/match` — Match Worldpay Settlement Line
+- `POST /api/worldpay/settlements/bulk-post` — Bulk Post Worldpay Settlements
+- `GET /api/worldpay/settlements/{settlement}` — Get Worldpay Settlement
+- `POST /api/worldpay/settlements/{settlement}/post` — Post Worldpay Settlement
+- `POST /api/worldpay/settlements/{settlement}/unpost` — Unpost Worldpay Settlement
+- `GET /api/worldpay/transactions/{id}` — Get Worldpay Transaction
+- `POST /api/worldpay/transactions/{id}/recheck` — Re-check Worldpay Transaction
+- `POST /api/worldpay/transactions/{id}/refund` — Refund Worldpay Payment
+- `GET /api/worldpay/transactions/{id}/refund-context` — Get Worldpay Refund Context
+- `GET /api/worldpay/webhook-events/{id}` — Get Worldpay Webhook Event
+- `POST /api/worldpay/webhook-events/{id}/replay` — Replay Worldpay Webhook Event
 
 ## Changed
 
