@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 232 additions, 5 changes.
+description: This release includes 277 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 232 additions, 5 changes.
+This release includes 277 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -16,6 +16,27 @@ This release includes 232 additions, 5 changes.
 
 ### Configurable Products
 - `GET /api/configurable-products/bundle-components` — List Bundle Component Details
+
+### CRM
+- `GET /api/crm/email-logging` — Get Email Logging Settings
+- `DELETE /api/crm/email-logging/messages` — Remove My Logged Emails
+- `GET /api/crm/lost-reasons` — List Lost Reasons
+- `DELETE /api/crm/lost-reasons/{lostReason}` — Delete Lost Reason
+- `GET /api/crm/marketing-materials` — List Marketing Materials
+- `GET /api/crm/marketing-materials/export` — Export Marketing Materials
+- `GET /api/crm/marketing-materials/import/template` — Download Marketing Material Import Template
+- `GET /api/crm/marketing-materials/suggest-code` — Get Suggested Marketing Material Code
+- `DELETE /api/crm/marketing-materials/{material}` — Delete Marketing Material
+- `GET /api/crm/marketing-materials/{material}` — Get Marketing Material
+- `DELETE /api/crm/marketing-materials/{material}/files/{file}` — Delete Marketing Material File
+- `GET /api/crm/marketing-materials/{material}/files/{file}/download` — Download Marketing Material File
+- `GET /api/crm/marketing-materials/{material}/results` — Get Marketing Material Results
+- `GET /api/crm/opportunities` — List Opportunities
+- `GET /api/crm/opportunities/export` — Export Opportunities
+- `DELETE /api/crm/opportunities/{opportunity}` — Delete Opportunity
+- `GET /api/crm/opportunities/{opportunity}` — Get Opportunity
+- `GET /api/crm/pipelines` — List Pipelines
+- `DELETE /api/crm/pipelines/{pipeline}` — Delete Pipeline
 
 ### Customers
 - `GET /api/communication-snippets` — List Saved Replies
@@ -79,7 +100,6 @@ This release includes 232 additions, 5 changes.
 - `GET /api/v2/purchase-orders/{purchase_order}/sample-hold` — Get Purchase Order Sample Hold
 - `GET /api/v2/purchase-orders/{purchase_order}/samples` — List Purchase Order Samples
 - `GET /api/v2/purchase-orders/{purchase_order}/samples/message-photos` — List Sample Photos from Supplier Messages
-- `GET /api/v2/purchase-orders/{purchase_order}/samples/photos/{photo}/{variant}` — Download Purchase Order Sample Photo
 
 ### Returns & RMAs
 - `GET /api/return-policies` — List Return Windows
@@ -93,7 +113,6 @@ This release includes 232 additions, 5 changes.
 
 ### Roles & Permissions
 - `GET /api/permissions/surfaces` — List Grantable Surfaces
-- `GET /api/warehouses/{warehouse}/access` — Get Warehouse Access
 
 ### Sales Credits
 - `GET /api/sales-credit-emails/confirmation-workflow` — Get Credit Note Confirmation Workflow
@@ -109,7 +128,6 @@ This release includes 232 additions, 5 changes.
 - `GET /api/sales-orders/{salesOrder}/commercial-invoice` — Download Sales Order Commercial Invoice
 - `DELETE /api/sales-orders/{salesOrder}/promotion-codes/{code}` — Remove Promotion Code from Sales Order
 - `GET /api/sales-orders/{salesOrder}/promotions` — Get Sales Order Promotions
-- `GET /api/v2/sales-orders/{salesOrder}/bundle-splits` — List Sales Order Bundle Splits
 
 ### Shiptheory
 - `GET /api/shiptheory/{integration_instance}/rating-couriers` — Get Shiptheory Rating Couriers
@@ -118,37 +136,21 @@ This release includes 232 additions, 5 changes.
 - `GET /api/suppliers/{supplier}/bank-accounts` — List Supplier Bank Accounts
 - `DELETE /api/suppliers/{supplier}/bank-accounts/{account}` — Delete Supplier Bank Account
 
-### Time Clock
-- `GET /api/v2/time-clock/employees` — List Time Clock Employees
-- `GET /api/v2/time-clock/me` — Get My Clock
-- `GET /api/v2/time-clock/me/timesheet` — Get My Timesheet
-- `GET /api/v2/time-clock/on-the-clock` — List Who Is on the Clock
-- `GET /api/v2/time-clock/periods` — List Pay Periods
-- `GET /api/v2/time-clock/settings` — Get Time Clock Settings
-- `GET /api/v2/time-clock/shifts` — List Shifts
-- `GET /api/v2/time-clock/shifts/{shift}` — Get Shift
-- `GET /api/v2/time-clock/timesheets` — Get Timesheets
-- `GET /api/v2/time-clock/timesheets/export` — Export Timesheets
-
 ### Trackstar
 - `GET /api/trackstar/integration-instances/{integration_instance}/capabilities` — Get Integration Capabilities
+
+### Web Forms
+- `GET /api/automation/workflows/{workflow}/form-submissions` — List Web Form Submissions
+- `GET /api/automation/workflows/{workflow}/form-submissions/export` — Export Web Form Submissions
+- `GET /api/automation/workflows/{workflow}/web-form` — Get Web Form Links
+- `GET /api/public/forms/{token}` — Get Public Web Form
 
 ### Worldpay
 - `GET /api/public/worldpay/pay/{token}` — Get Worldpay Public Pay Page
 - `GET /api/sales-orders/{salesOrder}/worldpay/transactions` — List Sales Order Worldpay Transactions
-- `GET /api/worldpay/integrations` — List Worldpay Connections
 - `DELETE /api/worldpay/integrations/{id}` — Delete Worldpay Connection
-- `GET /api/worldpay/integrations/{id}` — Get Worldpay Connection
-- `GET /api/worldpay/integrations/{id}/checkout-config` — Get Worldpay Checkout Config
-- `GET /api/worldpay/integrations/{id}/settlements` — List Worldpay Settlements
-- `GET /api/worldpay/integrations/{id}/settlements/summary` — Get Worldpay Settlements Summary
-- `GET /api/worldpay/integrations/{id}/sync-status` — Get Worldpay Sync Status
-- `GET /api/worldpay/integrations/{id}/transactions` — List Worldpay Transactions
-- `GET /api/worldpay/integrations/{id}/webhook-events` — List Worldpay Webhook Events
-- `GET /api/worldpay/payment-links` — List Worldpay Payment Links
-- `GET /api/worldpay/settlement-lines/{line}/candidates` — List Worldpay Settlement Line Match Candidates
 
-_…plus 132 more (see the API reference)._
+_…plus 177 more (see the API reference)._
 
 ## Changed
 
