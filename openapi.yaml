@@ -231561,6 +231561,95 @@ paths:
         '403': *id005
       x-required-scope: customers:write
       operationId: post-api-customer-pricing-tier-moves-bulk-dismiss
+  /api/customers/{customer}/invoice-recipient:
+    get:
+      tags:
+      - Customers
+      summary: Get Customer Invoice Recipient
+      description: 'Who the customer''s sales invoices, statements and payment requests
+        are emailed to, and why.
+
+
+        :::info[Required scope: `customers:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Resolution order, first match wins: the customer''s invoice email; the customer''s
+        contacts with the Accounts payable role that have an email (all of them, primary
+        first, then by name); contacts with the Billing role; the customer''s billing
+        email; the customer''s email; otherwise nobody.
+
+
+        `source` is one of `invoice_email`, `ap_contact`, `billing_contact`, `billing_email`,
+        `customer_email`, `order_email`, `none`. `contacts` lists the contacts behind
+        the addresses (same order as `to`) when the source is a contact, else it is
+        empty.
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: customer
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Customer ID
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      to:
+                        type: array
+                        items:
+                          type: string
+                      cc:
+                        type: array
+                      source:
+                        type: string
+                      source_label:
+                        type: string
+                      contacts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                example:
+                  data:
+                    to:
+                    - ap@acme.example
+                    cc: []
+                    source: ap_contact
+                    source_label: Accounts payable contact
+                    contacts:
+                    - id: 12
+                      name: Jane Smith
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: customers:read
+      operationId: get-api-customers-customer-invoice-recipient
   /api/customers/{customer}/spend-tier:
     get:
       tags:
@@ -359802,7 +359891,11 @@ paths:
         Authentication: Requires Bearer token
 
 
-        Response: application/pdf file download'
+        Response: application/pdf file download
+
+
+        Pass `gift=1` for the gift note (no prices, totals or payment details), used
+        when the order is a gift.'
       parameters:
       - name: sales_order
         in: path
@@ -1318821,6 +1318914,12 @@ paths:
         true`, no file, and a message ending `Nothing was printed.`
 
 
+        - Up to 2,000 orders per print; a larger selection returns 422 on `ids`. Narrow
+        the selection and print in batches.
+
+        - Same as Bulk Print Sales Order Documents with only packing slips selected.
+
+
         **Requires permission:** `sales_orders.update`'
       requestBody:
         content:
@@ -1318925,6 +1319024,187 @@ paths:
         '403': *id005
       x-required-scope: orders:write
       operationId: post-api-sales-orders-bulk-print-packing-slips
+  /api/sales-orders/bulk-print-documents:
+    post:
+      tags:
+      - Sales Orders
+      summary: Bulk Print Sales Order Documents
+      description: 'Prints several kinds of sales documents for the targeted sales
+        orders into one merged PDF: packing slips, invoices, invoice gift copies (no
+        prices), commercial invoices and sales orders. The print runs in the background;
+        the response returns a `tracked_job_id` to poll, and the finished job''s results
+        hold the PDF download URL and a summary.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.
+
+
+        Request body fields (one of `ids`, `filters`, or `apply_to_all` is required):
+
+        - ids (array of integers, required without `filters`/`apply_to_all`): Sales
+        order IDs to print. Each ID must exist.
+
+        - filters (string, required without `ids`/`apply_to_all`): JSON-string filter
+        payload; resolves to the matching sales order IDs.
+
+        - apply_to_all (boolean, optional): When true, targets every order matching
+        the active filters.
+
+        - types (array of strings, required, at least one, no duplicates): Documents
+        to print. Allowed: packing_slip, invoice, invoice_gift_copy, commercial_invoice,
+        sales_order.
+
+        - gift_orders_as_gift_copy (boolean, optional, default true): For orders marked
+        as gifts, print the invoice as a gift copy instead of the priced invoice.
+
+        - commercial_invoice_international_only (boolean, optional, default true):
+        Print commercial invoices only for shipments leaving the shipping warehouse''s
+        country; domestic orders are skipped.
+
+        - skip_already_printed (boolean, optional, default false): Skip an order/document
+        pair that was printed before.
+
+        - group_by (string, optional, default order): Page order. `order` keeps every
+        document of an order together; `type` prints all packing slips, then all invoices,
+        and so on.
+
+
+        Behavior:
+
+        - Up to 2,000 orders per print; a larger selection returns 422 on `ids`.
+
+        - Invoices: every issued invoice of the order is printed (draft and void invoices
+        are not). An order without an issued invoice is skipped with the reason `No
+        issued invoice yet`.
+
+        - Commercial invoices: one per shipment; customs data gaps (missing HS code,
+        country of origin) are returned as warnings, not failures.
+
+        - Packing slips stamp the order''s packing slip printed date as before; every
+        printed document is recorded so `skip_already_printed` can skip it next time.
+
+        - Orders held in an active Ship together link are left out of packing slips
+        and listed in `held_messages`.
+
+        - The finished job''s `results.summary` holds `documents_printed_count`, `counts_by_type`,
+        `gift_copies_swapped_count`, `skipped` (order, document type, reason), `skipped_count`,
+        `warnings` and `warning_count`.
+
+        - If the job finishes before the response is sent, the response also includes
+        `file` (the PDF URL) and the counts.
+
+
+        **Requires permission:** `sales_orders.update`'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                types:
+                  type: array
+                  items:
+                    type: string
+                gift_orders_as_gift_copy:
+                  type: boolean
+                commercial_invoice_international_only:
+                  type: boolean
+                skip_already_printed:
+                  type: boolean
+                group_by:
+                  type: string
+              example:
+                ids:
+                - 7116
+                - 7117
+                - 7118
+                types:
+                - packing_slip
+                - invoice
+                - commercial_invoice
+                gift_orders_as_gift_copy: true
+                commercial_invoice_international_only: true
+                skip_already_printed: false
+                group_by: order
+      parameters: []
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 202 Print Started
+                  value:
+                    data:
+                      tracked_job_log_id: 90412
+                      tracked_job_id: 90412
+                    message: Printing documents. Track progress in the job tray.
+                    status: success
+                example-1:
+                  summary: 202 Print Finished Inline
+                  value:
+                    data:
+                      tracked_job_log_id: 90412
+                      tracked_job_id: 90412
+                      file: https://acme.sku.io/storage/reports/3f9c2b1e.pdf
+                      printed_count: 3
+                      failed_count: 0
+                      documents_printed_count: 7
+                      skipped_count: 1
+                      warning_count: 1
+                    message: Printing documents. Track progress in the job tray.
+                    status: success
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      types:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The given data was invalid.
+                  errors:
+                    types:
+                    - Choose at least one document to print.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:write
+      operationId: post-api-sales-orders-bulk-print-documents
   /api/sales-orders/{salesOrder}/channel-shipping-labels:
     get:
       tags:
@@ -1319706,6 +1319986,84 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: post-api-sales-orders-salesorder-channel-shipping-labels-retry
+  /api/sales-orders/{salesOrder}/commercial-invoice:
+    get:
+      tags:
+      - Sales Orders
+      summary: Download Sales Order Commercial Invoice
+      description: 'The commercial (customs) invoice for an international order as
+        a PDF (application/pdf, inline), rendered from the account''s Commercial Invoice
+        PDF template. Lines carry the same HS code, country of origin, net weight
+        and declared value the shipping-label customs declaration sends the carrier;
+        exporter EORI and VAT number come from the store, the signer from the label
+        batch settings.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        The `X-Commercial-Invoice-Warnings` response header is a URL-encoded JSON
+        array of data gaps found while building it (for example a line with no HS
+        code). The PDF still renders.
+
+
+        Requires `orders:read` and `sales_orders.print`.'
+      parameters:
+      - name: salesOrder
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales order ID
+        example: '5479'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/pdf
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: '%PDF-1.4 ...'
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: Shipment not on this order
+                  value:
+                    message: That shipment is not on this sales order.
+                    errors:
+                      fulfillment_id:
+                      - That shipment is not on this sales order.
+                example-1:
+                  summary: Template problem
+                  value:
+                    message: The commercial invoice PDF could not be generated. Check
+                      the Commercial Invoice template in Settings → PDF Templates.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:read
+      operationId: get-api-sales-orders-salesorder-commercial-invoice
   /api/sales-orders/{salesOrder}/notes:
     post:
       tags:
@@ -1324379,7 +1324737,13 @@ paths:
         true the order ships in one shipment holding every open line in full, never
         partially, on any carrier. A fulfillment, recorded shipment or fulfillment-order
         submit that leaves an open line short is refused with the short lines named.
-        Amazon Direct Fulfillment orders are created with it on.'
+        Amazon Direct Fulfillment orders are created with it on.
+
+
+        `is_gift` (boolean) marks the order as a gift and `gift_message` (string,
+        nullable) is the message printed on its gift copies (invoice, sales order
+        and packing slip). Orders imported from channels that report gifts (Amazon,
+        Etsy) set both from the channel on every import.'
       requestBody:
         content:
           application/json:
@@ -1324400,6 +1324764,10 @@ paths:
                   type: integer
                 ship_complete:
                   type: boolean
+                is_gift:
+                  type: boolean
+                gift_message:
+                  type: string
               example:
                 order_status: open
                 force_reopen: true
@@ -1324408,6 +1324776,8 @@ paths:
                 incoterm_version: 2020
                 pricing_tier_id: 3
                 ship_complete: true
+                is_gift: true
+                gift_message: Happy birthday, Alex! Love, Sam
       parameters:
       - name: salesOrder
         in: path
@@ -1329284,7 +1329654,14 @@ paths:
 
         `include_children=1` widens `filter[customer_id]` (one id, or `filter[customer_id.is]`)
         from a head office to the head office plus all its branches. It has no effect
-        for a customer without branches.'
+        for a customer without branches.
+
+
+        Sales documents filters: `filter[promo_code]` (orders that used a promo or
+        discount code), `filter[carrier]` (shipping carrier ID, from the order''s
+        method or any shipment) and `filter[is_gift]`. All three also work as `filter_groups`
+        columns `promo_code`, `carrier` and `is_gift`. Each row carries `promo_codes`
+        (the order''s codes, upper-cased) and `is_gift`.'
       parameters: []
       responses:
         '200':
@@ -1352063,7 +1352440,12 @@ paths:
 
         **Channel-settled orders:** an order invoice (`order_mirror`) whose order
         the sales channel marks paid, refunded or partially refunded has `balance_due`
-        0 and `payment_status` `paid`, whether or not payment records exist.'
+        0 and `payment_status` `paid`, whether or not payment records exist.
+
+
+        Also filterable by `filter[promo_code]`, `filter[carrier]` and `filter[sku]`
+        (also as `filter_groups` columns), alongside due date (`filter[due_date_from]`,
+        `filter[due_date_to]`).'
       parameters: []
       responses:
         '200':
@@ -1354654,6 +1355036,99 @@ paths:
         '404': *id003
       x-required-scope: orders:read
       operationId: get-api-sales-invoices-salesinvoice-activity-log
+  /api/sales-invoices/{salesInvoice}/recipient:
+    get:
+      tags:
+      - Sales Invoices
+      summary: Get Sales Invoice Recipient
+      description: 'Who the sales invoice is emailed to by default (email on issue,
+        bulk email, overdue reminders), and why.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Resolution order, first match wins: the customer''s invoice email; the customer''s
+        contacts with the Accounts payable role that have an email (all of them, primary
+        first, then by name); contacts with the Billing role; the customer''s billing
+        email; the customer''s email; the invoice''s order email (customer email,
+        else billing email); otherwise nobody.
+
+
+        `source` is one of `invoice_email`, `ap_contact`, `billing_contact`, `billing_email`,
+        `customer_email`, `order_email`, `none`. `contacts` lists the contacts behind
+        the addresses (same order as `to`) when the source is a contact, else it is
+        empty.
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales invoice ID
+        example: '481'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      to:
+                        type: array
+                        items:
+                          type: string
+                      cc:
+                        type: array
+                      source:
+                        type: string
+                      source_label:
+                        type: string
+                      contacts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                example:
+                  data:
+                    to:
+                    - ap@acme.example
+                    - ap2@acme.example
+                    cc: []
+                    source: ap_contact
+                    source_label: Accounts payable contact
+                    contacts:
+                    - id: 12
+                      name: Jane Smith
+                    - id: 15
+                      name: Sam Lee
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:read
+      operationId: get-api-sales-invoices-salesinvoice-recipient
   /api/sales-invoices/preview-totals:
     post:
       tags:
@@ -1357735,7 +1358210,11 @@ paths:
         :::
 
 
-        Requires `orders:read` and `sales_invoices.print`.'
+        Requires `orders:read` and `sales_invoices.print`.
+
+
+        Pass `gift=1` for the gift copy (no prices, totals or payment details), used
+        when the order is a gift.'
       parameters:
       - name: salesInvoice
         in: path
@@ -1358026,6 +1358505,75 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: post-api-sales-invoices-salesinvoice-credit-notes
+  /api/sales-invoices/{salesInvoice}/commercial-invoice:
+    get:
+      tags:
+      - Sales Invoices
+      summary: Download Sales Invoice Commercial Invoice
+      description: 'The commercial invoice for the shipments this sales invoice bills,
+        as one PDF (application/pdf, inline); for an invoice not linked to shipments,
+        the commercial invoice of its order. Same content and `X-Commercial-Invoice-Warnings`
+        header as Download Sales Order Commercial Invoice.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Requires `orders:read` and `sales_invoices.print`.'
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales invoice ID
+        example: '4812'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/pdf
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: '%PDF-1.4 ...'
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: No shipments or order
+                  value:
+                    message: This invoice has no shipments or order to print a commercial
+                      invoice for.
+                example-1:
+                  summary: Template problem
+                  value:
+                    message: The commercial invoice PDF could not be generated. Check
+                      the Commercial Invoice template in Settings → PDF Templates.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:read
+      operationId: get-api-sales-invoices-salesinvoice-commercial-invoice
   /api/sales-invoices/{salesInvoice}/payments:
     post:
       tags:
@@ -1359248,6 +1359796,222 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: delete-api-sales-invoice-allocations-salesinvoiceallocation
+  /api/sales-invoices/{salesInvoice}/early-settlement:
+    get:
+      tags:
+      - Sales Invoices
+      summary: Get Sales Invoice Early Settlement Discount
+      description: 'The early-settlement (prompt payment) discount this invoice can
+        take under its payment terms: the terms'' discount percentage and window,
+        the discount amount on the invoice total, the total if paid in the window,
+        the amount suggested now (capped at the balance due), whether the window is
+        still open, and whether a settlement discount credit was already applied.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `can_apply` is false with a `blocked_reason` when the invoice cannot take
+        one (draft, void, paid, or a discount already applied). Terms with no discount
+        answer `eligible_terms: false`.
+
+
+        Requires `orders:read` and `sales_invoices.show`.'
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales invoice ID
+        example: '4812'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: Discount available
+                  value:
+                    data:
+                      eligible_terms: true
+                      percentage: 2
+                      discount_days: 10
+                      amount: '24.00'
+                      discounted_total: '1176.00'
+                      due_date: '2026-12-24'
+                      balance_due: '1200.00'
+                      suggested_amount: '24.00'
+                      window_open: true
+                      warning: null
+                      sales_credit_id: null
+                      sales_credit_number: null
+                      can_apply: true
+                      blocked_reason: null
+                example-1:
+                  summary: Already applied
+                  value:
+                    data:
+                      eligible_terms: true
+                      percentage: 2
+                      discount_days: 10
+                      amount: '24.00'
+                      discounted_total: '1176.00'
+                      due_date: '2026-12-24'
+                      balance_due: '0.00'
+                      suggested_amount: null
+                      window_open: true
+                      warning: null
+                      sales_credit_id: 318
+                      sales_credit_number: SC-0318
+                      can_apply: false
+                      blocked_reason: A settlement discount is already applied to
+                        this invoice.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:read
+      operationId: get-api-sales-invoices-salesinvoice-early-settlement
+  /api/sales-invoices/{salesInvoice}/early-settlement-credit:
+    post:
+      tags:
+      - Sales Invoices
+      summary: Create Sales Invoice Early Settlement Credit
+      description: 'Apply an early-settlement discount to an issued invoice: creates
+        a sales credit note for `amount`, allocated to the invoice, posted to the
+        settlement discount account (Settings → Sales invoices; falls back to the
+        sales discount account). When an accounting integration is connected, the
+        credit note and its allocation to the invoice sync to it like any other sales
+        credit (for example a Xero credit note allocated to the invoice), so the invoice
+        already sent is reduced rather than edited.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `amount` (required, > 0, at most 2 decimals, no more than the balance due)
+
+        - `date` (optional, Y-m-d; defaults to today)
+
+        - `note` (optional, max 1000 characters; printed on the credit note)
+
+
+        One settlement discount per invoice. Requires `orders:write`, `returns.create`
+        and `sales_invoices.update`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: string
+                date:
+                  type: string
+                note:
+                  type: string
+              example:
+                amount: '24.00'
+                date: '2026-12-14'
+                note: 'Paid within 10 days: 2% prompt payment discount'
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales invoice ID
+        example: '4812'
+      responses:
+        '201':
+          description: Created
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      sales_credit_id:
+                        type: integer
+                      sales_credit_number:
+                        type: string
+                      invoice:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          balance_due:
+                            type: string
+                          payment_status:
+                            type: string
+                example:
+                  data:
+                    sales_credit_id: 318
+                    sales_credit_number: SC-0318
+                    invoice:
+                      id: 4812
+                      balance_due: '1176.00'
+                      payment_status: unpaid
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      amount:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The discount can't be more than the balance due (12.00).
+                  errors:
+                    amount:
+                    - The discount can't be more than the balance due (12.00).
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:write
+      operationId: post-api-sales-invoices-salesinvoice-early-settlement-credit
   /api/sales-invoices/bulk/issue:
     post:
       tags:
@@ -1359987,6 +1360751,16 @@ paths:
         is the zip''s file name).
 
 
+        Options:
+
+        - merge (boolean, optional, default false): return one merged PDF (application/pdf),
+        invoices in the order given, instead of a zip. In the background path the
+        finished file is that PDF.
+
+        - gift (boolean, optional, default false): print gift copies: no prices, totals
+        or payment details.
+
+
         Requires `orders:write` and `sales_invoices.print`.'
       requestBody:
         content:
@@ -1359998,10 +1360772,16 @@ paths:
                   type: array
                   items:
                     type: integer
+                merge:
+                  type: boolean
+                gift:
+                  type: boolean
               example:
                 ids:
                 - 4812
                 - 4813
+                merge: true
+                gift: false
       parameters: []
       responses:
         '200':
@@ -1363807,7 +1364587,19 @@ paths:
 
 
         Requires the `settings:read` scope and the `settings.index` or `sales_invoices.index`
-        permission.'
+        permission.
+
+
+        Early settlement discounts:
+
+        - `settlement_discount_nominal_code_id` (integer, nullable): the account early
+        settlement discount credit notes post to. Null falls back to the sales discount
+        account mapping; with neither set, discounts are refused.
+
+        - `auto_apply_settlement_discounts` (boolean, default true): when a payment
+        made by the discount date covers the discounted total, the discount is credited
+        to the invoice as a credit note at once. Takes effect only while a settlement
+        discount account resolves.'
       parameters: []
       responses:
         '200':
@@ -1363846,6 +1364638,10 @@ paths:
                       invoice_awaiting_info_shipments:
                         type: boolean
                       auto_void_on_shipment_void:
+                        type: boolean
+                      settlement_discount_nominal_code_id:
+                        type: integer
+                      auto_apply_settlement_discounts:
                         type: boolean
                       channels:
                         type: array
@@ -1363888,6 +1364684,8 @@ paths:
                     - 14
                     invoice_awaiting_info_shipments: true
                     auto_void_on_shipment_void: false
+                    settlement_discount_nominal_code_id: 412
+                    auto_apply_settlement_discounts: true
                     channels:
                     - id: 4
                       name: SPS Commerce - Acme Department Stores
@@ -1363946,7 +1364744,19 @@ paths:
         :::
 
 
-        Requires the `settings:write` scope and the `settings.update` permission.'
+        Requires the `settings:write` scope and the `settings.update` permission.
+
+
+        Early settlement discounts:
+
+        - `settlement_discount_nominal_code_id` (integer, nullable): the account early
+        settlement discount credit notes post to. Null falls back to the sales discount
+        account mapping; with neither set, discounts are refused.
+
+        - `auto_apply_settlement_discounts` (boolean, default true): when a payment
+        made by the discount date covers the discounted total, the discount is credited
+        to the invoice as a credit note at once. Takes effect only while a settlement
+        discount account resolves.'
       requestBody:
         content:
           application/json:
@@ -1363974,6 +1364784,10 @@ paths:
                 invoice_awaiting_info_shipments:
                   type: boolean
                 auto_void_on_shipment_void:
+                  type: boolean
+                settlement_discount_nominal_code_id:
+                  type: integer
+                auto_apply_settlement_discounts:
                   type: boolean
                 channels:
                   type: array
@@ -1364004,6 +1364818,8 @@ paths:
                 - 14
                 invoice_awaiting_info_shipments: true
                 auto_void_on_shipment_void: false
+                settlement_discount_nominal_code_id: 412
+                auto_apply_settlement_discounts: true
                 channels:
                 - id: 4
                   invoicing_policy: per_shipment
@@ -1364049,6 +1364865,10 @@ paths:
                         type: boolean
                       auto_void_on_shipment_void:
                         type: boolean
+                      settlement_discount_nominal_code_id:
+                        type: integer
+                      auto_apply_settlement_discounts:
+                        type: boolean
                       channels:
                         type: array
                         items:
@@ -1364092,6 +1364912,8 @@ paths:
                     - 14
                     invoice_awaiting_info_shipments: true
                     auto_void_on_shipment_void: false
+                    settlement_discount_nominal_code_id: 412
+                    auto_apply_settlement_discounts: true
                     channels:
                     - id: 4
                       name: SPS Commerce - Acme Department Stores
@@ -1673976,7 +1674798,14 @@ paths:
 
         An order placed over the credit limit and held for the merchant''s credit
         review has the stage `awaiting_credit_review` ("Awaiting credit review"),
-        shown in its timeline between Submitted and Confirmed until the hold is released.'
+        shown in its timeline between Submitted and Confirmed until the hold is released.
+
+
+        `lines` always holds every line, with a bundle as its component lines. `bundles`
+        names each bundle those lines belong to (`line_ids`), with its quantity, unit
+        price and total. `shows_components` is false when the merchant shows customers
+        one line per bundle. `quantity`, `fulfilled_quantity` and `unit_price` are
+        null when the components do not add up to a clear number of bundles.'
       parameters:
       - name: order
         in: path
@@ -1674062,6 +1674891,31 @@ paths:
                               type: number
                             fulfilled_quantity:
                               type: integer
+                      bundles:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                            name:
+                              type: string
+                            quantity:
+                              type: integer
+                            fulfilled_quantity:
+                              type: integer
+                            unit_price:
+                              type: integer
+                            line_total:
+                              type: integer
+                            shows_components:
+                              type: boolean
+                            line_ids:
+                              type: array
+                              items:
+                                type: integer
                       shipments:
                         type: array
                         items:
@@ -1674118,6 +1674972,36 @@ paths:
                       unit_price: 4.1
                       line_total: 49.2
                       fulfilled_quantity: 0
+                    - id: 33002
+                      product_id: 5010
+                      sku: APPLICATOR
+                      name: Glue Applicator
+                      description: null
+                      quantity: 2
+                      unit_price: 9
+                      line_total: 18
+                      fulfilled_quantity: 0
+                    - id: 33003
+                      product_id: 5011
+                      sku: REFILL
+                      name: Glue Refill
+                      description: null
+                      quantity: 4
+                      unit_price: 6
+                      line_total: 24
+                      fulfilled_quantity: 0
+                    bundles:
+                    - id: 5050
+                      sku: GLUE-KIT
+                      name: Glue Starter Kit
+                      quantity: 2
+                      fulfilled_quantity: 0
+                      unit_price: 21
+                      line_total: 42
+                      shows_components: true
+                      line_ids:
+                      - 33002
+                      - 33003
                     shipments:
                     - id: 9001
                       status: shipped

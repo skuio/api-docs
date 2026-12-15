@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 115 additions, 2 changes.
+description: This release includes 122 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 115 additions, 2 changes.
+This release includes 122 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -23,6 +23,7 @@ This release includes 115 additions, 2 changes.
 ### Customers
 - `GET /api/customers/{customer}/children` — List Customer Branches
 - `POST /api/customers/{customer}/children` — Add Customer Branches
+- `GET /api/customers/{customer}/invoice-recipient` — Get Customer Invoice Recipient
 - `GET /api/v2/customers/export/mailing/download` — Download Customer Mailing File
 
 ### Etsy
@@ -88,7 +89,15 @@ This release includes 115 additions, 2 changes.
 - `GET /api/permissions/surfaces` — List Grantable Surfaces
 - `GET /api/warehouses/{warehouse}/access` — Get Warehouse Access
 
+### Sales Invoices
+- `GET /api/sales-invoices/{salesInvoice}/commercial-invoice` — Download Sales Invoice Commercial Invoice
+- `GET /api/sales-invoices/{salesInvoice}/early-settlement` — Get Sales Invoice Early Settlement Discount
+- `POST /api/sales-invoices/{salesInvoice}/early-settlement-credit` — Create Sales Invoice Early Settlement Credit
+- `GET /api/sales-invoices/{salesInvoice}/recipient` — Get Sales Invoice Recipient
+
 ### Sales Orders
+- `POST /api/sales-orders/bulk-print-documents` — Bulk Print Sales Order Documents
+- `GET /api/sales-orders/{salesOrder}/commercial-invoice` — Download Sales Order Commercial Invoice
 - `POST /api/sales-orders/{salesOrder}/promotion-codes` — Apply Promotion Code to Sales Order
 - `DELETE /api/sales-orders/{salesOrder}/promotion-codes/{code}` — Remove Promotion Code from Sales Order
 - `GET /api/sales-orders/{salesOrder}/promotions` — Get Sales Order Promotions
@@ -130,25 +139,18 @@ This release includes 115 additions, 2 changes.
 - `POST /api/worldpay/integrations/{id}/reconcile` — Reconcile Worldpay Account
 - `GET /api/worldpay/integrations/{id}/settlements` — List Worldpay Settlements
 - `POST /api/worldpay/integrations/{id}/settlements/import` — Import Worldpay Settlements
-- `POST /api/worldpay/integrations/{id}/settlements/preview` — Preview Worldpay Settlement Import
 - `GET /api/worldpay/integrations/{id}/settlements/summary` — Get Worldpay Settlements Summary
 - `GET /api/worldpay/integrations/{id}/sync-status` — Get Worldpay Sync Status
 - `GET /api/worldpay/integrations/{id}/transactions` — List Worldpay Transactions
 - `GET /api/worldpay/integrations/{id}/webhook-events` — List Worldpay Webhook Events
 - `GET /api/worldpay/payment-links` — List Worldpay Payment Links
-- `POST /api/worldpay/payment-links` — Create Worldpay Payment Link
-- `POST /api/worldpay/payment-links/{id}/void` — Void Worldpay Payment Link
 - `GET /api/worldpay/settlement-lines/{line}/candidates` — List Worldpay Settlement Line Match Candidates
-- `POST /api/worldpay/settlement-lines/{line}/mark-external` — Mark Worldpay Settlement Line External
-- `POST /api/worldpay/settlement-lines/{line}/match` — Match Worldpay Settlement Line
-- `POST /api/worldpay/settlements/bulk-post` — Bulk Post Worldpay Settlements
 - `GET /api/worldpay/settlements/{settlement}` — Get Worldpay Settlement
-- `POST /api/worldpay/settlements/{settlement}/post` — Post Worldpay Settlement
 - `GET /api/worldpay/transactions/{id}` — Get Worldpay Transaction
 - `GET /api/worldpay/transactions/{id}/refund-context` — Get Worldpay Refund Context
 - `GET /api/worldpay/webhook-events/{id}` — Get Worldpay Webhook Event
 
-_…plus 15 more (see the API reference)._
+_…plus 22 more (see the API reference)._
 
 ## Changed
 
