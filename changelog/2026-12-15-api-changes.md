@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 277 additions, 5 changes.
+description: This release includes 281 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 277 additions, 5 changes.
+This release includes 281 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -93,13 +93,13 @@ This release includes 277 additions, 5 changes.
 ### Purchase Orders
 - `GET /api/purchase-orders/import/history-batches` — List Purchase Order History Import Batches
 - `DELETE /api/purchase-orders/import/history-batches/{batchId}` — Undo Purchase Order History Import Batch
+- `GET /api/purchase-orders/{purchase_order}/communications/{communication}/move-targets` — List Move Targets for a Purchase Order Communication
 - `GET /api/purchase-orders/{purchase_order}/line-files` — List PO Line Files
 - `GET /api/supplier-portal/purchase-orders/{purchaseOrder}/samples` — List Purchase Order Samples
 - `GET /api/supplier-portal/purchase-orders/{purchaseOrder}/samples/photos/{photo}/{variant}` — Download Sample Photo
 - `GET /api/supplier-portal/samples/needs-action-count` — Get Samples Needing Action Count
 - `GET /api/v2/purchase-orders/{purchase_order}/sample-hold` — Get Purchase Order Sample Hold
 - `GET /api/v2/purchase-orders/{purchase_order}/samples` — List Purchase Order Samples
-- `GET /api/v2/purchase-orders/{purchase_order}/samples/message-photos` — List Sample Photos from Supplier Messages
 
 ### Returns & RMAs
 - `GET /api/return-policies` — List Return Windows
@@ -150,7 +150,7 @@ This release includes 277 additions, 5 changes.
 - `GET /api/sales-orders/{salesOrder}/worldpay/transactions` — List Sales Order Worldpay Transactions
 - `DELETE /api/worldpay/integrations/{id}` — Delete Worldpay Connection
 
-_…plus 177 more (see the API reference)._
+_…plus 181 more (see the API reference)._
 
 ## Changed
 
