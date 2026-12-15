@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 88 additions, 1 change.
+description: This release includes 92 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 88 additions, 1 change.
+This release includes 92 additions, 1 change.
 
 <!-- truncate -->
 
@@ -22,6 +22,9 @@ This release includes 88 additions, 1 change.
 - `POST /api/customers/{customer}/children` — Add Customer Branches
 - `PUT /api/customers/{customer}/parent` — Set Customer Head Office
 - `GET /api/v2/customers/export/mailing/download` — Download Customer Mailing File
+
+### Etsy
+- `POST /api/etsy/instances/{integrationInstance}/api-keys` — Connect Etsy Shop with App Keys
 
 ### MO Operations
 - `POST /api/manufacturing/mo-operations/{moOperation}/pause` — Pause Operation Timer
@@ -58,6 +61,9 @@ This release includes 88 additions, 1 change.
 - `POST /api/v2/pick-lists/bulk-assign` — Bulk Assign Pick Lists
 - `PUT /api/v2/pick-lists/{pickList}/assign` — Assign Pick List
 
+### Products
+- `GET /api/v2/products/{product}/revenue-split` — Get Bundle Revenue Split
+
 ### Purchase Invoice OCR
 - `POST /api/purchase-invoices/ocr/{extraction}/dismiss-bank-details` — Dismiss Invoice Bank Details
 - `POST /api/purchase-invoices/ocr/{extraction}/save-bank-details` — Save Invoice Bank Details to Supplier
@@ -69,6 +75,10 @@ This release includes 88 additions, 1 change.
 - `DELETE /api/purchase-orders/import/history-batches/{batchId}` — Undo Purchase Order History Import Batch
 - `POST /api/purchase-orders/{purchaseOrder}/provider-document/retry` — Retry Purchase Order Provider Document
 - `PUT /api/supplier-portal/purchase-orders/{purchaseOrder}/milestones/{field}` — Update Purchase Order Milestone
+
+### Sales Orders
+- `GET /api/v2/sales-orders/{salesOrder}/bundle-splits` — List Sales Order Bundle Splits
+- `POST /api/v2/sales-orders/{salesOrder}/bundle-splits/recalculate` — Recalculate Sales Order Bundle Splits
 
 ### Shiptheory
 - `PATCH /api/shiptheory/{integration_instance}/delivery-services/{service}` — Update Shiptheory Delivery Service
