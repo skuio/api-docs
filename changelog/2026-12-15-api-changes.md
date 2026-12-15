@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 80 additions, 1 change.
+description: This release includes 88 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 80 additions, 1 change.
+This release includes 88 additions, 1 change.
 
 <!-- truncate -->
 
@@ -18,6 +18,9 @@ This release includes 80 additions, 1 change.
 - `POST /api/portal/invoices/{invoice}/worldpay-checkout` — Pay Invoice on Worldpay's Hosted Page
 
 ### Customers
+- `GET /api/customers/{customer}/children` — List Customer Branches
+- `POST /api/customers/{customer}/children` — Add Customer Branches
+- `PUT /api/customers/{customer}/parent` — Set Customer Head Office
 - `GET /api/v2/customers/export/mailing/download` — Download Customer Mailing File
 
 ### MO Operations
@@ -51,6 +54,10 @@ This release includes 80 additions, 1 change.
 - `GET /api/settings/payment-runs` — Get Payment Run Settings
 - `PUT /api/settings/payment-runs` — Update Payment Run Settings
 
+### Pick Lists
+- `POST /api/v2/pick-lists/bulk-assign` — Bulk Assign Pick Lists
+- `PUT /api/v2/pick-lists/{pickList}/assign` — Assign Pick List
+
 ### Purchase Invoice OCR
 - `POST /api/purchase-invoices/ocr/{extraction}/dismiss-bank-details` — Dismiss Invoice Bank Details
 - `POST /api/purchase-invoices/ocr/{extraction}/save-bank-details` — Save Invoice Bank Details to Supplier
@@ -63,7 +70,12 @@ This release includes 80 additions, 1 change.
 - `POST /api/purchase-orders/{purchaseOrder}/provider-document/retry` — Retry Purchase Order Provider Document
 - `PUT /api/supplier-portal/purchase-orders/{purchaseOrder}/milestones/{field}` — Update Purchase Order Milestone
 
+### Shiptheory
+- `PATCH /api/shiptheory/{integration_instance}/delivery-services/{service}` — Update Shiptheory Delivery Service
+- `GET /api/shiptheory/{integration_instance}/rating-couriers` — Get Shiptheory Rating Couriers
+
 ### Suppliers
+- `POST /api/suppliers/bulk-set-owner` — Bulk Set Supplier Owner
 - `GET /api/suppliers/{supplier}/bank-accounts` — List Supplier Bank Accounts
 - `POST /api/suppliers/{supplier}/bank-accounts` — Create Supplier Bank Account
 - `DELETE /api/suppliers/{supplier}/bank-accounts/{account}` — Delete Supplier Bank Account

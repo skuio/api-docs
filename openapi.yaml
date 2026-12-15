@@ -109076,7 +109076,15 @@ paths:
         lifetime_orders}` (CRM activities feature on only). `include=tags` adds `tags`
         (tag names). `include=custom_field_values` adds `custom_field_values`: `[{id,
         custom_field_id, value, name, slug, field_type, options, description, is_visible_in_details}]`.
-        Combine them with commas, e.g. `include=rfm,tags,custom_field_values`.'
+        Combine them with commas, e.g. `include=rfm,tags,custom_field_values`.
+
+
+        Head office and branches: each customer carries `parent_customer` {id, name}
+        (null when it has no head office) and `uses_parent_credit`. With `include=child_count`
+        each also carries `child_count`, its number of branches. Filters: `filter[account_type]`
+        (`head_office`, `branch`, `standalone`) and `filter[parent_customer_id]` (branches
+        of the given head offices; `.is_empty` / `.is_not_empty` for customers without
+        / with a head office).'
       parameters:
       - name: per_page
         in: query
@@ -109172,6 +109180,11 @@ paths:
                               type: string
                             lifetime_orders:
                               type: integer
+                        parent_customer:
+                          type: string
+                          nullable: true
+                        uses_parent_credit:
+                          type: boolean
                   current_page:
                     type: integer
                   last_page:
@@ -109215,6 +109228,8 @@ paths:
                         monetary: 5
                       last_order_at: '2026-11-30T15:42:10Z'
                       lifetime_orders: 23
+                    parent_customer: null
+                    uses_parent_credit: false
                   current_page: 1
                   last_page: 3
                   per_page: 10
@@ -109265,7 +109280,13 @@ paths:
         `source` is `amazon` for a customer created from or linked to Amazon merchant-fulfilled
         buyers, otherwise `null`. `amazon_pii_redacted` is `true` once that customer''s
         buyer details were cleared under Amazon''s data-retention rules (the name
-        reads "Amazon buyer #{id}"; city, state, postcode and country stay).'
+        reads "Amazon buyer #{id}"; city, state, postcode and country stay).
+
+
+        Head office and branches: `parent_customer` is the head office {id, name}
+        when this customer is a branch (null otherwise), `uses_parent_credit` is whether
+        the branch draws on the head office''s credit line, and `child_count` is how
+        many branches this customer has.'
       parameters:
       - name: customer
         in: path
@@ -109337,6 +109358,17 @@ paths:
                         nullable: true
                       amazon_pii_redacted:
                         type: boolean
+                      parent_customer:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      uses_parent_credit:
+                        type: boolean
+                      child_count:
+                        type: integer
                 example:
                   data:
                     id: 7
@@ -109363,6 +109395,11 @@ paths:
                       archived: false
                     source: null
                     amazon_pii_redacted: false
+                    parent_customer:
+                      id: 501
+                      name: Acme Retail LLC
+                    uses_parent_credit: true
+                    child_count: 0
         '429': *id001
         '401': *id002
         '403': *id005
@@ -111775,7 +111812,7 @@ paths:
         invoice_reminder_max_count, invoice_reminder_start_after_days, is_manufacturing_contractor,
         default_outsourced_cost_basis, default_pricing_tier_id, default_warehouse_id,
         default_store_id, default_payment_term_id, default_tax_rate_id, default_incoterm_id,
-        default_shipping_method_id, contractor_default_warehouse_id.
+        default_shipping_method_id, contractor_default_warehouse_id, owner_user_id.
 
 
         Fields backed by a related record (address parts, `default_payment_term`,
@@ -111792,6 +111829,13 @@ paths:
         active suppliers only.
 
         - `filter[type]` — `goods` or `service`.
+
+        - `filter[owner_user_ids]` — suppliers owned by any of these users (comma
+        list). `me` is the signed-in user, so a saved "my suppliers" view follows
+        whoever opens it; `none` returns suppliers with no owner. Advanced forms:
+        `filter[owner_user_ids.is]`, `.is_one_of`, `.is_not`, `.is_not_one_of` (keep
+        every other supplier, unowned included), `.is_empty` and `.is_not_empty`.
+        Deactivated owners still match.
 
 
         **Advanced filters** — `filter[<field>.<operator>]=<value>`. The bare form
@@ -111867,7 +111911,13 @@ paths:
         when the include is not requested — absent means "not evaluated", which is
         not the same as compliant. A supplier that requires no certificates reports
         `is_complete: true` with an empty `required` array. Compliance is advisory
-        throughout and never blocks a purchase order.'
+        throughout and never blocks a purchase order.
+
+
+        Each supplier carries `owner_user_id` and `owner` (`id`, `name`, `email`,
+        `is_active`, or null when the supplier has no owner). A deactivated owner
+        is kept and reports `is_active: false`. Set owners with Bulk Set Supplier
+        Owner, or `owner_user_id` on Create Supplier / Update Supplier.'
       parameters: []
       responses:
         '200':
@@ -112177,6 +112227,19 @@ paths:
                           type: string
                         wire_instructions_verified_by:
                           type: integer
+                        owner_user_id:
+                          type: integer
+                        owner:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            email:
+                              type: string
+                            is_active:
+                              type: boolean
                         wire_instructions_verified_by_name:
                           type: string
                         default_payment_term:
@@ -112406,6 +112469,12 @@ paths:
                       SWIFT ACMEUS33'
                     wire_instructions_verified_at: '2026-06-18T11:05:00+00:00'
                     wire_instructions_verified_by: 18
+                    owner_user_id: 18
+                    owner:
+                      id: 18
+                      name: Dana Fields
+                      email: dana@acme.example
+                      is_active: true
                     wire_instructions_verified_by_name: Dana Fields
                     default_payment_term:
                       id: 5
@@ -112495,7 +112564,12 @@ paths:
         one whose expiry date has passed, reports `is_complete: false`. The key is
         OMITTED entirely when the include is not requested — absent means "not evaluated",
         which is not the same as compliant. Compliance is advisory: it never blocks
-        a purchase order.'
+        a purchase order.
+
+
+        The response includes `owner_user_id` and `owner` (`id`, `name`, `email`,
+        `is_active`, or null) — the account user who owns the supplier relationship.
+        A deactivated owner is kept and reports `is_active: false`.'
       parameters:
       - name: supplier
         in: path
@@ -112521,6 +112595,19 @@ paths:
                         type: string
                       email:
                         type: string
+                      owner_user_id:
+                        type: integer
+                      owner:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          email:
+                            type: string
+                          is_active:
+                            type: boolean
                       phone:
                         type: string
                       created_at:
@@ -112549,6 +112636,12 @@ paths:
                     id: 3
                     name: Global Supplies Inc
                     email: orders@globalsupplies.example
+                    owner_user_id: 18
+                    owner:
+                      id: 18
+                      name: Dana Fields
+                      email: dana@acme.example
+                      is_active: true
                     phone: +1-555-0200
                     created_at: '2023-01-10T08:00:00.000000Z'
                     updated_at: '2024-02-01T10:00:00.000000Z'
@@ -223227,6 +223320,357 @@ paths:
         '404': *id003
       x-required-scope: customers:read
       operationId: get-api-customers-customer-store-credit-history
+  /api/customers/{customer}/parent:
+    put:
+      tags:
+      - Customers
+      summary: Set Customer Head Office
+      description: 'Make the customer a branch of a head office, or remove its head
+        office with `parent_customer_id: null`.
+
+
+        :::info[Required scope: `customers:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `parent_customer_id` (integer or null, required): the head office''s customer
+        id, or null to unlink.
+
+        - `uses_parent_credit` (boolean, optional, default false): the branch draws
+        on the head office''s credit limit, measured as one group against it.
+
+
+        Returns the customer with `parent_customer` {id, name} (null when it has no
+        head office), `uses_parent_credit` and `child_count`.
+
+
+        Returns 422 when the head office doesn''t exist, is the customer itself, is
+        itself a branch ("That account is itself a branch. Pick its head office instead."),
+        or when the customer already has branches ("A head office can''t be a branch
+        of another account.").
+
+
+        Authentication: Requires Bearer token. Scope: customers. Permission: customers.update.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                parent_customer_id:
+                  type: integer
+                uses_parent_credit:
+                  type: boolean
+              example:
+                parent_customer_id: 501
+                uses_parent_credit: true
+      parameters:
+      - name: customer
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Customer ID (the branch)
+        example: '512'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      parent_customer:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      uses_parent_credit:
+                        type: boolean
+                      child_count:
+                        type: integer
+                example:
+                  data:
+                    id: 512
+                    name: Acme Retail - Denver
+                    email: denver@acmeretail.example
+                    parent_customer:
+                      id: 501
+                      name: Acme Retail LLC
+                    uses_parent_credit: true
+                    child_count: 0
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Parent Is A Branch
+                  value:
+                    message: That account is itself a branch. Pick its head office
+                      instead.
+                    errors:
+                      parent_customer_id:
+                      - That account is itself a branch. Pick its head office instead.
+                example-1:
+                  summary: 422 Validation Error
+                  value:
+                    message: Choose a head office, or send null to remove it.
+                    errors:
+                      parent_customer_id:
+                      - Choose a head office, or send null to remove it.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: customers:write
+      operationId: put-api-customers-customer-parent
+  /api/customers/{customer}/children:
+    get:
+      tags:
+      - Customers
+      summary: List Customer Branches
+      description: 'List a head office''s branches, paginated. Each branch carries
+        `id`, `name`, `email`, `company`, `archived_at`, `uses_parent_credit`, `open_orders`
+        (its open sales orders) and `balance_due` (its open receivables, in the account''s
+        base currency). A customer without branches returns an empty page.
+
+
+        :::info[Required scope: `customers:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token. Scope: customers. Permission: customers.show.'
+      parameters:
+      - name: customer
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Customer ID
+        example: '501'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        email:
+                          type: string
+                        company:
+                          type: string
+                        archived_at:
+                          type: string
+                          nullable: true
+                        uses_parent_credit:
+                          type: boolean
+                        open_orders:
+                          type: integer
+                        balance_due:
+                          type: number
+                  current_page:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  total:
+                    type: integer
+                  from:
+                    type: integer
+                  to:
+                    type: integer
+                example:
+                  data:
+                  - id: 512
+                    name: Acme Retail - Denver
+                    email: denver@acmeretail.example
+                    company: Acme Retail LLC
+                    archived_at: null
+                    uses_parent_credit: true
+                    open_orders: 3
+                    balance_due: 1240.5
+                  - id: 517
+                    name: Acme Retail - Boulder
+                    email: boulder@acmeretail.example
+                    company: Acme Retail LLC
+                    archived_at: null
+                    uses_parent_credit: false
+                    open_orders: 0
+                    balance_due: 0
+                  current_page: 1
+                  last_page: 1
+                  per_page: 10
+                  total: 2
+                  from: 1
+                  to: 2
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: customers:read
+      operationId: get-api-customers-customer-children
+    post:
+      tags:
+      - Customers
+      summary: Add Customer Branches
+      description: 'Make existing customers branches of this head office.
+
+
+        :::info[Required scope: `customers:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `customer_ids` (array of customer ids, required, 1 to 100, no duplicates):
+        the customers to add as branches.
+
+        - `uses_parent_credit` (boolean, optional, default false): the new branches
+        draw on the head office''s credit limit.
+
+
+        All or nothing: if any customer can''t become a branch (it is the head office
+        itself, already has branches of its own, or this customer is itself a branch),
+        nothing is linked and a 422 names the offending entry (`customer_ids.<index>`).
+        A customer that was a branch of another head office moves to this one.
+
+
+        Authentication: Requires Bearer token. Scope: customers. Permission: customers.update.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                customer_ids:
+                  type: array
+                  items:
+                    type: integer
+                uses_parent_credit:
+                  type: boolean
+              example:
+                customer_ids:
+                - 512
+                - 517
+                uses_parent_credit: true
+      parameters:
+      - name: customer
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Customer ID
+        example: '501'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      added:
+                        type: integer
+                example:
+                  message: Added 2 branches.
+                  data:
+                    added: 2
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      customer_ids.1:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: A head office can't be a branch of another account.
+                  errors:
+                    customer_ids.1:
+                    - A head office can't be a branch of another account.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: customers:write
+      operationId: post-api-customers-customer-children
   /api/customers/{customer}/ar-summary:
     get:
       tags:
@@ -223304,7 +223748,15 @@ paths:
 
 
         Authentication: Requires Bearer token (PAT). Requires permissions `customers.show`
-        and `sales_orders.index`, and a token with the orders scope.'
+        and `sales_orders.index`, and a token with the orders scope.
+
+
+        `include_children=1` on a head office adds its branches'' figures (outstanding,
+        overdue, aging, open credits, overdue items); `includes_branches` is true
+        when it did. A branch or a customer without branches always reads only itself.
+        `credit_group_parent` is the head office {id, name} whose credit line this
+        customer draws on, or null; when set, `credit_limit`, `exposure` and `available_credit`
+        are the shared group''s figures.'
       parameters:
       - name: customer
         in: path
@@ -223431,6 +223883,11 @@ paths:
                             type: string
                       credit_enforcement_mode:
                         type: string
+                      includes_branches:
+                        type: boolean
+                      credit_group_parent:
+                        type: string
+                        nullable: true
                 example:
                   data:
                     currency: USD
@@ -223480,6 +223937,8 @@ paths:
                       id: 4
                       name: Net 30
                     credit_enforcement_mode: warn
+                    includes_branches: false
+                    credit_group_parent: null
         '429': *id001
         '401': *id002
         '403': *id005
@@ -223527,7 +223986,12 @@ paths:
 
 
         Authentication: Requires Bearer token (PAT). Requires permissions `customers.show`
-        and `sales_orders.index`, and a token with the orders scope.'
+        and `sales_orders.index`, and a token with the orders scope.
+
+
+        `include_children=1` on a head office returns its branches'' receivables with
+        its own; each row then also carries `customer_id` and `customer_name` (the
+        branch it belongs to).'
       parameters:
       - name: customer
         in: path
@@ -223672,7 +224136,21 @@ paths:
 
 
         Authentication: Requires Bearer token (PAT). Requires permissions `customers.show`
-        and `sales_orders.index`, and a token with the orders scope.'
+        and `sales_orders.index`, and a token with the orders scope.
+
+
+        `include_children=1` on a head office builds one statement across the head
+        office and its branches: lines carry `customer_id` and `customer_name`, the
+        totals cover the whole group, and (for the activity view) `include_branches:
+        true` with `branches[]` gives each account''s own `customer`, `opening_balance`,
+        `lines`, `closing_balance` and `totals`.
+
+
+        With `include_children=1` on a head-office account, the activity view covers
+        the head office and every branch: `lines` is one chronological ledger with
+        a group running balance, each line naming its account (`customer_id`, `customer_name`),
+        and `branches` repeats each account''s own opening balance, lines and closing
+        balance.'
       parameters:
       - name: customer
         in: path
@@ -223810,6 +224288,113 @@ paths:
                         d90_plus: 0
                       payment_instructions: Pay by ACH to routing 021000021, account
                         1234567. Please reference your order number.
+                example-2:
+                  summary: 200 Group Activity Statement (Include Branches)
+                  value:
+                    data:
+                      customer:
+                        id: 501
+                        name: Northside Retail Group
+                        company: Northside Retail Group Ltd
+                        email: accounts@northside.example
+                      period:
+                        from: '2026-06-01'
+                        to: '2026-06-30'
+                      currency: USD
+                      include_branches: true
+                      opening_balance: 300
+                      lines:
+                      - date: '2026-06-03'
+                        type: order
+                        reference: SO-01021
+                        description: Sales order SO-01021
+                        link:
+                          entity: sales_order
+                          id: 8123
+                        debit: 219.88
+                        credit: null
+                        running_balance: 519.88
+                        customer_id: 502
+                        customer_name: Northside Leeds
+                      - date: '2026-06-10'
+                        type: payment
+                        reference: PAY-9911
+                        description: Payment against SO-00988
+                        link:
+                          entity: sales_order
+                          id: 7990
+                        debit: null
+                        credit: 100
+                        running_balance: 419.88
+                        customer_id: 501
+                        customer_name: Northside Retail Group
+                      closing_balance: 419.88
+                      totals:
+                        debits: 219.88
+                        credits: 100
+                        ordered: 219.88
+                        paid: 100
+                        refunded: 0
+                        credits_issued: 0
+                      branches:
+                      - customer:
+                          id: 501
+                          name: Northside Retail Group
+                          company: Northside Retail Group Ltd
+                          email: accounts@northside.example
+                        opening_balance: 200
+                        lines:
+                        - date: '2026-06-10'
+                          type: payment
+                          reference: PAY-9911
+                          description: Payment against SO-00988
+                          link:
+                            entity: sales_order
+                            id: 7990
+                          debit: null
+                          credit: 100
+                          running_balance: 100
+                        closing_balance: 100
+                        totals:
+                          debits: 0
+                          credits: 100
+                          ordered: 0
+                          paid: 100
+                          refunded: 0
+                          credits_issued: 0
+                      - customer:
+                          id: 502
+                          name: Northside Leeds
+                          company: null
+                          email: leeds@northside.example
+                        opening_balance: 100
+                        lines:
+                        - date: '2026-06-03'
+                          type: order
+                          reference: SO-01021
+                          description: Sales order SO-01021
+                          link:
+                            entity: sales_order
+                            id: 8123
+                          debit: 219.88
+                          credit: null
+                          running_balance: 319.88
+                        closing_balance: 319.88
+                        totals:
+                          debits: 219.88
+                          credits: 0
+                          ordered: 219.88
+                          paid: 0
+                          refunded: 0
+                          credits_issued: 0
+                      aging:
+                        current: 319.88
+                        d1_30: 100
+                        d31_60: 0
+                        d61_90: 0
+                        d90_plus: 0
+                      payment_instructions: Pay by bank transfer to the account on
+                        your invoice.
         '422':
           description: Unprocessable Entity
           headers:
@@ -223887,7 +224472,14 @@ paths:
 
 
         Authentication: Requires Bearer token (PAT). Requires permissions `customers.show`
-        and `sales_orders.index`, and a token with the orders scope.'
+        and `sales_orders.index`, and a token with the orders scope.
+
+
+        `include_children=1` on a head office builds one statement across the head
+        office and its branches: lines carry `customer_id` and `customer_name`, the
+        totals cover the whole group, and (for the activity view) `include_branches:
+        true` with `branches[]` gives each account''s own `customer`, `opening_balance`,
+        `lines`, `closing_balance` and `totals`.'
       parameters:
       - name: customer
         in: path
@@ -223952,7 +224544,11 @@ paths:
         support the placeholders {customer_name}, {total_due}, {payment_instructions}.
 
 
-        Authentication: Requires Bearer token (PAT).'
+        Authentication: Requires Bearer token (PAT).
+
+
+        - include_children (boolean, optional): for a head office, send one statement
+        covering the head office and its branches, with lines grouped by branch.'
       requestBody:
         content:
           application/json:
@@ -223963,6 +224559,8 @@ paths:
                   type: string
                 as_at:
                   type: string
+                include_children:
+                  type: boolean
                 recipient:
                   type: string
                 subject:
@@ -223972,6 +224570,7 @@ paths:
               example:
                 type: open_item
                 as_at: '2026-06-30'
+                include_children: false
                 recipient: ap@acmeretail.example
                 subject: Statement of Account — {customer_name}
                 body: 'Dear {customer_name},
@@ -224135,7 +224734,11 @@ paths:
         inbox. It applies to every email the request sends, queued ones included;
         a test or placeholder domain is still held, and a site with outgoing email
         switched off still sends it to Mailpit. Ignored on production and on sites
-        that hold all email.'
+        that hold all email.
+
+
+        - include_children (boolean, optional): for a head office, send one statement
+        covering the head office and its branches, with lines grouped by branch.'
       requestBody:
         content:
           application/json:
@@ -224146,6 +224749,8 @@ paths:
                   type: string
                 as_at:
                   type: string
+                include_children:
+                  type: boolean
                 recipient:
                   type: string
                 subject:
@@ -224157,6 +224762,7 @@ paths:
               example:
                 type: open_item
                 as_at: '2026-06-30'
+                include_children: false
                 recipient: ap@acmeretail.example
                 subject: Statement of Account — {customer_name}
                 body: 'Dear {customer_name},
@@ -870779,6 +871385,19 @@ paths:
                             type: boolean
                           sync_start_date:
                             type: string
+                          use_live_rates:
+                            type: boolean
+                          rating_couriers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                alias:
+                                  type: string
+                                increment:
+                                  type: integer
+                                display_name:
+                                  type: string
                       orders_last_synced_at:
                         type: string
                       shipments_last_synced_at:
@@ -870925,6 +871544,11 @@ paths:
                       default_package_size_id: 4
                       record_shipping_costs: true
                       sync_start_date: '2026-01-01'
+                      use_live_rates: true
+                      rating_couriers:
+                      - alias: royal-mail
+                        increment: 1
+                        display_name: Royal Mail
                     orders_last_synced_at: '2026-08-06T01:30:00+00:00'
                     shipments_last_synced_at: '2026-08-06T01:35:00+00:00'
                     summary:
@@ -871101,6 +871725,19 @@ paths:
                             type: boolean
                           sync_start_date:
                             type: string
+                          use_live_rates:
+                            type: boolean
+                          rating_couriers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                alias:
+                                  type: string
+                                increment:
+                                  type: integer
+                                display_name:
+                                  type: string
                       orders_last_synced_at:
                         type: string
                       shipments_last_synced_at:
@@ -871247,6 +871884,11 @@ paths:
                       default_package_size_id: 4
                       record_shipping_costs: true
                       sync_start_date: '2026-01-01'
+                      use_live_rates: true
+                      rating_couriers:
+                      - alias: royal-mail
+                        increment: 1
+                        display_name: Royal Mail
                     orders_last_synced_at: '2026-08-06T01:30:00+00:00'
                     shipments_last_synced_at: '2026-08-06T01:35:00+00:00'
                     summary:
@@ -871364,9 +872006,21 @@ paths:
 
         - settings.sync_start_date (date, nullable): earliest order date to sync (YYYY-MM-DD).
 
+        - settings.use_live_rates (boolean): quote this account''s live Shiptheory
+        rates in label batches and rate-shop it like any priced provider. Needs at
+        least one rating courier (sent here or already saved).
 
-        Returns 422 with field errors when validation fails; 404 when the instance
-        does not exist.
+        - settings.rating_couriers (array, nullable, up to 50): the courier accounts
+        live rates are requested from, as returned by Get Shiptheory Rating Couriers.
+        Each entry: `alias` (string, required, max 100), `increment` (integer, optional,
+        default 1; must be 1: only a courier''s first, default account can quote live
+        rates, because Shiptheory books on that account), `display_name` (string,
+        optional, max 255).
+
+
+        Returns 422 with field errors when validation fails, including `settings.rating_couriers`
+        "Pick at least one courier to get rates from." when live rates would be on
+        with no courier; 404 when the instance does not exist.
 
 
         Authentication: requires a Bearer token.
@@ -871404,6 +872058,19 @@ paths:
                       type: boolean
                     sync_start_date:
                       type: string
+                    use_live_rates:
+                      type: boolean
+                    rating_couriers:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          alias:
+                            type: string
+                          increment:
+                            type: integer
+                          display_name:
+                            type: string
               example:
                 name: Shiptheory UK (Primary)
                 connection_settings:
@@ -871416,6 +872083,14 @@ paths:
                   default_package_size_id: 4
                   record_shipping_costs: true
                   sync_start_date: '2026-01-01'
+                  use_live_rates: true
+                  rating_couriers:
+                  - alias: royal-mail
+                    increment: 1
+                    display_name: Royal Mail
+                  - alias: dpd
+                    increment: 2
+                    display_name: DPD (Next Day account)
       parameters:
       - name: integration_instance
         in: path
@@ -871465,6 +872140,19 @@ paths:
                             type: boolean
                           sync_start_date:
                             type: string
+                          use_live_rates:
+                            type: boolean
+                          rating_couriers:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                alias:
+                                  type: string
+                                increment:
+                                  type: integer
+                                display_name:
+                                  type: string
                       orders_last_synced_at:
                         type: string
                       shipments_last_synced_at:
@@ -871611,6 +872299,11 @@ paths:
                       default_package_size_id: 4
                       record_shipping_costs: true
                       sync_start_date: '2026-01-01'
+                      use_live_rates: true
+                      rating_couriers:
+                      - alias: royal-mail
+                        increment: 1
+                        display_name: Royal Mail
                     orders_last_synced_at: '2026-08-06T01:30:00+00:00'
                     shipments_last_synced_at: '2026-08-06T01:35:00+00:00'
                     summary:
@@ -871704,6 +872397,13 @@ paths:
                         code: NameMustBeUnique
                         data:
                           name: Shiptheory
+                example-2:
+                  summary: 422 No Rating Courier
+                  value:
+                    message: Pick at least one courier to get rates from.
+                    errors:
+                      settings.rating_couriers:
+                      - Pick at least one courier to get rates from.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -872001,6 +872701,101 @@ paths:
         '404': *id003
       x-required-scope: integrations:read
       operationId: get-api-shiptheory-integration-instance-dashboard
+  /api/shiptheory/{integration_instance}/rating-couriers:
+    get:
+      tags:
+      - Shiptheory
+      summary: Get Shiptheory Rating Couriers
+      description: 'Lists the courier accounts on the connected Shiptheory account
+        that can return live rates, fetched live from Shiptheory each call (nothing
+        is stored until you save a selection). Send the ones to quote from as `settings.rating_couriers`
+        on Update Shiptheory Instance.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Each entry: `alias` (Shiptheory''s courier alias), `increment` (which account,
+        when you hold several with the same courier) and `display_name`.
+
+
+        Path parameter:
+
+        - integration_instance: the numeric id of the Shiptheory integration instance.
+
+
+        Returns 422 with a `message` when Shiptheory can''t be reached or rejects
+        the credentials; 404 when the instance does not exist.
+
+
+        Authentication: requires a Bearer token.'
+      parameters:
+      - name: integration_instance
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The integration instance ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        alias:
+                          type: string
+                        increment:
+                          type: integer
+                        display_name:
+                          type: string
+                example:
+                  data:
+                  - alias: royal-mail
+                    increment: 1
+                    display_name: Royal Mail
+                  - alias: dpd
+                    increment: 2
+                    display_name: DPD (Next Day account)
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Shiptheory rejected the account credentials — reconnect
+                    the Shiptheory integration.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:read
+      operationId: get-api-shiptheory-integration-instance-rating-couriers
   /api/shiptheory/{integration_instance}/orders:
     get:
       tags:
@@ -873625,7 +874420,13 @@ paths:
         sort is carrier_name. Results are paginated; per_page defaults to 10.
 
 
-        Authentication: requires a Bearer token.'
+        Authentication: requires a Bearer token.
+
+
+        Each service carries `transit_days` (0-30, or null when unknown): the delivery
+        estimate live rates use for a label batch''s maximum-delivery-days rule, since
+        Shiptheory''s rating returns no transit time. Set it with Update Shiptheory
+        Delivery Service.'
       parameters:
       - name: integration_instance
         in: path
@@ -873663,6 +874464,8 @@ paths:
                           type: string
                         enabled:
                           type: boolean
+                        transit_days:
+                          type: integer
                         sku_shipping_method_id:
                           type: integer
                         shipping_method_name:
@@ -873708,6 +874511,7 @@ paths:
                     name: Royal Mail Tracked 48
                     carrier_name: Royal Mail
                     enabled: true
+                    transit_days: 2
                     sku_shipping_method_id: 42
                     shipping_method_name: Royal Mail 48
                     link_type_label: Shipping Method
@@ -874261,6 +875065,8 @@ paths:
                         type: string
                       enabled:
                         type: boolean
+                      transit_days:
+                        type: integer
                       sku_shipping_method_id:
                         type: integer
                       shipping_method_name:
@@ -874283,6 +875089,7 @@ paths:
                     name: Royal Mail Tracked 48
                     carrier_name: Royal Mail
                     enabled: true
+                    transit_days: 2
                     sku_shipping_method_id: 42
                     shipping_method_name: Royal Mail 48
                     link_type_label: Shipping Method
@@ -874312,6 +875119,177 @@ paths:
         '422': *id004
       x-required-scope: integrations:write
       operationId: put-api-shiptheory-integration-instance-delivery-services-service-mapping
+  /api/shiptheory/{integration_instance}/delivery-services/{service}:
+    patch:
+      tags:
+      - Shiptheory
+      summary: Update Shiptheory Delivery Service
+      description: 'Updates a delivery service''s editable fields: its transit days.
+        Live rates use them for a label batch''s maximum-delivery-days rule, since
+        Shiptheory''s rating returns no transit time.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Path parameters:
+
+        - integration_instance: the numeric id of the Shiptheory integration instance.
+
+        - service: the internal delivery-service row id.
+
+
+        Body fields:
+
+        - transit_days (integer 0-30 or null, required): days in transit; null clears
+        it (unknown).
+
+
+        Each change is recorded in the instance''s activity log. Returns 200 with
+        the updated delivery service, 404 when the service does not belong to the
+        instance, or 422 with field errors.
+
+
+        Authentication: requires a Bearer token.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                transit_days:
+                  type: integer
+              example:
+                transit_days: 2
+      parameters:
+      - name: integration_instance
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The integration instance ID.
+      - name: service
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Internal delivery-service row id (scoped to the instance).
+        example: '771'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      service_id:
+                        type: integer
+                      name:
+                        type: string
+                      carrier_name:
+                        type: string
+                      enabled:
+                        type: boolean
+                      transit_days:
+                        type: integer
+                      sku_shipping_method_id:
+                        type: integer
+                      shipping_method_name:
+                        type: string
+                      link_type_label:
+                        type: string
+                      link_id:
+                        type: integer
+                      link_reference:
+                        type: string
+                      created_at:
+                        type: string
+                      updated_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 771
+                    integration_instance_id: 12
+                    service_id: 331
+                    name: Royal Mail Tracked 48
+                    carrier_name: Royal Mail
+                    enabled: true
+                    transit_days: 2
+                    sku_shipping_method_id: 42
+                    shipping_method_name: Royal Mail 48
+                    link_type_label: Shipping Method
+                    link_id: 42
+                    link_reference: Royal Mail 48
+                    created_at: '2026-08-05T22:10:00+00:00'
+                    updated_at: '2026-08-06T02:05:00+00:00'
+                  message: Delivery service updated.
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Shiptheory delivery service not found.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      transit_days:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Transit days must be between 0 and 30.
+                  errors:
+                    transit_days:
+                    - Transit days must be between 0 and 30.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:write
+      operationId: patch-api-shiptheory-integration-instance-delivery-services-service
   /api/shiptheory/{integration_instance}/package-sizes:
     get:
       tags:
@@ -1326938,7 +1327916,12 @@ paths:
         column `ship_together` (`is` / `is_not`). Each linked row carries `ship_together`:
         `group_id`, `partners` (`id`, `sales_order_number`), `first_ready_at`, `held_until`
         (set while an order of the link is held) and `waiting` (what the link waits
-        for).'
+        for).
+
+
+        `include_children=1` widens `filter[customer_id]` (one id, or `filter[customer_id.is]`)
+        from a head office to the head office plus all its branches. It has no effect
+        for a customer without branches.'
       parameters: []
       responses:
         '200':
@@ -1432040,7 +1433023,14 @@ paths:
         arrival. Request rows send `planned_date` (the date as entered). `arrival_date`
         is still accepted as an alias. Rows switch meaning, keeping their dates, when
         the mode changes between `arrival_dates` and `order_dates`. Response rows
-        include `planned_date`.'
+        include `planned_date`.
+
+
+        `owner_user_id` (integer or null) is the account user who owns the supplier
+        relationship. Send an active user''s id to set it, or null to clear it. A
+        supplier whose owner was later deactivated keeps that owner on update; choosing
+        a deactivated user otherwise returns 422. The response includes `owner_user_id`
+        and `owner` (`id`, `name`, `email`, `is_active`).'
       requestBody:
         content:
           application/json:
@@ -1432132,6 +1433122,8 @@ paths:
                   type: integer
                 timezone:
                   type: string
+                owner_user_id:
+                  type: integer
                 address:
                   type: object
                   properties:
@@ -1432244,6 +1433236,7 @@ paths:
                 default_tax_rate_id: null
                 default_payment_term_id: 1
                 timezone: Australia/Sydney
+                owner_user_id: 18
                 address:
                   name: Alice Brown
                   company: New Supplier Co
@@ -1432418,6 +1433411,19 @@ paths:
                             type: integer
                           label:
                             type: string
+                      owner_user_id:
+                        type: integer
+                      owner:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          email:
+                            type: string
+                          is_active:
+                            type: boolean
                   message:
                     type: string
                 example:
@@ -1432492,6 +1433498,12 @@ paths:
                       cover_days: 20
                       full_cycle_cover_days: 63
                       label: Every 8 weeks
+                    owner_user_id: 18
+                    owner:
+                      id: 18
+                      name: Dana Fields
+                      email: dana@acme.example
+                      is_active: true
                   message: supplier created successfully
         '422':
           description: Unprocessable Entity
@@ -1432620,7 +1433632,11 @@ paths:
 
         The response includes the repair vendor fields `is_repair_vendor` (boolean),
         `repair_turnaround_days` (integer|null) and `repair_rate_card` (array of `{
-        issue_type_id, fee }`, empty when unset).'
+        issue_type_id, fee }`, empty when unset).
+
+
+        The response includes `owner_user_id` — the account user who owns the supplier
+        relationship, or null.'
       parameters:
       - name: supplier
         in: path
@@ -1432817,6 +1433833,8 @@ paths:
                               type: number
                       portal_enabled:
                         type: boolean
+                      owner_user_id:
+                        type: integer
                 example:
                   data:
                     id: 1
@@ -1432912,6 +1433930,7 @@ paths:
                     - issue_type_id: null
                       fee: 35.0
                     portal_enabled: false
+                    owner_user_id: 18
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1433125,7 +1434144,14 @@ paths:
 
         `ocr_auto_confirm` (optional): `inherit` follows the tenant''s invoice OCR
         auto-confirm setting; `always_review` never auto-confirms this supplier''s
-        invoices.'
+        invoices.
+
+
+        `owner_user_id` (integer or null) is the account user who owns the supplier
+        relationship. Send an active user''s id to set it, or null to clear it. A
+        supplier whose owner was later deactivated keeps that owner on update; choosing
+        a deactivated user otherwise returns 422. The response includes `owner_user_id`
+        and `owner` (`id`, `name`, `email`, `is_active`).'
       requestBody:
         content:
           application/json:
@@ -1433285,6 +1434311,8 @@ paths:
                   type: boolean
                 ocr_auto_confirm:
                   type: string
+                owner_user_id:
+                  type: integer
               example:
                 name: Acme Supplier Updated
                 company_name: Acme Wholesale International
@@ -1433369,6 +1434397,7 @@ paths:
                 - arrival_date: '2027-09-15'
                 order_cycle_repeats_yearly: false
                 ocr_auto_confirm: inherit
+                owner_user_id: 18
       parameters:
       - name: supplier
         in: path
@@ -1433493,6 +1434522,19 @@ paths:
                             type: integer
                           label:
                             type: string
+                      owner_user_id:
+                        type: integer
+                      owner:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          email:
+                            type: string
+                          is_active:
+                            type: boolean
                   message:
                     type: string
                 example:
@@ -1433560,6 +1434602,12 @@ paths:
                       cover_days: 20
                       full_cycle_cover_days: 63
                       label: Every 8 weeks
+                    owner_user_id: 18
+                    owner:
+                      id: 18
+                      name: Dana Fields
+                      email: dana@acme.example
+                      is_active: true
                   message: supplier Acme Supplier Updated updated successfully
         '422':
           description: Unprocessable Entity
@@ -1434803,6 +1435851,131 @@ paths:
         '422': *id004
       x-required-scope: suppliers:write
       operationId: put-api-suppliers-unarchive
+  /api/suppliers/bulk-set-owner:
+    post:
+      tags:
+      - Suppliers
+      summary: Bulk Set Supplier Owner
+      description: 'Set or clear the owner of many suppliers at once. Target suppliers
+        by `ids`, or by `apply_to_all: true` with `filters` (the same filter keys
+        as List Suppliers, for example `{"owner_user_ids": "none"}`); sending `filters`
+        without `ids` also targets every matching supplier.
+
+
+        :::info[Required scope: `suppliers:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `ids` (array of supplier ids): required unless `apply_to_all` or `filters`
+        is sent.
+
+        - `apply_to_all` (boolean, optional): target every supplier matching `filters`.
+
+        - `filters` (object, optional): list filters to resolve the suppliers from.
+
+        - `owner_user_id` (integer or null, required): the active user to make the
+        owner, or null to clear the owner.
+
+
+        Each supplier whose owner changes gets an activity log entry; suppliers that
+        already have that owner are left alone. The response gives `updated` (how
+        many suppliers changed owner) and `matched` (how many were targeted).
+
+
+        Authentication: Requires Bearer token. Scope: suppliers.
+
+
+        **Requires permission:** `suppliers.update`'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                apply_to_all:
+                  type: boolean
+                filters:
+                  type: object
+                  properties: {}
+                owner_user_id:
+                  type: integer
+              example:
+                ids:
+                - 2
+                - 3
+                - 7
+                apply_to_all: false
+                filters: {}
+                owner_user_id: 18
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      updated:
+                        type: integer
+                      matched:
+                        type: integer
+                example:
+                  message: 2 suppliers updated.
+                  data:
+                    updated: 2
+                    matched: 3
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      owner_user_id:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Choose an owner, or choose "No owner" to clear it.
+                  errors:
+                    owner_user_id:
+                    - Choose an owner, or choose "No owner" to clear it.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: suppliers:write
+      operationId: post-api-suppliers-bulk-set-owner
   /api/suppliers/{supplier}/products:
     get:
       tags:
@@ -1607296,7 +1608469,17 @@ paths:
 
         The pick list carries `pack_before_shipping`: when true (warehouse setting
         *Pack before shipping*), a completed list is sent to packing instead of being
-        fulfilled — see Send Pick List to Pack.'
+        fulfilled — see Send Pick List to Pack.
+
+
+        **Assignee:** each pick list carries `assigned_to_user_id` (null when unassigned)
+        and, when loaded, `assigned_to` {id, name}. Filter unassigned lists with `filter[assigned_to_user_id]=0`
+        (or `unassigned`). Assign lists with Assign Pick List or Bulk Assign Pick
+        Lists.
+
+
+        **Label:** `label` is the group a workflow built the list for (for example
+        `Morning · Royal Mail`), or null for lists made by hand.'
       parameters: []
       responses:
         '200':
@@ -1607320,6 +1608503,8 @@ paths:
                           type: integer
                         number:
                           type: string
+                        label:
+                          type: string
                         warehouse_id:
                           type: integer
                         warehouse:
@@ -1607333,6 +1608518,8 @@ paths:
                           type: string
                         status_label:
                           type: string
+                        assigned_to_user_id:
+                          type: integer
                         assigned_to:
                           type: object
                           properties:
@@ -1607379,12 +1608566,14 @@ paths:
                   data:
                   - id: 7
                     number: PL-000007
+                    label: Morning · Royal Mail
                     warehouse_id: 1
                     warehouse:
                       id: 1
                       name: Main Warehouse
                     status: pending
                     status_label: Pending
+                    assigned_to_user_id: 3
                     assigned_to:
                       id: 3
                       name: Casey Picker
@@ -1607931,7 +1609120,11 @@ paths:
         expiry_date_long, has_expiry, quantity and is_expired; `lots.pending` is true
         when some units have no lot in stock to plan from; `lots.show_units` says
         whether to print each lot''s units; `lots.text` is the same as one line. `lots`
-        is null for a product that is not lot-tracked.'
+        is null for a product that is not lot-tracked.
+
+
+        The pick list carries `label` (the group a workflow built it for, or null)
+        and `assigned_to_user_id` (null when unassigned).'
       parameters:
       - name: pickList
         in: path
@@ -1607960,6 +1609153,8 @@ paths:
                         type: integer
                       number:
                         type: string
+                      label:
+                        type: string
                       warehouse_id:
                         type: integer
                       warehouse:
@@ -1607973,6 +1609168,8 @@ paths:
                         type: string
                       status_label:
                         type: string
+                      assigned_to_user_id:
+                        type: integer
                       assigned_to:
                         type: object
                         properties:
@@ -1608177,12 +1609374,14 @@ paths:
                   data:
                     id: 7
                     number: PL-000007
+                    label: Morning · Royal Mail
                     warehouse_id: 1
                     warehouse:
                       id: 1
                       name: Main Warehouse
                     status: pending
                     status_label: Pending
+                    assigned_to_user_id: 3
                     assigned_to:
                       id: 3
                       name: Casey Picker
@@ -1608529,6 +1609728,186 @@ paths:
         '422': *id004
       x-required-scope: warehouses:write
       operationId: put-api-v2-pick-lists-picklist-start
+  /api/v2/pick-lists/{pickList}/assign:
+    put:
+      tags:
+      - Pick Lists
+      summary: Assign Pick List
+      description: 'Assign a pick list to a person, or unassign it by sending `user_id:
+        null`. Only open pick lists (pending or in progress) can be assigned.
+
+
+        :::info[Required scope: `warehouses:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `user_id` (integer or null, required): the user to assign the list to; null
+        unassigns it. Must be an active user of the account.
+
+
+        Returns the updated pick list and a message. Returns 422 when the list is
+        completed or cancelled, when the user is not an active user of the account,
+        or when `user_id` is missing.
+
+
+        Authentication: Requires Bearer token. Scope: warehouses. Permission: sales_orders.fulfill.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id:
+                  type: integer
+              example:
+                user_id: 3
+      parameters:
+      - name: pickList
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Pick list id
+        example: '7'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      number:
+                        type: string
+                      label:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      assigned_to_user_id:
+                        type: integer
+                      assigned_to:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      notes:
+                        type: string
+                        nullable: true
+                      lines_count:
+                        type: integer
+                      resolved_lines_count:
+                        type: integer
+                      started_at:
+                        type: string
+                        nullable: true
+                      completed_at:
+                        type: string
+                        nullable: true
+                      fulfilled_at:
+                        type: string
+                        nullable: true
+                      pack_before_shipping:
+                        type: boolean
+                      archived_at:
+                        type: string
+                        nullable: true
+                      created_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 7
+                    number: PL-000007
+                    label: Morning · Royal Mail
+                    warehouse_id: 1
+                    warehouse:
+                      id: 1
+                      name: Main Warehouse
+                    status: pending
+                    status_label: Pending
+                    assigned_to_user_id: 3
+                    assigned_to:
+                      id: 3
+                      name: Casey Picker
+                    notes: null
+                    lines_count: 2
+                    resolved_lines_count: 0
+                    started_at: null
+                    completed_at: null
+                    fulfilled_at: null
+                    pack_before_shipping: false
+                    archived_at: null
+                    created_at: '2026-01-15T10:00:00.000000Z'
+                  message: Assigned to Casey Picker.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 List Closed
+                  value:
+                    error: PL-000007 is completed, so it can no longer be assigned.
+                    message: PL-000007 is completed, so it can no longer be assigned.
+                example-1:
+                  summary: 422 Inactive User
+                  value:
+                    error: That person isn't an active user of this account, so pick
+                      lists can't be assigned to them.
+                    message: That person isn't an active user of this account, so
+                      pick lists can't be assigned to them.
+                example-2:
+                  summary: 422 Validation Error
+                  value:
+                    message: Choose who the pick list goes to, or send null to unassign
+                      it.
+                    errors:
+                      user_id:
+                      - Choose who the pick list goes to, or send null to unassign
+                        it.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: warehouses:write
+      operationId: put-api-v2-pick-lists-picklist-assign
   /api/v2/pick-lists/{pickList}/complete:
     put:
       tags:
@@ -1611185,6 +1612564,130 @@ paths:
         '422': *id004
       x-required-scope: warehouses:write
       operationId: post-api-v2-pick-lists-bulk-delete
+  /api/v2/pick-lists/bulk-assign:
+    post:
+      tags:
+      - Pick Lists
+      summary: Bulk Assign Pick Lists
+      description: 'Assign many pick lists to one person, or unassign them with `user_id:
+        null`. Send explicit `ids`, or omit `ids` to target every pick list matching
+        the list filters sent with the request (the same `filter[...]` / `filter_groups`
+        parameters as List Pick Lists).
+
+
+        :::info[Required scope: `warehouses:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `ids` (array of integers, optional, up to 1,000): the pick lists to assign.
+
+        - `user_id` (integer or null, required): the user to assign them to; null
+        unassigns them. Must be an active user of the account.
+
+
+        Completed and cancelled pick lists are skipped, not failed: the response gives
+        `updated` (how many lists were assigned or unassigned) and `skipped[]` (`id`,
+        `number`, `reason`) for each list left alone. Returns 422 when the user is
+        not an active user of the account.
+
+
+        Authentication: Requires Bearer token. Scope: warehouses. Permission: sales_orders.fulfill.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                user_id:
+                  type: integer
+              example:
+                ids:
+                - 3
+                - 4
+                - 5
+                user_id: 3
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      updated:
+                        type: integer
+                      skipped:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            number:
+                              type: string
+                            reason:
+                              type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    updated: 2
+                    skipped:
+                    - id: 5
+                      number: PL-000005
+                      reason: PL-000005 is completed, so it can no longer be assigned.
+                  message: 2 pick list(s) assigned. 1 skipped because they are completed
+                    or cancelled.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Inactive User
+                  value:
+                    error: That person isn't an active user of this account, so pick
+                      lists can't be assigned to them.
+                    message: That person isn't an active user of this account, so
+                      pick lists can't be assigned to them.
+                example-1:
+                  summary: 422 Validation Error
+                  value:
+                    message: Assign up to 1,000 pick lists at a time.
+                    errors:
+                      ids:
+                      - Assign up to 1,000 pick lists at a time.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: warehouses:write
+      operationId: post-api-v2-pick-lists-bulk-assign
   /api/v2/pick-lists/mpn-brands:
     get:
       tags:
