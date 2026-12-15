@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-15
-description: This release includes 208 additions, 3 changes.
+description: This release includes 232 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-15
 ---
 
-This release includes 208 additions, 3 changes.
+This release includes 232 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -19,34 +19,31 @@ This release includes 208 additions, 3 changes.
 
 ### Customers
 - `GET /api/communication-snippets` — List Saved Replies
-- `POST /api/communication-snippets` — Create Saved Reply
 - `DELETE /api/communication-snippets/{snippet}` — Delete Saved Reply
 - `GET /api/communications/voice/preferences` — Get Voice Preferences
-- `POST /api/communications/voice/token` — Create Voice Access Token
 - `GET /api/communications/voice/transfer-targets` — List Call Transfer Targets
 - `GET /api/communications/whatsapp-templates` — List WhatsApp Templates
 - `GET /api/crm/inbox` — List Inbox Conversations
 - `GET /api/crm/inbox/counts` — Get Inbox Counts
 - `GET /api/customer-calls/lookup` — Find Customer Call By Twilio Call SID
 - `GET /api/customer-calls/{call}` — Get Customer Call
-- `PATCH /api/customer-calls/{call}` — Update Customer Call Wrap-Up
-- `POST /api/customer-calls/{call}/hang-up` — Hang Up Customer Call
-- `POST /api/customer-calls/{call}/hold` — Hold Customer Call
 - `GET /api/customer-calls/{call}/recording` — Get Customer Call Recording
-- `POST /api/customer-calls/{call}/recording/pause` — Pause Customer Call Recording
-- `POST /api/customer-calls/{call}/recording/resume` — Resume Customer Call Recording
 - `GET /api/customer-map` — Get Customer Map
 - `GET /api/customer-map/customers` — List Customer Map Customers
 - `GET /api/customer-map/customers/{customer}` — Get Customer Map Customer
 - `DELETE /api/customer-map/customers/{customer}/pin` — Delete Customer Map Pin
 - `GET /api/customers/{customer}/children` — List Customer Branches
 - `GET /api/customers/{customer}/conversation` — Get Customer Conversation
-- `PATCH /api/customers/{customer}/conversation` — Update Customer Conversation
 - `GET /api/customers/{customer}/conversation/assignable-users` — List Conversation Assignees
 - `GET /api/customers/{customer}/conversation/items` — List Customer Conversation Items
 - `GET /api/customers/{customer}/conversation/snippet-context` — Get Saved Reply Token Values
 - `GET /api/customers/{customer}/invoice-recipient` — Get Customer Invoice Recipient
 - `GET /api/v2/customers/export/mailing/download` — Download Customer Mailing File
+- `GET /api/v2/customers/{customer}/owned-products` — List Customer Owned Products
+- `GET /api/v2/customers/{customer}/owned-products/summary` — Get Customer Owned Products Summary
+
+### Documents
+- `DELETE /api/documents/{document}/link` — Remove Document from Record
 
 ### Payment Runs
 - `GET /api/payment-runs` — List Payment Runs
@@ -61,6 +58,7 @@ This release includes 208 additions, 3 changes.
 - `GET /api/settings/payment-runs` — Get Payment Run Settings
 
 ### Products
+- `GET /api/products/{product}/warranty` — Get Product Warranty
 - `GET /api/v2/products/{product}/revenue-split` — Get Bundle Revenue Split
 
 ### Promotions
@@ -72,9 +70,9 @@ This release includes 208 additions, 3 changes.
 - `GET /api/promotions/{promotion}/redemptions` — List Promotion Redemptions
 
 ### Purchase Orders
-- `POST /api/accounting/provider-documents/purchase-orders/backfill` — Send Open Purchase Orders to Provider
 - `GET /api/purchase-orders/import/history-batches` — List Purchase Order History Import Batches
 - `DELETE /api/purchase-orders/import/history-batches/{batchId}` — Undo Purchase Order History Import Batch
+- `GET /api/purchase-orders/{purchase_order}/line-files` — List PO Line Files
 - `GET /api/supplier-portal/purchase-orders/{purchaseOrder}/samples` — List Purchase Order Samples
 - `GET /api/supplier-portal/purchase-orders/{purchaseOrder}/samples/photos/{photo}/{variant}` — Download Sample Photo
 - `GET /api/supplier-portal/samples/needs-action-count` — Get Samples Needing Action Count
@@ -82,11 +80,24 @@ This release includes 208 additions, 3 changes.
 - `GET /api/v2/purchase-orders/{purchase_order}/samples` — List Purchase Order Samples
 - `GET /api/v2/purchase-orders/{purchase_order}/samples/message-photos` — List Sample Photos from Supplier Messages
 - `GET /api/v2/purchase-orders/{purchase_order}/samples/photos/{photo}/{variant}` — Download Purchase Order Sample Photo
-- `PATCH /api/v2/purchase-orders/{purchase_order}/samples/{sample}` — Update Purchase Order Sample
+
+### Returns & RMAs
+- `GET /api/return-policies` — List Return Windows
+- `DELETE /api/return-policies/{policy}` — Archive Return Window
+- `GET /api/return-policies/{policy}` — Get Return Window
+- `GET /api/sales-credits/{salesCredit}/exchange-summary` — Get Sales Credit Exchange Summary
+- `GET /api/sales-orders/{salesOrder}/exchange-funding` — Get Sales Order Exchange Funding
+- `GET /api/sales-orders/{salesOrder}/exchange-lines` — List Sales Order Exchange Lines
+- `GET /api/sales-orders/{salesOrder}/exchange-products` — List Sales Order Exchange Products
+- `GET /api/sales-orders/{salesOrder}/return-windows` — List Sales Order Return Windows
 
 ### Roles & Permissions
 - `GET /api/permissions/surfaces` — List Grantable Surfaces
 - `GET /api/warehouses/{warehouse}/access` — Get Warehouse Access
+
+### Sales Credits
+- `GET /api/sales-credit-emails/confirmation-workflow` — Get Credit Note Confirmation Workflow
+- `GET /api/sales-credits/{salesCredit}/email` — Get Sales Credit Email Details
 
 ### Sales Invoices
 - `GET /api/sales-invoices/{salesInvoice}/charge-stored-method` — Get Sales Invoice Card Charge Options
@@ -101,7 +112,6 @@ This release includes 208 additions, 3 changes.
 - `GET /api/v2/sales-orders/{salesOrder}/bundle-splits` — List Sales Order Bundle Splits
 
 ### Shiptheory
-- `PATCH /api/shiptheory/{integration_instance}/delivery-services/{service}` — Update Shiptheory Delivery Service
 - `GET /api/shiptheory/{integration_instance}/rating-couriers` — Get Shiptheory Rating Couriers
 
 ### Suppliers
@@ -137,12 +147,8 @@ This release includes 208 additions, 3 changes.
 - `GET /api/worldpay/integrations/{id}/webhook-events` — List Worldpay Webhook Events
 - `GET /api/worldpay/payment-links` — List Worldpay Payment Links
 - `GET /api/worldpay/settlement-lines/{line}/candidates` — List Worldpay Settlement Line Match Candidates
-- `GET /api/worldpay/settlements/{settlement}` — Get Worldpay Settlement
-- `GET /api/worldpay/transactions/{id}` — Get Worldpay Transaction
-- `GET /api/worldpay/transactions/{id}/refund-context` — Get Worldpay Refund Context
-- `GET /api/worldpay/webhook-events/{id}` — Get Worldpay Webhook Event
 
-_…plus 108 more (see the API reference)._
+_…plus 132 more (see the API reference)._
 
 ## Changed
 
@@ -155,5 +161,13 @@ _…plus 108 more (see the API reference)._
 ### Fulfillment Orders
 - `GET /api/fulfillment-orders/{fulfillmentOrder}/move-preview` — Preview Fulfillment Order Move (Coverage)
   - new response code(s): `422`
+
+### Returns & RMAs
+- `POST /api/rmas` — Create RMA
+  - new response code(s): `200`
+  - removed response code(s): `201`
+- `POST /api/rmas/{rma}/lines` — Add Line to RMA
+  - new response code(s): `200`
+  - removed response code(s): `201`
 
 _Spec version 1.0.0 → 1.0.0._
