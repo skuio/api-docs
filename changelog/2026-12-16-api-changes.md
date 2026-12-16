@@ -1,18 +1,28 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 60 additions, 81 changes.
+description: This release includes 87 additions, 81 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 60 additions, 81 changes.
+This release includes 87 additions, 81 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Actions
+- `POST /api/integration-instances/{integrationInstance}/customer-sync/pause` — Pause Customer Sync
+- `GET /api/integration-instances/{integrationInstance}/customer-sync/preview` — Get Customer Sync Preview
+- `POST /api/integration-instances/{integrationInstance}/customer-sync/preview` — Start Customer Sync Preview
+- `POST /api/integration-instances/{integrationInstance}/customer-sync/resume` — Resume Customer Sync
+- `POST /api/integration-instances/{integrationInstance}/customer-sync/start` — Start Customer Sync
+
+### Activity
+- `GET /api/integration-instances/{integrationInstance}/customer-sync/events` — List Customer Sync Activity
 
 ### Configurable Products
 - `GET /api/configurable-products/{id}/shipped-lines` — List A Configured SKU's Shipped-Line Changes
@@ -49,6 +59,22 @@ This release includes 60 additions, 81 changes.
 
 ### Customers
 - `GET /api/communications/voice/outcomes` — List Call Outcomes
+- `GET /api/customers/{customer}/sync` — Get Customer Sync Status
+- `POST /api/customers/{customer}/sync` — Sync Customer Now
+
+### dotdigital
+- `POST /api/dotdigital/instances` — Connect dotdigital Account
+- `DELETE /api/dotdigital/instances/{instance}` — Disconnect dotdigital Account
+- `GET /api/dotdigital/instances/{instance}` — Get dotdigital Connection
+- `PUT /api/dotdigital/instances/{instance}` — Update dotdigital Connection
+- `PUT /api/dotdigital/instances/{instance}/credentials` — Replace dotdigital Credentials
+- `GET /api/dotdigital/instances/{instance}/data-fields` — List dotdigital Data Fields
+- `POST /api/dotdigital/instances/{instance}/data-fields` — Create dotdigital Data Field
+- `GET /api/dotdigital/instances/{instance}/lists` — List dotdigital Lists
+- `POST /api/dotdigital/instances/{instance}/lists/refresh` — Refresh dotdigital Lists
+- `POST /api/dotdigital/instances/{instance}/test` — Test dotdigital Connection
+- `GET /api/dotdigital/instances/{instance}/unmatched-contacts` — List Unmatched dotdigital Contacts
+- `POST /api/dotdigital/instances/{instance}/unmatched-contacts/{contactId}/create-customer` — Create Customer from dotdigital Contact
 
 ### Freight
 - `GET /api/freight/connections/{id}/carriers` — List ShipEngine LTL Carrier Accounts
@@ -74,6 +100,12 @@ This release includes 60 additions, 81 changes.
 - `GET /api/freight/shipments/{id}/invoices` — List Freight Load Invoices
 - `PUT /api/freight/shipments/{id}/pro` — Set Freight Load PRO Number
 
+### Linked Contacts
+- `GET /api/integration-instances/{integrationInstance}/customer-sync/links` — List Linked Contacts
+- `POST /api/integration-instances/{integrationInstance}/customer-sync/links/resync` — Resync Linked Contacts
+- `DELETE /api/integration-instances/{integrationInstance}/customer-sync/links/{link}` — Unlink Contact
+- `POST /api/integration-instances/{integrationInstance}/customer-sync/links/{link}/resolve` — Resolve Linked Contact
+
 ### Products
 - `POST /api/v2/labels/bartender/products/{productIds}` — Send Product Labels to BarTender
 - `GET /api/v2/labels/products/{productIds}` — Get Product Label Items
@@ -85,6 +117,11 @@ This release includes 60 additions, 81 changes.
 - `DELETE /api/sales-orders/{salesOrder}/source` — Reset Sales Order Source
 - `GET /api/sales-orders/{salesOrder}/source` — Get Sales Order Source
 - `PUT /api/sales-orders/{salesOrder}/source` — Set Sales Order Source
+
+### Settings
+- `GET /api/customer-sync/fields` — List Customer Sync Fields
+- `GET /api/integration-instances/{integrationInstance}/customer-sync/settings` — Get Customer Sync Settings
+- `PUT /api/integration-instances/{integrationInstance}/customer-sync/settings` — Update Customer Sync Settings
 
 ## Changed
 
