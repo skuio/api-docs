@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 7 additions.
+description: This release includes 8 additions.
 authors: [product-team]
 tags: [added]
 date: 2026-12-16
 ---
 
-This release includes 7 additions.
+This release includes 8 additions.
 
 <!-- truncate -->
 
@@ -22,5 +22,8 @@ This release includes 7 additions.
 - `GET /api/configurable-products/{id}/shipped-lines/{move}/lines` — List A Configured SKU Shipped-Line Change's Lines
 - `POST /api/configurable-products/{id}/shipped-lines/{move}/resume` — Resume A Configured SKU Shipped-Line Change
 - `POST /api/configurable-products/{id}/shipped-lines/{move}/undo` — Undo A Configured SKU Shipped-Line Change
+
+### Customers
+- `GET /api/communications/voice/outcomes` — List Call Outcomes
 
 _Spec version 1.0.0 → 1.0.0._
