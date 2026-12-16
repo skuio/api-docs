@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 90 additions, 81 changes.
+description: This release includes 108 additions, 81 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 90 additions, 81 changes.
+This release includes 108 additions, 81 changes.
 
 <!-- truncate -->
 
@@ -37,7 +37,6 @@ This release includes 90 additions, 81 changes.
 - `GET /api/v2/customers/{customer}/marketing-consent` — Get Customer Marketing Consent
 - `GET /api/v2/customers/{customer}/marketing-consent/history` — List Customer Marketing Consent History
 - `POST /api/v2/customers/{customer}/marketing-consent/reset-link` — Reset Customer Preference Link
-- `PUT /api/v2/customers/{customer}/marketing-consent/{channel}` — Update Customer Marketing Consent
 - `GET /api/v2/customers/{customer}/privacy-requests` — List Customer Privacy Requests
 - `POST /api/v2/marketing-consent/bulk` — Bulk Update Marketing Consent
 - `POST /api/v2/marketing-consent/by-identifier` — Record Marketing Consent by Email or Phone
@@ -76,6 +75,19 @@ This release includes 90 additions, 81 changes.
 - `GET /api/dotdigital/instances/{instance}/unmatched-contacts` — List Unmatched dotdigital Contacts
 - `POST /api/dotdigital/instances/{instance}/unmatched-contacts/{contactId}/create-customer` — Create Customer from dotdigital Contact
 
+### Floor Work Steps
+- `GET /api/v2/floor/steps` — List Work Steps
+- `GET /api/v2/floor/steps/resolve` — Resolve Work Step Scan
+- `POST /api/v2/floor/steps/runs/{run}/photo` — Upload Work Step Check Photo
+- `POST /api/v2/floor/steps/runs/{run}/recheck` — Recheck Work Step Check Run
+- `POST /api/v2/floor/steps/runs/{run}/submit` — Submit Work Step Check Run
+- `GET /api/v2/floor/steps/{moOperation}` — Get Work Step
+- `POST /api/v2/floor/steps/{moOperation}/checks/{kind}` — Prepare Work Step Check Run
+- `POST /api/v2/floor/steps/{moOperation}/complete` — Complete Work Step
+- `POST /api/v2/floor/steps/{moOperation}/pause` — Pause Work Step
+- `POST /api/v2/floor/steps/{moOperation}/resume` — Resume Work Step
+- `POST /api/v2/floor/steps/{moOperation}/start` — Start Work Step
+
 ### Freight
 - `GET /api/freight/connections/{id}/carriers` — List ShipEngine LTL Carrier Accounts
 - `POST /api/freight/connections/{id}/carriers` — Connect ShipEngine LTL Carrier Account
@@ -83,22 +95,18 @@ This release includes 90 additions, 81 changes.
 - `GET /api/freight/connections/{id}/carriers/requirements/{code}` — Get ShipEngine LTL Carrier Credential Requirements
 - `POST /api/freight/connections/{id}/carriers/sync` — Sync ShipEngine LTL Carrier Accounts
 - `PUT /api/freight/connections/{id}/carriers/{carrier}` — Update ShipEngine LTL Carrier Account
-- `PUT /api/freight/connections/{id}/carriers/{carrier}/credentials` — Update ShipEngine LTL Carrier Credentials
 - `GET /api/freight/invoices` — List Freight Invoices
 - `POST /api/freight/invoices` — Upload Freight Invoice
 - `GET /api/freight/invoices/summary` — Get Freight Invoice Status Counts
 - `DELETE /api/freight/invoices/{invoice}` — Delete Freight Invoice
 - `GET /api/freight/invoices/{invoice}` — Get Freight Invoice
-- `PUT /api/freight/invoices/{invoice}` — Update Freight Invoice
 - `POST /api/freight/invoices/{invoice}/confirm-not-duplicate` — Confirm Freight Invoice Is Not a Duplicate
 - `GET /api/freight/invoices/{invoice}/file` — Download Freight Invoice File
-- `PUT /api/freight/invoices/{invoice}/match` — Match Freight Invoice to Load
 - `POST /api/freight/invoices/{invoice}/rescan` — Read Freight Invoice Again
 - `POST /api/freight/invoices/{invoice}/variances/resolve` — Resolve Freight Invoice Differences
 - `GET /api/freight/shipments/{id}/documents/{document}` — Download Freight Load Document
 - `POST /api/freight/shipments/{id}/documents/{document}/audit` — Audit Freight Load Document as Invoice
 - `GET /api/freight/shipments/{id}/invoices` — List Freight Load Invoices
-- `PUT /api/freight/shipments/{id}/pro` — Set Freight Load PRO Number
 
 ### Linked Contacts
 - `GET /api/integration-instances/{integrationInstance}/customer-sync/links` — List Linked Contacts
@@ -121,12 +129,20 @@ This release includes 90 additions, 81 changes.
 - `POST /api/sales-orders/source/bulk` — Bulk Set Sales Order Source
 - `DELETE /api/sales-orders/{salesOrder}/source` — Reset Sales Order Source
 - `GET /api/sales-orders/{salesOrder}/source` — Get Sales Order Source
-- `PUT /api/sales-orders/{salesOrder}/source` — Set Sales Order Source
 
 ### Settings
 - `GET /api/customer-sync/fields` — List Customer Sync Fields
 - `GET /api/integration-instances/{integrationInstance}/customer-sync/settings` — Get Customer Sync Settings
-- `PUT /api/integration-instances/{integrationInstance}/customer-sync/settings` — Update Customer Sync Settings
+
+### Work Step Checks
+- `POST /api/v2/manufacturing-orders/{manufacturingOrder}/output-hold/release` — Release Output Hold
+- `GET /api/v2/mo-operations/{moOperation}/checks` — Get Work Step Checks
+- `POST /api/v2/mo-operations/{moOperation}/checks/{kind}` — Prepare Work Step Check
+- `GET /api/v2/work-step-checks/applicable` — List Applicable Work Step Checks
+- `GET /api/v2/work-step-checks/routing-steps` — Search Routing Steps
+- `POST /api/v2/work-step-checks/runs/{run}/recheck` — Recheck Work Step Check
+
+_…plus 8 more (see the API reference)._
 
 ## Changed
 
