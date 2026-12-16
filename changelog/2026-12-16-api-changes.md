@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 56 additions, 1 change.
+description: This release includes 60 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 56 additions, 1 change.
+This release includes 60 additions, 1 change.
 
 <!-- truncate -->
 
@@ -79,6 +79,12 @@ This release includes 56 additions, 1 change.
 - `GET /api/v2/labels/products/{productIds}` — Get Product Label Items
 - `POST /api/v2/labels/products/{productIds}/preview` — Preview Product Labels
 - `POST /api/v2/labels/products/{productIds}/print` — Print Product Labels
+
+### Sales Orders
+- `POST /api/sales-orders/source/bulk` — Bulk Set Sales Order Source
+- `DELETE /api/sales-orders/{salesOrder}/source` — Reset Sales Order Source
+- `GET /api/sales-orders/{salesOrder}/source` — Get Sales Order Source
+- `PUT /api/sales-orders/{salesOrder}/source` — Set Sales Order Source
 
 ## Changed
 
