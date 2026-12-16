@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 30 additions, 1 change.
+description: This release includes 34 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 30 additions, 1 change.
+This release includes 34 additions, 1 change.
 
 <!-- truncate -->
 
@@ -49,6 +49,12 @@ This release includes 30 additions, 1 change.
 - `POST /api/freight/shipments/{id}/documents/{document}/audit` — Audit Freight Load Document as Invoice
 - `GET /api/freight/shipments/{id}/invoices` — List Freight Load Invoices
 - `PUT /api/freight/shipments/{id}/pro` — Set Freight Load PRO Number
+
+### Products
+- `POST /api/v2/labels/bartender/products/{productIds}` — Send Product Labels to BarTender
+- `GET /api/v2/labels/products/{productIds}` — Get Product Label Items
+- `POST /api/v2/labels/products/{productIds}/preview` — Preview Product Labels
+- `POST /api/v2/labels/products/{productIds}/print` — Print Product Labels
 
 ## Changed
 
