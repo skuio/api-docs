@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 87 additions, 81 changes.
+description: This release includes 90 additions, 81 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 87 additions, 81 changes.
+This release includes 90 additions, 81 changes.
 
 <!-- truncate -->
 
@@ -111,6 +111,11 @@ This release includes 87 additions, 81 changes.
 - `GET /api/v2/labels/products/{productIds}` — Get Product Label Items
 - `POST /api/v2/labels/products/{productIds}/preview` — Preview Product Labels
 - `POST /api/v2/labels/products/{productIds}/print` — Print Product Labels
+
+### Reporting
+- `GET /api/reporting/sales-tax/layout` — Get Sales Tax Report Layout
+- `GET /api/reporting/sales-tax/vat-return` — Get VAT Return
+- `GET /api/reporting/sales-tax/vat-return/documents` — List VAT Return Box Documents
 
 ### Sales Orders
 - `POST /api/sales-orders/source/bulk` — Bulk Set Sales Order Source
