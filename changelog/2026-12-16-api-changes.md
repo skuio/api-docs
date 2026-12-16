@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 34 additions, 1 change.
+description: This release includes 56 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 34 additions, 1 change.
+This release includes 56 additions, 1 change.
 
 <!-- truncate -->
 
@@ -22,6 +22,30 @@ This release includes 34 additions, 1 change.
 - `GET /api/configurable-products/{id}/shipped-lines/{move}/lines` — List A Configured SKU Shipped-Line Change's Lines
 - `POST /api/configurable-products/{id}/shipped-lines/{move}/resume` — Resume A Configured SKU Shipped-Line Change
 - `POST /api/configurable-products/{id}/shipped-lines/{move}/undo` — Undo A Configured SKU Shipped-Line Change
+
+### CRM
+- `GET /api/v2/customers/{customer}/marketing-consent` — Get Customer Marketing Consent
+- `GET /api/v2/customers/{customer}/marketing-consent/history` — List Customer Marketing Consent History
+- `POST /api/v2/customers/{customer}/marketing-consent/reset-link` — Reset Customer Preference Link
+- `PUT /api/v2/customers/{customer}/marketing-consent/{channel}` — Update Customer Marketing Consent
+- `GET /api/v2/customers/{customer}/privacy-requests` — List Customer Privacy Requests
+- `POST /api/v2/marketing-consent/bulk` — Bulk Update Marketing Consent
+- `POST /api/v2/marketing-consent/by-identifier` — Record Marketing Consent by Email or Phone
+- `GET /api/v2/privacy-requests` — List Privacy Requests
+- `POST /api/v2/privacy-requests` — Create Privacy Request
+- `GET /api/v2/privacy-requests/{privacyRequest}` — Get Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/assign` — Assign Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/cancel` — Cancel Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/complete` — Complete Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/erase` — Erase Privacy Request Customer
+- `POST /api/v2/privacy-requests/{privacyRequest}/erasure-preview` — Preview Privacy Request Erasure
+- `POST /api/v2/privacy-requests/{privacyRequest}/export` — Generate Privacy Request Export
+- `GET /api/v2/privacy-requests/{privacyRequest}/export/download` — Download Privacy Request Export
+- `POST /api/v2/privacy-requests/{privacyRequest}/export/send` — Send Privacy Request Export
+- `POST /api/v2/privacy-requests/{privacyRequest}/extend` — Extend Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/link-customer` — Link Customer to Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/reject` — Reject Privacy Request
+- `POST /api/v2/privacy-requests/{privacyRequest}/verify` — Verify Privacy Request Identity
 
 ### Customers
 - `GET /api/communications/voice/outcomes` — List Call Outcomes
