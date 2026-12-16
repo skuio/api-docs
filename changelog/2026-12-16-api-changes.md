@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 30 additions.
+description: This release includes 30 additions, 1 change.
 authors: [product-team]
-tags: [added]
+tags: [added, changed]
 date: 2026-12-16
 ---
 
-This release includes 30 additions.
+This release includes 30 additions, 1 change.
 
 <!-- truncate -->
 
@@ -49,5 +49,12 @@ This release includes 30 additions.
 - `POST /api/freight/shipments/{id}/documents/{document}/audit` — Audit Freight Load Document as Invoice
 - `GET /api/freight/shipments/{id}/invoices` — List Freight Load Invoices
 - `PUT /api/freight/shipments/{id}/pro` — Set Freight Load PRO Number
+
+## Changed
+
+### Sales Orders
+- `POST /api/sales-orders/import` — Import Sales Orders
+  - new response code(s): `202`
+  - removed response code(s): `201`
 
 _Spec version 1.0.0 → 1.0.0._

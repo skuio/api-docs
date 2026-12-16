@@ -10111,7 +10111,9 @@ paths:
         \ `warehouse_transfer` or `inbound_shipment` (landed cost bill).\n- link_id\
         \ (required for a landed cost bill): ID of the linked purchase document. For\
         \ an expense bill it is the supplier and may be omitted (it defaults to `supplier_id`).\n\
-        - currency_id (optional, nullable): Currency ID. currency_rate (optional,\
+        - currency_id (optional, nullable): Currency ID. Leave it out (or send null)\
+        \ and the bill is in your account's base currency, whatever the supplier's\
+        \ currency; send it for a bill in another currency. currency_rate (optional,\
         \ nullable): Exchange rate.\n- payment_term_id (optional, nullable): an existing\
         \ payment term; sets the due date.\n- proration_strategy (optional, default\
         \ `category_default`): how a landed cost bill is split across the lines it\
@@ -15550,16 +15552,17 @@ paths:
         \ posting day; defaults to `invoice_date`.\n- `currency_id` (optional, integer,\
         \ nullable), `currency_rate` (optional, number > 0, nullable) - amounts are\
         \ converted to the tenant currency at this rate, else the currency's current\
-        \ rate.\n- `bill_id` (optional, integer, nullable) - a saved bill being previewed:\
-        \ its own stored rate and posting date are used unless the request changes\
-        \ them, so the preview shows what the bill posts rather than today's rate.\n\
-        - `lines` (required key, array, max 500):\n  - `lines.*.description` (optional,\
-        \ string, nullable)\n  - `lines.*.quantity` (optional, number, default 1)\n\
-        \  - `lines.*.amount` (optional, number, default 0) - unit amount.\n  - `lines.*.nominal_code_id`\
-        \ (optional, integer, nullable)\n  - `lines.*.tax_rate_id` (optional, integer,\
-        \ nullable)\n  - `lines.*.cost_category_id` (optional, integer, nullable)\n\
-        \nResponse fields:\n- `kind` - `expense` or `landed_cost`.\n- `lines[]` -\
-        \ journal lines in the tenant currency, grouped by account: `account_id`,\
+        \ rate. With no `currency_id` (and no `bill_id`), the bill is treated as being\
+        \ in the tenant currency.\n- `bill_id` (optional, integer, nullable) - a saved\
+        \ bill being previewed: its own stored rate and posting date are used unless\
+        \ the request changes them, so the preview shows what the bill posts rather\
+        \ than today's rate.\n- `lines` (required key, array, max 500):\n  - `lines.*.description`\
+        \ (optional, string, nullable)\n  - `lines.*.quantity` (optional, number,\
+        \ default 1)\n  - `lines.*.amount` (optional, number, default 0) - unit amount.\n\
+        \  - `lines.*.nominal_code_id` (optional, integer, nullable)\n  - `lines.*.tax_rate_id`\
+        \ (optional, integer, nullable)\n  - `lines.*.cost_category_id` (optional,\
+        \ integer, nullable)\n\nResponse fields:\n- `kind` - `expense` or `landed_cost`.\n\
+        - `lines[]` - journal lines in the tenant currency, grouped by account: `account_id`,\
         \ `account_label`, `debit`, `credit`, `document_debit`, `document_credit`\
         \ (the same amounts in the bill's own currency), `needs_account`. Each line\
         \ debits its own account, else its cost category's default account; a landed\
@@ -1357404,8 +1357407,12 @@ paths:
         come from an import are never changed.
 
 
-        Returns 201 when anything was newly created, 200 when the import only updated
-        existing records.
+        The import runs in the background: returns 202 Accepted with `data.tracked_job_log_id`
+        and `data.total` (the user is notified when it finishes), or 409 Conflict
+        when this user already has an import running. At most 50,000 sales orders
+        per request. Per-order results (created, updated, skipped) are on the tracked
+        job''s results. A finished import cannot be retried; validate and import the
+        file again.
 
 
         Authentication: Requires Bearer token. Scope: orders (read/write).
@@ -1357486,8 +1357493,8 @@ paths:
                     unit_price: 19.99
       parameters: []
       responses:
-        '201':
-          description: Created
+        '202':
+          description: Accepted
           headers:
             Content-Type:
               schema:
@@ -1357498,38 +1357505,21 @@ paths:
               schema:
                 type: object
                 properties:
-                  created:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        id:
-                          type: integer
-                        sales_order_number:
-                          type: string
-                  updated:
-                    type: array
-                  failed:
-                    type: array
-                  summary:
+                  data:
                     type: object
                     properties:
-                      created_count:
+                      tracked_job_log_id:
                         type: integer
-                      updated_count:
+                      total:
                         type: integer
-                      failed_count:
-                        type: integer
+                  message:
+                    type: string
                 example:
-                  created:
-                  - id: 186500
-                    sales_order_number: SO-001
-                  updated: []
-                  failed: []
-                  summary:
-                    created_count: 1
-                    updated_count: 0
-                    failed_count: 0
+                  data:
+                    tracked_job_log_id: 4821
+                    total: 1
+                  message: Import started for 1 sales order — track progress in the
+                    job tray; you will be notified when it finishes.
         '422':
           description: Unprocessable Entity
           headers:
@@ -1938148,10 +1938138,10 @@ paths:
         - `refund_method` — One of: applied_to_bill, cash_refund, retained_credit.
 
         - `currency_id` OR `currency_code` — Pick the credit''s currency. If omitted,
-        defaults are resolved in this order: (1) the currency of the first purchase
-        order the lines reference, (2) the supplier''s default pricing tier currency,
-        (3) the tenant default currency. Every purchase order the lines reference
-        must share the credit''s currency.
+        the credit takes the currency of the first purchase order the lines reference,
+        else your account''s base currency (the supplier''s own currency is not used:
+        send `currency_id` or `currency_code` for a credit in another currency). Every
+        purchase order the lines reference must share the credit''s currency.
 
         - `tax_rate_id` — Default tax rate for lines.
 
