@@ -47458,8 +47458,9 @@ paths:
       summary: Get Tax Treatment
       description: 'Read the connection''s tax treatment: the active mode, the organisation''s
         country (captured from the provider and cached), the mode that country implies
-        as a default, how many tax rates still lack a provider tax-code mapping, and
-        the provider''s available tax codes.
+        as a default, how many tax rates still lack a provider tax-code mapping, the
+        provider''s available tax codes, and (QuickBooks only) the tax code that lines
+        without tax declare.
 
 
         :::info[Required scope: `accounting:read`]
@@ -47489,7 +47490,20 @@ paths:
 
 
         Returns 404 when the connection id does not name the configured accounting
-        connection.'
+        connection.
+
+
+        **Untaxed lines (QuickBooks):** QuickBooks outside the US needs a tax code
+        on every line. In `provider_computed` mode a line with no tax (an after-tax
+        discount, an untaxed product or fee) declares `untaxed_tax_code` when one
+        is chosen, else `untaxed_tax_code_default`, the company''s own Out of Scope
+        code. Both are `null` for Xero, and `untaxed_tax_code_default` is `null` for
+        a company without an Out of Scope code (US), whose untaxed lines carry no
+        tax code. `untaxed_tax_codes` lists the codes that may be chosen: the company''s
+        active codes that charge no tax (an empty list for Xero). A company outside
+        the US with neither a chosen code nor an Out of Scope code cannot sync a document
+        with an untaxed line: the sync stops with an error asking for the code to
+        be chosen here.'
       parameters:
       - name: connectionId
         in: path
@@ -47552,6 +47566,14 @@ paths:
                                   type: string
                                 rate:
                                   type: integer
+                          untaxed_tax_code:
+                            type: string
+                            nullable: true
+                          untaxed_tax_codes:
+                            type: array
+                          untaxed_tax_code_default:
+                            type: string
+                            nullable: true
                 example:
                   data:
                     tax_treatment:
@@ -47583,6 +47605,9 @@ paths:
                       - code: INPUT
                         name: GST on Expenses
                         rate: 10
+                      untaxed_tax_code: null
+                      untaxed_tax_codes: []
+                      untaxed_tax_code_default: null
         '404':
           description: Not Found
           headers:
@@ -47626,6 +47651,12 @@ paths:
 
         - `mode` (string, required) — `provider_computed` or `posted_as_line`.
 
+        - `untaxed_tax_code` (string, optional, nullable, QuickBooks only) — the QuickBooks
+        tax code id that lines without tax declare in `provider_computed` mode. Must
+        be an active tax code of the connected company that charges no tax, one of
+        `untaxed_tax_codes`. `null` goes back to the company''s Out of Scope code;
+        omit the field to keep the current choice.
+
 
         Forward-only: changing the mode never re-pushes documents that already synced
         — it only affects how the next document is built. In `provider_computed` mode,
@@ -47635,7 +47666,8 @@ paths:
 
         Returns the refreshed tax-treatment state. Returns 404 when the connection
         id does not name the configured accounting connection; 422 when the mode is
-        not a known option.'
+        not a known option, or when `untaxed_tax_code` is not an active code of the
+        company or is a code that charges tax.'
       requestBody:
         content:
           application/json:
@@ -47644,8 +47676,11 @@ paths:
               properties:
                 mode:
                   type: string
+                untaxed_tax_code:
+                  type: string
               example:
                 mode: provider_computed
+                untaxed_tax_code: '6'
       parameters:
       - name: connectionId
         in: path
@@ -47665,83 +47700,94 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 200 OK — mode saved
+                  value:
+                    data:
                       tax_treatment:
-                        type: object
-                        properties:
-                          connection_id:
-                            type: integer
-                          provider:
-                            type: string
-                          mode:
-                            type: string
-                          region_default:
-                            type: string
-                          country_code:
-                            type: string
-                          is_filing_region:
-                            type: boolean
-                          unmapped_tax_rate_count:
-                            type: integer
-                          modes:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                value:
-                                  type: string
-                                label:
-                                  type: string
-                                description:
-                                  type: string
-                          provider_tax_codes:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                code:
-                                  type: string
-                                name:
-                                  type: string
-                                rate:
-                                  type: integer
-                  message:
-                    type: string
-                example:
-                  data:
-                    tax_treatment:
-                      connection_id: 12
-                      provider: xero
-                      mode: posted_as_line
-                      region_default: provider_computed
-                      country_code: AU
-                      is_filing_region: true
-                      unmapped_tax_rate_count: 2
-                      modes:
-                      - value: provider_computed
-                        label: Provider calculates tax
-                        description: Each document line declares its mapped tax rate
-                          and your accounting provider computes the tax. Required
-                          for BAS/GST/VAT filing regions.
-                      - value: posted_as_line
-                        label: Post tax as a ledger line
-                        description: Documents are pushed without tax codes and the
-                          tax posts as a ledger line to your mapped Sales Tax account.
-                          Standard for US organisations.
-                      provider_tax_codes:
-                      - code: OUTPUT
-                        name: GST on Income
-                        rate: 10
-                      - code: EXEMPTOUTPUT
-                        name: GST Free Income
-                        rate: 0
-                      - code: INPUT
-                        name: GST on Expenses
-                        rate: 10
-                  message: Tax treatment saved.
+                        connection_id: 12
+                        provider: xero
+                        mode: posted_as_line
+                        region_default: provider_computed
+                        country_code: AU
+                        is_filing_region: true
+                        unmapped_tax_rate_count: 2
+                        modes:
+                        - value: provider_computed
+                          label: Provider calculates tax
+                          description: Each document line declares its mapped tax
+                            rate and your accounting provider computes the tax. Required
+                            for BAS/GST/VAT filing regions.
+                        - value: posted_as_line
+                          label: Post tax as a ledger line
+                          description: Documents are pushed without tax codes and
+                            the tax posts as a ledger line to your mapped Sales Tax
+                            account. Standard for US organisations.
+                        provider_tax_codes:
+                        - code: OUTPUT
+                          name: GST on Income
+                          rate: 10
+                        - code: EXEMPTOUTPUT
+                          name: GST Free Income
+                          rate: 0
+                        - code: INPUT
+                          name: GST on Expenses
+                          rate: 10
+                        untaxed_tax_code: null
+                        untaxed_tax_codes: []
+                        untaxed_tax_code_default: null
+                    message: Tax treatment saved.
+                example-1:
+                  summary: 200 OK — QuickBooks untaxed-line code saved
+                  value:
+                    data:
+                      tax_treatment:
+                        connection_id: 12
+                        provider: qbo
+                        mode: provider_computed
+                        region_default: provider_computed
+                        country_code: CA
+                        is_filing_region: true
+                        unmapped_tax_rate_count: 0
+                        modes:
+                        - value: provider_computed
+                          label: Provider calculates tax
+                          description: Each document line declares its mapped tax
+                            rate and your accounting provider computes the tax. Required
+                            for BAS/GST/VAT filing regions.
+                        - value: posted_as_line
+                          label: Post tax as a ledger line
+                          description: Documents are pushed without tax codes and
+                            the tax posts as a ledger line to your mapped Sales Tax
+                            account. Standard for US organisations.
+                        provider_tax_codes:
+                        - code: '2'
+                          name: Exempt
+                          rate: null
+                          id: null
+                        - code: '5'
+                          name: HST ON
+                          rate: null
+                          id: null
+                        - code: '6'
+                          name: Out of Scope
+                          rate: null
+                          id: null
+                        - code: '3'
+                          name: Zero-rated
+                          rate: null
+                          id: null
+                        untaxed_tax_code: '6'
+                        untaxed_tax_codes:
+                        - code: '2'
+                          name: Exempt
+                        - code: '6'
+                          name: Out of Scope
+                        - code: '3'
+                          name: Zero-rated
+                        untaxed_tax_code_default: '6'
+                    message: Tax treatment saved.
         '422':
           description: Unprocessable Entity
           headers:
@@ -47753,21 +47799,31 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Unprocessable Entity — unknown mode
+                  value:
+                    message: The selected mode is invalid.
+                    errors:
                       mode:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: The selected mode is invalid.
-                  errors:
-                    mode:
-                    - The selected mode is invalid.
+                      - The selected mode is invalid.
+                example-1:
+                  summary: 422 Unprocessable Entity — untaxed-line code is not an
+                    active QuickBooks code
+                  value:
+                    message: Choose an active QuickBooks tax code for untaxed lines.
+                    errors:
+                      untaxed_tax_code:
+                      - Choose an active QuickBooks tax code for untaxed lines.
+                example-2:
+                  summary: 422 Unprocessable Entity — untaxed-line code charges tax
+                  value:
+                    message: That QuickBooks tax code charges tax. Choose a code without
+                      tax, such as Out of Scope or Exempt, for untaxed lines.
+                    errors:
+                      untaxed_tax_code:
+                      - That QuickBooks tax code charges tax. Choose a code without
+                        tax, such as Out of Scope or Exempt, for untaxed lines.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1364464,9 +1364520,9 @@ paths:
       - Sales Orders
       summary: Get Sales Order Promotions
       description: 'The order''s promotions: what is applied (with any gift lines
-        and the gifts staff can swap to), near misses ("Add $22.00 more for …", with
-        `progress` from 0 to 1), promotions that are not applied and why, the codes
-        on the order, and whether promotions are locked.
+        and the gifts staff can swap to), near misses ("Add $22.00 more after discounts
+        for …", with `progress` from 0 to 1), promotions that are not applied and
+        why, the codes on the order, and whether promotions are locked.
 
 
         :::info[Required scope: `orders:read`]
@@ -1364529,6 +1364585,8 @@ paths:
                             reward_type:
                               type: string
                             discount_amount:
+                              type: integer
+                            goods_discount:
                               type: integer
                             gift_cost_amount:
                               type: integer
@@ -1364593,6 +1364651,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1364602,6 +1364661,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1364624,7 +1364684,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1364732,6 +1364793,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1364795,6 +1364858,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1364804,6 +1364868,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1364826,7 +1364891,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1364943,6 +1365009,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1365006,6 +1365074,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1365015,6 +1365084,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1365037,7 +1365107,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1365168,6 +1365239,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1365231,6 +1365304,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1365240,6 +1365314,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1365262,7 +1365337,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1365386,6 +1365462,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1365449,6 +1365527,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1365458,6 +1365537,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1365480,7 +1365560,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1365571,6 +1365652,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1365634,6 +1365717,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1365643,6 +1365727,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1365665,7 +1365750,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1365801,6 +1365887,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1365864,6 +1365952,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1365873,6 +1365962,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1365895,7 +1365985,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1469691,6 +1469782,8 @@ paths:
                               type: string
                             discount_amount:
                               type: integer
+                            goods_discount:
+                              type: integer
                             gift_cost_amount:
                               type: integer
                             gift_lines:
@@ -1469764,6 +1469857,7 @@ paths:
                       code: null
                       reward_type: buy_x_get_y
                       discount_amount: 18
+                      goods_discount: 18
                       gift_cost_amount: 0
                       gift_lines: []
                       gift_options: []
@@ -1469773,6 +1469867,7 @@ paths:
                       code: WINTER
                       reward_type: free_gift
                       discount_amount: 12
+                      goods_discount: 0
                       gift_cost_amount: 4.2
                       gift_lines:
                       - product_id: 880
@@ -1469795,7 +1469890,8 @@ paths:
                     near_misses:
                     - promotion_id: 15
                       name: Free shipping over $150
-                      message: Add $22.00 more for Free shipping over $150
+                      message: Add $22.00 more after discounts for Free shipping over
+                        $150
                       progress: 0.85
                     not_applied:
                     - promotion_id: 16
@@ -1709614,8 +1709710,8 @@ paths:
       - Cart
       summary: Preview Cart Promotions
       description: 'The promotions on the active account''s cart: what applies, how
-        close the cart is to the next promotion ("Add $100.00 more for …", `progress`
-        0 to 1), the codes in use and why any code can''t be used.
+        close the cart is to the next promotion ("Add $100.00 more after discounts
+        for …", `progress` 0 to 1), the codes in use and why any code can''t be used.
 
 
         :::info[Buyer portal token]
@@ -1709637,7 +1709733,14 @@ paths:
         prices or promotions change before checkout.
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        `total_discount` counts every applied promotion, a free gift''s value included.
+        `goods_discount` is what comes off the cart''s own lines, and `added_items_total`
+        is what added gift lines cost the buyer (0 for a free gift), so the order''s
+        goods total is the cart subtotal − `goods_discount` + `added_items_total`.
+        Each applied entry carries its own `goods_discount`.'
       requestBody:
         content:
           application/json:
@@ -1709684,6 +1709787,8 @@ paths:
                               type: string
                             discount_amount:
                               type: number
+                            goods_discount:
+                              type: number
                             gift_lines:
                               type: array
                             gift_options:
@@ -1709710,6 +1709815,10 @@ paths:
                           type: string
                       total_discount:
                         type: number
+                      goods_discount:
+                        type: number
+                      added_items_total:
+                        type: integer
                       code_errors:
                         type: object
                         properties:
@@ -1709723,17 +1709832,21 @@ paths:
                       code: DEALER10
                       reward_type: percentage_off
                       discount_amount: 24.5
+                      goods_discount: 24.5
                       gift_lines: []
                       gift_options: []
                       note: null
                     near_misses:
                     - promotion_id: 22
                       name: Spend $500, save $40
-                      message: Add $255.00 more for Spend $500, save $40
+                      message: Add $255.00 more after discounts for Spend $500, save
+                        $40
                       progress: 0.49
                     codes:
                     - DEALER10
                     total_discount: 24.5
+                    goods_discount: 24.5
+                    added_items_total: 0
                     code_errors:
                       SPRING: Code SPRING expired on 1 Dec 2026.
         '422':
@@ -1714890,12 +1715003,24 @@ paths:
         \ in stock than requested, and no backorder), `out_of_stock`, or `unpriced`.\n\
         \n:::info[Buyer portal token]\nCalled by a B2B portal buyer with the bearer\
         \ token `POST /api/portal/auth/login` returns (or the buyer's feed key) —\
-        \ not with a staff Personal Access Token.\n:::\n\nEvery checkout is checked\
-        \ against the account's credit, on the order's full total (goods, shipping\
-        \ and estimated tax, exactly as Estimate Checkout shows it in `credit`). An\
-        \ account on credit hold gets 422 `credit_hold`. For an order that would take\
-        \ the account past its credit limit, the merchant's policy decides:\n- `block`:\
-        \ 422 `exceeds_credit_limit`. `context` carries `credit_limit`, `available_credit`,\
+        \ not with a staff Personal Access Token.\n:::\n\nThe order is priced once,\
+        \ the way Estimate Checkout prices it: the order this checkout creates, with\
+        \ its account discounts, promotions and codes (for its ship-to, store and\
+        \ every line, at the moment it is placed), shipping and tax. Send `expected_total`,\
+        \ the total you showed the buyer: an order that would come to more (a promotion\
+        \ ran out, a code was used up) is refused with 409 `total_changed` carrying\
+        \ the new `total`, and nothing is placed or charged; place it again with the\
+        \ new `expected_total` once the buyer confirms. A lower total is placed without\
+        \ asking. `expected_total` is not checked on a dropship order, which is priced\
+        \ by the account's dropship profile. Credit is decided on the order as created.\
+        \ An order whose promotions bring it to nothing is placed without a card,\
+        \ even when the account must pay by card; if it stops being free as it is\
+        \ created, 422 `card_required` and nothing is placed.\n\nEvery checkout is\
+        \ checked against the account's credit, on the order's full total (goods,\
+        \ shipping and estimated tax, exactly as Estimate Checkout shows it in `credit`).\
+        \ An account on credit hold gets 422 `credit_hold`. For an order that would\
+        \ take the account past its credit limit, the merchant's policy decides:\n\
+        - `block`: 422 `exceeds_credit_limit`. `context` carries `credit_limit`, `available_credit`,\
         \ `exposure` (what the account already owes: open invoices, shipped orders\
         \ not yet invoiced and on-account charges, less unapplied credits), `open_invoice_balance`\
         \ (the open-invoice part of `exposure`), `open_order_value` (open orders not\
@@ -1715056,6 +1715181,8 @@ paths:
                   type: string
                 expected_shipping_amount:
                   type: integer
+                expected_total:
+                  type: number
                 payment:
                   type: object
                   properties:
@@ -1715075,6 +1715202,7 @@ paths:
                 note: Leave at dock B
                 payment_method: on_account
                 expected_shipping_amount: 24
+                expected_total: 139.5
                 payment:
                   kind: saved_card
                   customer_payment_method_id: 31
@@ -1715202,31 +1715330,29 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  reason:
-                    type: string
-                  shipping_amount:
-                    type: integer
-                  context:
-                    type: object
-                    properties:
-                      shipping_amount:
-                        type: integer
-                      shipping_label:
-                        type: string
-                      currency_code:
-                        type: string
-                example:
-                  error: The shipping price changed since you last saw it. Please
-                    confirm the new price to place your order.
-                  reason: shipping_changed
-                  shipping_amount: 27
-                  context:
+              examples:
+                example-0:
+                  summary: 409 Shipping Price Changed
+                  value:
+                    error: The shipping price changed since you last saw it. Please
+                      confirm the new price to place your order.
+                    reason: shipping_changed
                     shipping_amount: 27
-                    shipping_label: Estimated
-                    currency_code: USD
+                    context:
+                      shipping_amount: 27
+                      shipping_label: Estimated
+                      currency_code: USD
+                example-1:
+                  summary: 409 Order Total Changed
+                  value:
+                    error: Your order total changed since you last saw it. Please
+                      check the new total and place the order again.
+                    reason: total_changed
+                    total: 100
+                    context:
+                      total: 100
+                      expected_total: 90
+                      currency_code: USD
         '422':
           description: Unprocessable Entity
           headers:
@@ -1715546,7 +1715672,23 @@ paths:
         Tablets 15ct can''t be shipped to Texas." When the address lacks the state
         or postal code a restriction needs, the message asks the buyer to add it.
         Empty when every item can ship there. Submit Checkout refuses such a cart
-        with 422 `ship_to_restricted`.'
+        with 422 `ship_to_restricted`.
+
+
+        Promotions: `promotions` lists the cart''s applied promotions exactly as the
+        cart''s promotions preview shows them (`promotion_id`, `name`, `code`, `reward_type`,
+        `discount_amount`, free `gift_lines`); `promotion_discount` is what they take
+        off the goods (each entry''s `goods_discount`: a free gift is listed but its
+        value is not taken off, and a shipping discount is not counted). It comes
+        off the goods before shipping and tax, so `total_estimate`, `credit` and `card_hold`
+        are already net of them and match the order checkout places. A dropship estimate
+        carries no promotions (`[]`, `0`).
+
+
+        The estimate prices the cart as the order checkout would create for that ship-to
+        and shipping method: account discounts, every promotion and code that order
+        earns, free shipping, and tax on the goods after discounts and on shipping.
+        Show its `total_estimate` and send it back as `expected_total` on Submit Checkout.'
       requestBody:
         content:
           application/json:
@@ -1715623,6 +1715765,8 @@ paths:
                       buffer_percent: 15
                       buffer_cap: 250
                     ship_restrictions: []
+                    promotions: []
+                    promotion_discount: 0
                 example-1:
                   summary: 200 OK — Dropship Order
                   value:
@@ -1715658,6 +1715802,8 @@ paths:
                       action: block
                     card_hold: null
                     ship_restrictions: []
+                    promotions: []
+                    promotion_discount: 0
                 example-2:
                   summary: 200 OK — Live Tax Calculated
                   value:
@@ -1715694,6 +1715840,8 @@ paths:
                       buffer_percent: 15
                       buffer_cap: 250
                     ship_restrictions: []
+                    promotions: []
+                    promotion_discount: 0
                 example-3:
                   summary: 200 OK — Tax Address Invalid
                   value:
@@ -1715731,6 +1715879,8 @@ paths:
                       buffer_percent: 15
                       buffer_cap: 250
                     ship_restrictions: []
+                    promotions: []
+                    promotion_discount: 0
                 example-4:
                   summary: 200 OK — Over Credit Limit
                   value:
@@ -1715776,6 +1715926,8 @@ paths:
                       buffer_percent: 15
                       buffer_cap: 250
                     ship_restrictions: []
+                    promotions: []
+                    promotion_discount: 0
                 example-5:
                   summary: 200 OK — Ship-to Restricted Item
                   value:
@@ -1715826,6 +1715978,89 @@ paths:
                       name: Verdant Leaf Botanical Tablets 15ct
                       message: Verdant Leaf Botanical Tablets 15ct can't be shipped
                         to Texas.
+                    promotions: []
+                    promotion_discount: 0
+                example-6:
+                  summary: 200 OK — With Promotions
+                  value:
+                    subtotal: 258
+                    tax_estimate: 13.77
+                    shipping_estimate: 24
+                    total_estimate: 221.37
+                    currency_code: USD
+                    is_estimate: true
+                    min_order_value:
+                      value: 250
+                      remaining: 0
+                      met: true
+                      first_order: false
+                    tax_note: Nevada sales tax (Clark County Tax + Nevada State Tax).
+                    tax_status: taxable
+                    dropship: null
+                    shipping_label: Estimated
+                    shipping_mode: live_rate
+                    shipping_is_estimate: true
+                    free_shipping:
+                      threshold: 1000
+                      remaining: 742
+                      met: false
+                      account_free: false
+                    credit:
+                      applies: true
+                      credit_limit: 25000
+                      exposure: 3120
+                      pending_orders: 688
+                      available: 21192
+                      order_total: 221.37
+                      after_order: 20970.63
+                      outcome: ok
+                      currency_code: USD
+                      action: block
+                    card_hold:
+                      applies: false
+                      estimate: 221.37
+                      buffer: 0
+                      amount: 221.37
+                      currency_code: USD
+                      buffer_percent: 15
+                      buffer_cap: 250
+                    ship_restrictions: []
+                    promotions:
+                    - promotion_id: 4
+                      name: Buy 2 get 1 free
+                      code: null
+                      reward_type: buy_x_get_y
+                      discount_amount: 54
+                      goods_discount: 54
+                      gift_lines: []
+                      gift_options: []
+                      note: null
+                    - promotion_id: 7
+                      name: Spring trade
+                      code: SPRING-TRADE
+                      reward_type: percentage_off
+                      discount_amount: 20.4
+                      goods_discount: 20.4
+                      gift_lines: []
+                      gift_options: []
+                      note: null
+                    - promotion_id: 9
+                      name: Free tote over $150
+                      code: null
+                      reward_type: free_gift
+                      discount_amount: 0
+                      goods_discount: 0
+                      gift_lines:
+                      - product_id: 31
+                        sku: TOTE-CANVAS
+                        name: Canvas Tote
+                        quantity: 1
+                        unit_price: 0
+                        skipped: false
+                        skipped_reason: null
+                      gift_options: []
+                      note: null
+                    promotion_discount: 74.4
         '429': *id001
         '401': *id002
         '403': *id005
