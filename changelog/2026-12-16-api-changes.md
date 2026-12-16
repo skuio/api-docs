@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-16
-description: This release includes 8 additions.
+description: This release includes 30 additions.
 authors: [product-team]
 tags: [added]
 date: 2026-12-16
 ---
 
-This release includes 8 additions.
+This release includes 30 additions.
 
 <!-- truncate -->
 
@@ -25,5 +25,29 @@ This release includes 8 additions.
 
 ### Customers
 - `GET /api/communications/voice/outcomes` — List Call Outcomes
+
+### Freight
+- `GET /api/freight/connections/{id}/carriers` — List ShipEngine LTL Carrier Accounts
+- `POST /api/freight/connections/{id}/carriers` — Connect ShipEngine LTL Carrier Account
+- `GET /api/freight/connections/{id}/carriers/available` — List Available ShipEngine LTL Carriers
+- `GET /api/freight/connections/{id}/carriers/requirements/{code}` — Get ShipEngine LTL Carrier Credential Requirements
+- `POST /api/freight/connections/{id}/carriers/sync` — Sync ShipEngine LTL Carrier Accounts
+- `PUT /api/freight/connections/{id}/carriers/{carrier}` — Update ShipEngine LTL Carrier Account
+- `PUT /api/freight/connections/{id}/carriers/{carrier}/credentials` — Update ShipEngine LTL Carrier Credentials
+- `GET /api/freight/invoices` — List Freight Invoices
+- `POST /api/freight/invoices` — Upload Freight Invoice
+- `GET /api/freight/invoices/summary` — Get Freight Invoice Status Counts
+- `DELETE /api/freight/invoices/{invoice}` — Delete Freight Invoice
+- `GET /api/freight/invoices/{invoice}` — Get Freight Invoice
+- `PUT /api/freight/invoices/{invoice}` — Update Freight Invoice
+- `POST /api/freight/invoices/{invoice}/confirm-not-duplicate` — Confirm Freight Invoice Is Not a Duplicate
+- `GET /api/freight/invoices/{invoice}/file` — Download Freight Invoice File
+- `PUT /api/freight/invoices/{invoice}/match` — Match Freight Invoice to Load
+- `POST /api/freight/invoices/{invoice}/rescan` — Read Freight Invoice Again
+- `POST /api/freight/invoices/{invoice}/variances/resolve` — Resolve Freight Invoice Differences
+- `GET /api/freight/shipments/{id}/documents/{document}` — Download Freight Load Document
+- `POST /api/freight/shipments/{id}/documents/{document}/audit` — Audit Freight Load Document as Invoice
+- `GET /api/freight/shipments/{id}/invoices` — List Freight Load Invoices
+- `PUT /api/freight/shipments/{id}/pro` — Set Freight Load PRO Number
 
 _Spec version 1.0.0 → 1.0.0._
