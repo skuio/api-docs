@@ -1382870,19 +1382870,20 @@ paths:
         \ required, >= 0, < 100000): Quantity to fulfill; cannot exceed the line's\
         \ remaining-to-fulfill quantity (already-shipped and in-flight quantities\
         \ are subtracted). Takes up to 6 decimals, such as 2.5 yards, and ships exactly\
-        \ that quantity. A part quantity needs fulfillment_type `manual` or a pickup\
-        \ that is already collected: shipping providers, Amazon FBA and a pickup waiting\
-        \ for collection take whole units and return 422 with code `ProviderWholeUnits`.\
-        \ Serial-tracked products always ship in whole units (422 with code `SerialTrackedWholeUnits`).\n\
-        \  - fulfillment_lines.*.metadata.fba_seller_sku (string, optional): Amazon\
-        \ seller SKU override for FBA fulfillments.\n  - fulfillment_lines.*.lot_allocation\
-        \ (array, optional): Per-line lot override for lot-tracked products. When\
-        \ omitted, lots are consumed first-expired-first-out. Entries must reconcile\
-        \ to the line quantity and reference active lots of the line's product and\
-        \ warehouse.\n    - fulfillment_lines.*.lot_allocation.*.fifo_layer_id (integer,\
-        \ required with lot_allocation): Inventory lot/layer to consume from.\n  \
-        \  - fulfillment_lines.*.lot_allocation.*.quantity (number, required with\
-        \ lot_allocation, > 0): Quantity to take from that lot.\n  - fulfillment_lines.*.pick_allocations\
+        \ that quantity. A part quantity is accepted for fulfillment_type `manual`,\
+        \ a customer pickup, and providers that accept decimals (Shipfusion, ShipPro\
+        \ / Odoo 3PL). Every other shipping provider, Amazon FBA and Walmart WFS take\
+        \ whole units and return 422 with code `ProviderWholeUnits`, whose message\
+        \ names the provider. Serial-tracked products always ship in whole units (422\
+        \ with code `SerialTrackedWholeUnits`).\n  - fulfillment_lines.*.metadata.fba_seller_sku\
+        \ (string, optional): Amazon seller SKU override for FBA fulfillments.\n \
+        \ - fulfillment_lines.*.lot_allocation (array, optional): Per-line lot override\
+        \ for lot-tracked products. When omitted, lots are consumed first-expired-first-out.\
+        \ Entries must reconcile to the line quantity and reference active lots of\
+        \ the line's product and warehouse.\n    - fulfillment_lines.*.lot_allocation.*.fifo_layer_id\
+        \ (integer, required with lot_allocation): Inventory lot/layer to consume\
+        \ from.\n    - fulfillment_lines.*.lot_allocation.*.quantity (number, required\
+        \ with lot_allocation, > 0): Quantity to take from that lot.\n  - fulfillment_lines.*.pick_allocations\
         \ (array, optional): The bins the line's units were picked from. The quantities\
         \ must sum to the line's quantity.\n    - fulfillment_lines.*.pick_allocations.*.warehouse_location_id\
         \ (integer, required with pick_allocations): A bin (warehouse location). It\
@@ -1383537,15 +1383538,17 @@ paths:
         \  - items.*.sales_order_line_id (integer, required): Sales order line; must\
         \ belong to the order and the given warehouse.\n  - items.*.quantity (number,\
         \ required, > 0, < 100000): Quantity to mark; cannot exceed the line's unfulfilled\
-        \ quantity.\n\nBehavior:\n- Returns the ID of the pickup-staged fulfillment\
-        \ order in `fulfillment_order_id`.\n- Items with a zero quantity are ignored;\
-        \ if no item has a positive quantity the request fails with 400.\n\nPath parameters:\n\
-        - salesOrder (required): Sales order ID.\n\n**Requires permission:** `sales_orders.fulfill`\n\
-        \n**409 Conflict** — the fulfillment order can't be staged for pickup because\
-        \ it may still have a live delivery at a shipping provider from an earlier\
-        \ submission that was never confirmed or cancelled (for example a timed-out\
-        \ registration). Cancel the fulfillment order first, which recalls that delivery,\
-        \ then retry."
+        \ quantity. Part quantities such as 2.5 are accepted (the customer collects\
+        \ exactly that much), except for a serial-tracked product, which is collected\
+        \ in whole units (422).\n\nBehavior:\n- Returns the ID of the pickup-staged\
+        \ fulfillment order in `fulfillment_order_id`.\n- Items with a zero quantity\
+        \ are ignored; if no item has a positive quantity the request fails with 400.\n\
+        \nPath parameters:\n- salesOrder (required): Sales order ID.\n\n**Requires\
+        \ permission:** `sales_orders.fulfill`\n\n**409 Conflict** — the fulfillment\
+        \ order can't be staged for pickup because it may still have a live delivery\
+        \ at a shipping provider from an earlier submission that was never confirmed\
+        \ or cancelled (for example a timed-out registration). Cancel the fulfillment\
+        \ order first, which recalls that delivery, then retry."
       requestBody:
         content:
           application/json:
@@ -1410362,8 +1410365,9 @@ paths:
         - `slices[].warehouse_id` (required, integer, must exist) — destination warehouse
         for this slice.
 
-        - `slices[].quantity` (required, integer, min 1) — units to fulfil from that
-        warehouse.
+        - `slices[].quantity` (required, number, greater than 0) — units to fulfil
+        from that warehouse. A part quantity such as 2.5 is accepted (moving all of
+        a 2.5 yd line); a part quantity of a serial-tracked product returns 422.
 
 
         The slice total must not exceed the line''s unfulfilled quantity (**422**
@@ -1659208,8 +1659212,13 @@ paths:
 
         - `lines.*.sales_order_line_id` (required, integer, must exist) — SOL ID.
 
-        - `lines.*.quantity` (required, integer, min 1) — units to budget for this
-        SOL from this warehouse.
+        - `lines.*.quantity` (required, number, greater than 0) — units to budget
+        for this SOL from this warehouse. A part quantity such as 2.5 is kept exactly
+        when the FO is a customer pickup or its warehouse ships through a provider
+        that accepts decimals (Shipfusion, ShipPro / Odoo 3PL); any other destination
+        takes whole units only, so a part quantity there returns 422 naming the provider
+        (e.g. `ShipStation only takes whole units`). A part quantity of a serial-tracked
+        product always returns 422.
 
         - `external_id` (nullable, string, max 128) — external provider''s FO/shipment
         ID once submitted.
@@ -1661317,12 +1661326,14 @@ paths:
         \ so no allocation moves on a split.\n\n**Request body**\n- `lines` (required,\
         \ array, min 1): the quantities to carve into the new FO.\n  - `lines[].sales_order_line_id`\
         \ (required, integer, exists) — a SOL present on this FO.\n  - `lines[].quantity`\
-        \ (required, integer, min 1) — must not exceed the FOL's `remaining_quantity`,\
+        \ (required, number, greater than 0; part quantities such as 1.5 are accepted\
+        \ where the FO's destination takes them) — must not exceed the FOL's `remaining_quantity`,\
         \ and must not carve the FO's entire remaining budget (that would leave nothing\
-        \ behind — submit/fulfill the whole FO instead).\n\n**Responses**\n- `201`\
-        \ — the NEW carved FO (open/unsubmitted).\n- `422` — a quantity exceeds the\
-        \ FOL remaining budget, or validation failed.\n- `409` — the FO is not open\
-        \ + unsubmitted/rejected, or the request would carve the entire FO (nothing\
+        \ behind — submit/fulfill the whole FO instead). A part quantity on an FO\
+        \ whose provider takes whole units returns 422 naming the provider.\n\n**Responses**\n\
+        - `201` — the NEW carved FO (open/unsubmitted).\n- `422` — a quantity exceeds\
+        \ the FOL remaining budget, or validation failed.\n- `409` — the FO is not\
+        \ open + unsubmitted/rejected, or the request would carve the entire FO (nothing\
         \ left to split).\n\n**Required permission:** `fulfillment_orders.update`\
         \ (Fulfillment Orders → Edit) and `fulfillment_orders.index` (Fulfillment\
         \ Orders → View). A token also needs its `orders` scope; the owner needs these\
