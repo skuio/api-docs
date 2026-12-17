@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 93 additions, 6 changes.
+description: This release includes 95 additions, 9 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 93 additions, 6 changes.
+This release includes 95 additions, 9 changes.
 
 <!-- truncate -->
 
@@ -51,6 +51,7 @@ This release includes 93 additions, 6 changes.
 - `POST /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/photos` — Upload Work Step Check Entry Photo
 - `DELETE /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/sign` — Clear Work Step Check Worksheet Sign-off
 - `POST /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/sign` — Sign Work Step Check Worksheet Field
+- `GET /api/v2/floor/steps/work-centers` — List Work Step Work Centers
 
 ### Fulfillment Orders
 - `GET /api/v2/check-templates/sales_fulfillment` — List Delivery Checklist Templates
@@ -143,6 +144,9 @@ This release includes 93 additions, 6 changes.
 ### Sensors
 - `GET /api/v2/quality/sensors/devices/{device}/check-items` — List Sensor Check Questions
 
+### Work Step Checks
+- `GET /api/v2/manufacturing-orders/{manufacturingOrder}/step-checks` — List Manufacturing Order Step Checks
+
 ## Changed
 
 ### Etsy
@@ -155,14 +159,26 @@ This release includes 93 additions, 6 changes.
 - `POST /api/v2/floor/steps/{moOperation}/start` — Start Work Step
   - new response code(s): `409`
 
+### Inspections
+- `POST /api/v2/inspections/{run}/amend` — Amend Inspection
+  - new response code(s): `409`
+
 ### Inventory Intelligence
 - `GET /api/v2/cash-flow/month` — Get Cash Flow Month
   - new response code(s): `422`
 - `GET /api/v2/cash-flow/projection` — Get Cash Flow Projection
   - new response code(s): `422`
 
+### MO Operations
+- `POST /api/manufacturing/mo-operations/{moOperation}/start` — Start Operation Timer
+  - new response code(s): `409`
+
 ### Sales Rep Targets
 - `DELETE /api/sales-rep-targets/{salesRepTarget}` — Delete Sales Rep Target
   - new response code(s): `422`
+
+### Work Step Checks
+- `POST /api/v2/manufacturing-orders/{manufacturingOrder}/output-hold/release` — Release Output Hold
+  - new response code(s): `409`
 
 _Spec version 1.0.0 → 1.0.0._

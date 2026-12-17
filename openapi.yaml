@@ -1233732,8 +1233732,12 @@ paths:
         names the original).
 
 
-        Errors: 422 `qa_run_not_submitted` when the inspection is not submitted yet
-        (save its answers instead); 403 without the permission.
+        Errors: 409 `qa_run_open` when the inspection is a work step check and another
+        run of its checklist is already open on that step (finish that one first).
+        409 `qa_run_superseded` when the work step check was already corrected: amend
+        its latest correction, which the message names. 422 `qa_run_not_submitted`
+        when the inspection is not submitted yet (save its answers instead); 403 without
+        the permission.
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -1234249,6 +1234253,26 @@ paths:
                     permissions:
                       answer: true
                     detail_url: /inventory/inspections/430
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                example:
+                  message: Check QC-000519 of this checklist is already open on the
+                    step. Finish it first.
+                  code: qa_run_open
         '422':
           description: Unprocessable Entity
           headers:
@@ -1357230,7 +1357254,12 @@ paths:
         a list): `abnormal`, `abnormal_cost`, `abnormal_quantity`, `abnormal_scrap_quantity`,
         `actual_consumed_quantity`, `actual_cost`, `actual_produced_quantity`, `actual_scrap_quantity`,
         `actual_time_minutes`, `allocated_cost`, `allocated_quantity`, `allowance`
-        and 30 more.'
+        and 30 more.
+
+
+        `operation_actuals`: each step appears once (422 `operation_actuals.{n}.mo_operation_id`
+        otherwise). A done or skipped step is never reopened by a status sent with
+        it: send `status` only to change it.'
       requestBody:
         content:
           application/json:
@@ -1365553,7 +1365582,9 @@ paths:
         (`reason`, `e_signature`, `blocking`) completes it past them. `skipped` is
         not gated: the step''s open checks are voided with the reason "Step skipped"
         and the skip is noted on the order''s activity. A completed step can''t be
-        skipped.
+        skipped. Any other step status (`pending`, `in_progress`) is accepted and
+        changes nothing. Minutes (`actual_time_minutes`) or a cost (`actual_cost`)
+        sent together with `done` are kept; without minutes the timer supplies them.
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -1365929,7 +1365960,17 @@ paths:
         or the one typed over), `override_reason` (`device_wrong`, `probe_misplaced`,
         `remeasured` or `other`; required when the value typed differs from a fresh
         reading, or the question requires a device reading) and `override_note` (required
-        with `other`).
+        with `other`). Send `checks.latest_run_id` (the start checklist''s run the
+        screen showed, or null when it showed none) and `checks.latest_run_open` with
+        the answers: when someone else has recorded the start check since, the start
+        is refused with 409 `step_checks_changed` ("Someone else recorded this step''s
+        start check since you opened it. Review it on the step.") and nothing is recorded,
+        so passing answers never become the re-check of a failure nobody saw. A check
+        another screen left open to answer later still takes them, while nobody has
+        saved an answer on it. Answers for a start checklist that no longer applies
+        to the step are refused the same way ("This step''s start check no longer
+        applies, so your answers were not saved."), never dropped. A step skipped
+        meanwhile is not started (422).
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -1365973,6 +1366014,11 @@ paths:
                             type: integer
                           value:
                             type: string
+                    latest_run_id:
+                      type: string
+                      nullable: true
+                    latest_run_open:
+                      type: boolean
               example:
                 checks:
                   source: web
@@ -1365982,6 +1366028,8 @@ paths:
                   - item_id: 913
                     value: 'yes'
                     comment: Old labels cleared
+                  latest_run_id: null
+                  latest_run_open: false
       parameters:
       - name: moOperation
         in: path
@@ -1366128,6 +1366176,59 @@ paths:
                     line_options_edited_at: null
                     bom_operation: null
                     is_modified_from_bom: false
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                  mo_operation_id:
+                    type: integer
+                  blocking:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        template_id:
+                          type: integer
+                        name:
+                          type: string
+                        kind:
+                          type: string
+                        reason:
+                          type: string
+                        run_id:
+                          type: integer
+                        number:
+                          type: string
+                  can_override:
+                    type: boolean
+                  completion_recorded:
+                    type: boolean
+                example:
+                  message: Someone else recorded this step's start check since you
+                    opened it. Review it on the step.
+                  code: step_checks_changed
+                  mo_operation_id: 41
+                  blocking:
+                  - template_id: 75
+                    name: Line clearance
+                    kind: start
+                    reason: failed
+                    run_id: 530
+                    number: QC-000530
+                  can_override: false
+                  completion_recorded: false
         '422':
           description: Unprocessable Entity
           headers:
@@ -1366610,10 +1366711,11 @@ paths:
         Someone with the `quality.checks.override` permission completes the step anyway
         with `checks_override`: `reason` (required, 10+ characters), `e_signature`
         (required while the Quality hub is on: `meaning` `overridden`, `auth_method`
-        and the credential) and `blocking` (required: the `template_id`/`reason` list
-        the person saw; when it no longer matches, 409 `step_checks_changed` with
-        the current list). A completion checklist answered in the same request is
-        left out of that comparison (its outcome can''t be known in advance); the
+        and the credential) and `blocking` (required: the list the person saw, each
+        with `template_id`, `reason` and `run_id`; send `run_id` so the override never
+        covers a newer failure; when the list no longer matches, 409 `step_checks_changed`
+        with the current list). A completion checklist answered in the same request
+        is left out of that comparison (its outcome can''t be known in advance); the
         409 carries `completion_recorded`, true when those answers were already recorded,
         so a retry sends the override without them. The override is recorded and noted
         on the order''s activity. Without the permission: 403. A step already done
@@ -1366626,15 +1366728,41 @@ paths:
         `fixed_cost`, `hourly_rate`.
 
 
-        **Worksheets and spreadsheets.** Such a question takes `entries` instead of
-        `value`: each `row` (0 for a worksheet field, 1..n for a grid row), `field_key`,
-        and `value` or `numeric_value`, with optional `is_na`, `comment` and `document_ids`.
-        A worksheet `sign_off` field carries `e_signature` (`auth_method` `password`
-        with `password` (and, on a sign-off that needs a second person, `signer_email`:
-        that person''s login email), or `badge_pin` with `badge_code` and `pin`):
-        it is signed with this request by the person sending it. A wrong password
-        or an incomplete required field refuses the whole request, and nothing is
-        written.
+        **Answers given against what the screen showed.** Send `checks.latest_run_id`
+        (the newest run of the completion checklist the screen showed, voided runs
+        aside, or null when it had none) and `checks.latest_run_open` (true when that
+        run was open). When someone else recorded the completion check since (a run
+        that failed, say), the answers would become its re-check without the person
+        seeing the failure, so the request is refused with 409 `step_checks_changed`
+        and the current blocking list; nothing is recorded (`completion_recorded`
+        false). Leave both out to answer whatever the step has now.
+
+
+        Answers bound to a completion checklist that no longer applies to the step
+        (`latest_run_id` sent) are refused with 409 `step_checks_changed` ("This step''s
+        completion check no longer applies, so your answers were not saved.") rather
+        than dropped.
+
+
+        When the step was completed by someone else while these answers were on their
+        way, answers bound to a different check than the one recorded are refused
+        with 409 `step_checks_changed` and `completion_recorded: false` ("Someone
+        else completed this step and recorded its completion check while you answered
+        it. Your answers were not saved."). A resend by the same person, of answers
+        bound to the check they were recorded in (or sent with no check while theirs
+        was recorded), succeeds; the answers must match what was recorded (other answers
+        of the same person get "This step was completed with other completion answers
+        of yours. These answers were not saved."). Answers when the step was completed
+        without a recorded check are refused with "This step is already complete.
+        Your answers were not saved."**Worksheets and spreadsheets.** Such a question
+        takes `entries` instead of `value`: each `row` (0 for a worksheet field, 1..n
+        for a grid row), `field_key`, and `value` or `numeric_value`, with optional
+        `is_na`, `comment` and `document_ids`. A worksheet `sign_off` field carries
+        `e_signature` (`auth_method` `password` with `password` (and, on a sign-off
+        that needs a second person, `signer_email`: that person''s login email), or
+        `badge_pin` with `badge_code` and `pin`): it is signed with this request by
+        the person sending it. A wrong password or an incomplete required field refuses
+        the whole request, and nothing is written.
 
 
         **A check someone already started.** When the open run already holds saved
@@ -1366668,6 +1366796,10 @@ paths:
                             type: integer
                           value:
                             type: string
+                    latest_run_id:
+                      type: integer
+                    latest_run_open:
+                      type: boolean
                 checks_override:
                   type: object
                   properties:
@@ -1366693,6 +1366825,8 @@ paths:
                             type: integer
                           reason:
                             type: string
+                          run_id:
+                            type: integer
               example:
                 actual_time_minutes: 35
                 notes: Ran a bit over.
@@ -1366704,6 +1366838,8 @@ paths:
                     value: 'yes'
                   - item_id: 906
                     numeric_value: 250.4
+                  latest_run_id: 915
+                  latest_run_open: true
                 checks_override:
                   reason: Weights re-checked on the bench scale
                   e_signature:
@@ -1366714,6 +1366850,7 @@ paths:
                   blocking:
                   - template_id: 77
                     reason: failed
+                    run_id: 915
       parameters:
       - name: moOperation
         in: path
@@ -1370301,7 +1370438,10 @@ paths:
         (time on the step''s timer less paused time; null before it starts), `checks_count`
         (checklists that apply to the step) and `check_state`: `failed` (a checklist''s
         latest run failed), `overdue` (an open run is late), `due` (a run is open)
-        or null.
+        or null. Each step also carries `timer_mode`: `off` (no timer: the step is
+        never started and goes straight to Done with Complete, whose checks and gate
+        still apply), `optional` (Start, or Complete without starting) or `required`
+        (Start before Complete).
 
 
         Authentication: Requires Bearer token. Scopes: warehouses:write and manufacturing:write.
@@ -1370339,6 +1370479,8 @@ paths:
                           type: string
                         is_paused:
                           type: boolean
+                        timer_mode:
+                          type: string
                         manufacturing_order:
                           type: object
                           properties:
@@ -1370411,6 +1370553,7 @@ paths:
                     sequence: 1
                     status: in_progress
                     is_paused: false
+                    timer_mode: optional
                     manufacturing_order:
                       id: 88
                       mo_number: MO-000088
@@ -1370434,6 +1370577,7 @@ paths:
                     sequence: 2
                     status: pending
                     is_paused: false
+                    timer_mode: optional
                     manufacturing_order:
                       id: 88
                       mo_number: MO-000088
@@ -1370499,7 +1370643,10 @@ paths:
       summary: Resolve Work Step Scan
       description: 'Resolve a scanned MO number to its manufacturing order and every
         step of it, in sequence. Steps use the same fields as List Work Steps. 404
-        with a message when no order at the warehouse has that number.
+        with a message when no order at the warehouse has that number. Each step also
+        carries `timer_mode`: `off` (no timer: the step is never started and goes
+        straight to Done with Complete, whose checks and gate still apply), `optional`
+        (Start, or Complete without starting) or `required` (Start before Complete).
 
 
         :::info[Required scope: `warehouses:read`]
@@ -1370560,6 +1370707,8 @@ paths:
                               type: string
                             is_paused:
                               type: boolean
+                            timer_mode:
+                              type: string
                             manufacturing_order:
                               type: object
                               properties:
@@ -1370611,6 +1370760,7 @@ paths:
                       sequence: 1
                       status: in_progress
                       is_paused: false
+                      timer_mode: optional
                       manufacturing_order:
                         id: 88
                         mo_number: MO-000088
@@ -1370634,6 +1370784,7 @@ paths:
                       sequence: 2
                       status: pending
                       is_paused: false
+                      timer_mode: optional
                       manufacturing_order:
                         id: 88
                         mo_number: MO-000088
@@ -1370697,6 +1370848,66 @@ paths:
         '403': *id005
       x-required-scope: warehouses:read
       operationId: get-api-v2-floor-steps-resolve
+  /api/v2/floor/steps/work-centers:
+    get:
+      tags:
+      - Floor Work Steps
+      summary: List Work Step Work Centers
+      description: 'List the active work centers a step can be at, by name: those
+        at the warehouse and those at no warehouse. Without a warehouse (and not on
+        a scanner) every active work center is listed. Use it for the Work steps work
+        center filter: it needs only the floor permissions, so a badge-signed-in scanner
+        can read it.
+
+
+        :::info[Required scope: `warehouses:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token. Scopes: warehouses:write and manufacturing:write.
+        Permissions: floor.use and manufacturing.index. A scanner whose device is
+        not allowed the Work steps task gets 403 `kiosk_task_forbidden`; a scanner
+        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                example:
+                  data:
+                  - id: 9
+                    name: Bench
+                  - id: 6
+                    name: Filler 2
+                  - id: 11
+                    name: Labeller
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: warehouses:read
+      operationId: get-api-v2-floor-steps-work-centers
   /api/v2/floor/steps/{moOperation}:
     get:
       tags:
@@ -1370713,7 +1370924,10 @@ paths:
         `started_at`, `running_seconds` (time on the step''s timer less paused time;
         null before it starts), `checks_count` (checklists that apply to the step)
         and `check_state`: `failed` (a checklist''s latest run failed), `overdue`
-        (an open run is late), `due` (a run is open) or null.
+        (an open run is late), `due` (a run is open) or null. Each step also carries
+        `timer_mode`: `off` (no timer: the step is never started and goes straight
+        to Done with Complete, whose checks and gate still apply), `optional` (Start,
+        or Complete without starting) or `required` (Start before Complete).
 
 
         :::info[Required scope: `warehouses:read`]
@@ -1370762,6 +1370976,8 @@ paths:
                         type: string
                       is_paused:
                         type: boolean
+                      timer_mode:
+                        type: string
                       manufacturing_order:
                         type: object
                         properties:
@@ -1371269,6 +1371485,7 @@ paths:
                     sequence: 1
                     status: in_progress
                     is_paused: false
+                    timer_mode: optional
                     manufacturing_order:
                       id: 88
                       mo_number: MO-000088
@@ -1371515,7 +1371732,17 @@ paths:
         used, from Look Up Check Readings, or the one typed over), `override_reason`
         (`device_wrong`, `probe_misplaced`, `remeasured` or `other`; required when
         the value typed differs from a fresh reading, or the question requires a device
-        reading) and `override_note` (required with `other`).
+        reading) and `override_note` (required with `other`). Send `checks.latest_run_id`
+        (the start checklist''s run the screen showed, or null when it showed none)
+        and `checks.latest_run_open` with the answers: when someone else has recorded
+        the start check since, the start is refused with 409 `step_checks_changed`
+        ("Someone else recorded this step''s start check since you opened it. Review
+        it on the step.") and nothing is recorded, so passing answers never become
+        the re-check of a failure nobody saw. A check another screen left open to
+        answer later still takes them, while nobody has saved an answer on it. Answers
+        for a start checklist that no longer applies to the step are refused the same
+        way ("This step''s start check no longer applies, so your answers were not
+        saved."), never dropped. A step skipped meanwhile is not started (422).
 
 
         **Production-start checks.** When a start guard refuses (for example no passing
@@ -1371569,6 +1371796,11 @@ paths:
                             type: integer
                           value:
                             type: string
+                    latest_run_id:
+                      type: string
+                      nullable: true
+                    latest_run_open:
+                      type: boolean
                 e_signature:
                   type: object
                   properties:
@@ -1371588,6 +1371820,8 @@ paths:
                   - item_id: 913
                     value: 'yes'
                     comment: Old labels cleared
+                  latest_run_id: null
+                  latest_run_open: false
                 e_signature:
                   meaning: overridden
                   auth_method: password
@@ -1372358,15 +1372592,29 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  code:
-                    type: string
-                example:
-                  message: Someone already started answering this check. Open it on
-                    the step to see their answers and finish it.
-                  code: step_check_started
+              examples:
+                example-0:
+                  summary: 409 Start check recorded meanwhile
+                  value:
+                    message: Someone else recorded this step's start check since you
+                      opened it. Review it on the step.
+                    code: step_checks_changed
+                    mo_operation_id: 41
+                    blocking:
+                    - template_id: 75
+                      name: Line clearance
+                      kind: start
+                      reason: failed
+                      run_id: 530
+                      number: QC-000530
+                    can_override: false
+                    completion_recorded: false
+                example-1:
+                  summary: '409 Conflict: check already started'
+                  value:
+                    message: Someone already started answering this check. Open it
+                      on the step to see their answers and finish it.
+                    code: step_check_started
         '422':
           description: Unprocessable Entity
           headers:
@@ -1374026,11 +1374274,13 @@ paths:
         "reason": "missing|open|failed", "run_id", "number"}], "can_override"}`. Someone
         with `quality.checks.override` completes anyway with `checks_override`: `reason`
         (required, 10+ characters), `e_signature` (required while Quality is on) and
-        `blocking` (required: the list the person saw; when it no longer matches,
-        409 `step_checks_changed` with the current list). A completion checklist answered
-        in the same request is left out of that comparison (its outcome can''t be
-        known in advance); the 409 carries `completion_recorded`, true when those
-        answers were already recorded, so a retry sends the override without them.
+        `blocking` (required: the list the person saw, each with `template_id`, `reason`
+        and `run_id`; send `run_id` so the override never covers a newer failure;
+        when the list no longer matches, 409 `step_checks_changed` with the current
+        list). A completion checklist answered in the same request is left out of
+        that comparison (its outcome can''t be known in advance); the 409 carries
+        `completion_recorded`, true when those answers were already recorded, so a
+        retry sends the override without them.
 
 
         **Worksheets and spreadsheets.** Such a question takes `entries` instead of
@@ -1374052,7 +1374302,36 @@ paths:
         Authentication: Requires Bearer token. Scopes: warehouses:write and manufacturing:write.
         Permissions: floor.use and manufacturing.index. A scanner whose device is
         not allowed the Work steps task gets 403 `kiosk_task_forbidden`; a scanner
-        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.'
+        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.
+
+
+        **Answers given against what the screen showed.** Send `checks.latest_run_id`
+        (the newest run of the completion checklist the screen showed, voided runs
+        aside, or null when it had none) and `checks.latest_run_open` (true when that
+        run was open). When someone else recorded the completion check since (a run
+        that failed, say), the answers would become its re-check without the person
+        seeing the failure, so the request is refused with 409 `step_checks_changed`
+        and the current blocking list; nothing is recorded (`completion_recorded`
+        false). Leave both out to answer whatever the step has now.
+
+
+        Answers bound to a completion checklist that no longer applies to the step
+        (`latest_run_id` sent) are refused with 409 `step_checks_changed` ("This step''s
+        completion check no longer applies, so your answers were not saved.") rather
+        than dropped.
+
+
+        When the step was completed by someone else while these answers were on their
+        way, answers bound to a different check than the one recorded are refused
+        with 409 `step_checks_changed` and `completion_recorded: false` ("Someone
+        else completed this step and recorded its completion check while you answered
+        it. Your answers were not saved."). A resend by the same person, of answers
+        bound to the check they were recorded in (or sent with no check while theirs
+        was recorded), succeeds; the answers must match what was recorded (other answers
+        of the same person get "This step was completed with other completion answers
+        of yours. These answers were not saved."). Answers when the step was completed
+        without a recorded check are refused with "This step is already complete.
+        Your answers were not saved."'
       requestBody:
         content:
           application/json:
@@ -1374075,6 +1374354,10 @@ paths:
                             type: integer
                           value:
                             type: string
+                    latest_run_id:
+                      type: integer
+                    latest_run_open:
+                      type: boolean
                 checks_override:
                   type: object
                   properties:
@@ -1374100,6 +1374383,8 @@ paths:
                             type: integer
                           reason:
                             type: string
+                          run_id:
+                            type: integer
               example:
                 actual_time_minutes: 35
                 notes: Ran a bit over.
@@ -1374109,6 +1374394,8 @@ paths:
                     value: 'yes'
                   - item_id: 906
                     numeric_value: 250.4
+                  latest_run_id: 915
+                  latest_run_open: true
                 checks_override:
                   reason: Weights re-checked on the bench scale
                   e_signature:
@@ -1374119,6 +1374406,7 @@ paths:
                   blocking:
                   - template_id: 77
                     reason: failed
+                    run_id: 915
       parameters:
       - name: moOperation
         in: path
@@ -1374978,7 +1375266,9 @@ paths:
       description: 'Get the step''s open run of a checklist kind, starting one when
         there is none, with its questions and answers so far. 422 on `kind` when no
         checklist of that kind applies to the step; 409 `mo_operation_finished` when
-        the step is already done or skipped.
+        the step is already done or skipped. Also 422 on `kind` for a start checklist
+        the step doesn''t owe: one on a step without a timer (`timer_mode` `off`),
+        or one published after the step started.
 
 
         :::info[Required scope: `warehouses:write`]
@@ -1375413,439 +1375703,6 @@ paths:
         '422': *id004
       x-required-scope: warehouses:write
       operationId: post-api-v2-floor-steps-mooperation-checks-kind
-  /api/v2/floor/steps/runs/{run}:
-    get:
-      tags:
-      - Floor Work Steps
-      summary: Get Work Step Check Run
-      description: 'A work step check run as it stands now: its questions, answers
-        and, for a worksheet or grid, every field with its `updated_at` and signature.
-
-
-        :::info[Required scope: `warehouses:read`]
-
-        Grant this scope to your token under [Settings → Developer → Personal Access
-        Tokens](https://app.sku.io/settings/api).
-
-        :::
-
-
-        404 `qa_run_not_work_step` for a run that is not a work step check.
-
-
-        Authentication: Requires Bearer token. Scopes: warehouses:read and manufacturing:read.
-        Permissions: floor.use and manufacturing.index. A scanner whose device is
-        not allowed the Work steps task gets 403 `kiosk_task_forbidden`; a scanner
-        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.'
-      parameters:
-      - name: run
-        in: path
-        schema:
-          type: integer
-        required: true
-        description: Check run id of a work step check
-        example: '5120'
-      responses:
-        '200':
-          description: OK
-          headers:
-            Content-Type:
-              schema:
-                type: string
-                example: application/json
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      number:
-                        type: string
-                      status:
-                        type: string
-                      status_label:
-                        type: string
-                      outcome:
-                        type: string
-                        nullable: true
-                      outcome_label:
-                        type: string
-                        nullable: true
-                      score_percent:
-                        type: string
-                        nullable: true
-                      context:
-                        type: string
-                      context_label:
-                        type: string
-                      owned_elsewhere:
-                        type: boolean
-                      owner_refusal:
-                        type: string
-                      source:
-                        type: string
-                      is_late:
-                        type: boolean
-                      template:
-                        type: object
-                        properties:
-                          id:
-                            type: integer
-                          name:
-                            type: string
-                          version:
-                            type: integer
-                      occurrence_id:
-                        type: string
-                        nullable: true
-                      planned_sites:
-                        type: array
-                      subject_type:
-                        type: string
-                      subject_id:
-                        type: integer
-                      warehouse:
-                        type: object
-                        properties:
-                          id:
-                            type: integer
-                          name:
-                            type: string
-                      work_center:
-                        type: object
-                        properties:
-                          id:
-                            type: integer
-                          name:
-                            type: string
-                      manufacturing_order:
-                        type: object
-                        properties:
-                          id:
-                            type: integer
-                          mo_number:
-                            type: string
-                      mo_operation_id:
-                        type: integer
-                      fifo_layer_id:
-                        type: string
-                        nullable: true
-                      started_at:
-                        type: string
-                      completed_at:
-                        type: string
-                        nullable: true
-                      performed_by:
-                        type: object
-                        properties:
-                          id:
-                            type: integer
-                          name:
-                            type: string
-                      verified_at:
-                        type: string
-                        nullable: true
-                      verified_by:
-                        type: string
-                        nullable: true
-                      verified_signature_id:
-                        type: string
-                        nullable: true
-                      locked_at:
-                        type: string
-                        nullable: true
-                      finalized_by:
-                        type: string
-                        nullable: true
-                      finalized_signature_id:
-                        type: string
-                        nullable: true
-                      amends:
-                        type: string
-                        nullable: true
-                      amendments:
-                        type: array
-                      notes:
-                        type: string
-                        nullable: true
-                      results:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            id:
-                              type: integer
-                            item_id:
-                              type: integer
-                            subject_line_type:
-                              type: string
-                              nullable: true
-                            subject_line_id:
-                              type: string
-                              nullable: true
-                            section_title:
-                              type: string
-                            label:
-                              type: string
-                            check_type:
-                              type: string
-                            unit:
-                              type: string
-                              nullable: true
-                            min_value:
-                              type: string
-                              nullable: true
-                            max_value:
-                              type: string
-                              nullable: true
-                            expected_answer:
-                              type: string
-                              nullable: true
-                            options:
-                              type: string
-                              nullable: true
-                            weight:
-                              type: integer
-                            is_critical:
-                              type: boolean
-                            is_required:
-                              type: boolean
-                            na_allowed:
-                              type: boolean
-                            value:
-                              type: string
-                              nullable: true
-                            numeric_value:
-                              type: string
-                              nullable: true
-                            is_na:
-                              type: boolean
-                            answered:
-                              type: boolean
-                            passed:
-                              type: string
-                              nullable: true
-                            score_awarded:
-                              type: string
-                              nullable: true
-                            comment:
-                              type: string
-                              nullable: true
-                            document_id:
-                              type: string
-                              nullable: true
-                            document_ids:
-                              type: array
-                            fifo_layer_id:
-                              type: string
-                              nullable: true
-                            incident_id:
-                              type: string
-                              nullable: true
-                      record:
-                        type: object
-                        properties:
-                          type:
-                            type: string
-                          id:
-                            type: integer
-                          label:
-                            type: string
-                          url:
-                            type: string
-                      products:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            id:
-                              type: integer
-                            sku:
-                              type: string
-                            name:
-                              type: string
-                      product_count:
-                        type: integer
-                      held_quantity:
-                        type: integer
-                      waiting_since:
-                        type: string
-                      submitted_at:
-                        type: string
-                        nullable: true
-                      assigned_to:
-                        type: object
-                        properties:
-                          id:
-                            type: integer
-                          name:
-                            type: string
-                      incident:
-                        type: string
-                        nullable: true
-                      lines:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            id:
-                              type: integer
-                            type:
-                              type: string
-                            product:
-                              type: object
-                              properties:
-                                id:
-                                  type: integer
-                                sku:
-                                  type: string
-                                name:
-                                  type: string
-                            label:
-                              type: string
-                      lots:
-                        type: array
-                      permissions:
-                        type: object
-                        properties:
-                          answer:
-                            type: boolean
-                      detail_url:
-                        type: string
-                example:
-                  data:
-                    id: 518
-                    number: QC-000518
-                    status: in_progress
-                    status_label: In progress
-                    outcome: null
-                    outcome_label: null
-                    score_percent: null
-                    context: work_step
-                    context_label: Work step
-                    owned_elsewhere: true
-                    owner_refusal: This check belongs to a work step. Answer it from
-                      Inventory → Inspections or from its record.
-                    source: web
-                    is_late: false
-                    template:
-                      id: 77
-                      name: Fill weight
-                      version: 3
-                    occurrence_id: null
-                    planned_sites: []
-                    subject_type: mo_operation
-                    subject_id: 41
-                    warehouse:
-                      id: 1
-                      name: Main Warehouse
-                    work_center:
-                      id: 6
-                      name: Filler 2
-                    manufacturing_order:
-                      id: 88
-                      mo_number: MO-000088
-                    mo_operation_id: 41
-                    fifo_layer_id: null
-                    started_at: '2026-12-11T14:05:12+00:00'
-                    completed_at: null
-                    performed_by:
-                      id: 7
-                      name: Priya Shah
-                    verified_at: null
-                    verified_by: null
-                    verified_signature_id: null
-                    locked_at: null
-                    finalized_by: null
-                    finalized_signature_id: null
-                    amends: null
-                    amendments: []
-                    notes: null
-                    results:
-                    - id: 5121
-                      item_id: 905
-                      subject_line_type: null
-                      subject_line_id: null
-                      section_title: This step
-                      label: Glaze free of pinholes
-                      check_type: pass_fail
-                      unit: null
-                      min_value: null
-                      max_value: null
-                      expected_answer: null
-                      options: null
-                      weight: 1
-                      is_critical: true
-                      is_required: true
-                      na_allowed: false
-                      value: null
-                      numeric_value: null
-                      is_na: false
-                      answered: false
-                      passed: null
-                      score_awarded: null
-                      comment: null
-                      document_id: null
-                      document_ids: []
-                      fifo_layer_id: null
-                      incident_id: null
-                    record:
-                      type: manufacturing_order
-                      id: 88
-                      label: MO-000088
-                      url: /manufacturing/orders/88
-                    products:
-                    - id: 512
-                      sku: MUG-STN-12
-                      name: Stoneware Mug 12oz
-                    product_count: 1
-                    held_quantity: 240
-                    waiting_since: '2026-12-11T14:05:12+00:00'
-                    submitted_at: null
-                    assigned_to:
-                      id: 7
-                      name: Priya Shah
-                    incident: null
-                    lines:
-                    - id: 20514
-                      type: fifo_layer
-                      product:
-                        id: 512
-                        sku: MUG-STN-12
-                        name: Stoneware Mug 12oz
-                      label: MUG-STN-12 · lot MO88-20261211
-                    lots: []
-                    permissions:
-                      answer: true
-                    detail_url: /inventory/inspections/412
-        '404':
-          description: Not Found
-          headers:
-            Content-Type:
-              schema:
-                type: string
-                example: application/json
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                  code:
-                    type: string
-                example:
-                  message: That check is not on a work step.
-                  code: qa_run_not_work_step
-        '429': *id001
-        '401': *id002
-        '403': *id005
-      x-required-scope: warehouses:read
-      operationId: get-api-v2-floor-steps-runs-run
   /api/v2/floor/steps/runs/{run}/answers:
     put:
       tags:
@@ -1376775,7 +1376632,9 @@ paths:
       summary: Recheck Work Step Check Run
       description: 'Start a new run that checks a failed run again (it records which
         run it re-checks). A passing re-check clears the step''s completion gate and
-        can release the output hold. Returns the new run.
+        can release the output hold. Returns the new run. 409 `qa_run_not_failed`
+        with "This check was checked again already and passed." when the run''s checklist
+        has a newer passing run on the step (two people pressed Check again).
 
 
         :::info[Required scope: `warehouses:write`]
@@ -1376789,7 +1376648,11 @@ paths:
         Authentication: Requires Bearer token. Scopes: warehouses:write and manufacturing:write.
         Permissions: floor.use and manufacturing.index. A scanner whose device is
         not allowed the Work steps task gets 403 `kiosk_task_forbidden`; a scanner
-        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.'
+        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.
+
+
+        409 `qa_run_open` when a correction of the check is open: finish it first.
+        A correction fixes what was recorded and never counts as checking again.'
       requestBody:
         content: {}
       parameters:
@@ -1377312,6 +1377175,439 @@ paths:
         '404': *id003
       x-required-scope: warehouses:write
       operationId: post-api-v2-floor-steps-runs-run-photo
+  /api/v2/floor/steps/runs/{run}:
+    get:
+      tags:
+      - Floor Work Steps
+      summary: Get Work Step Check Run
+      description: 'A work step check run as it stands now: its questions, answers
+        and, for a worksheet or grid, every field with its `updated_at` and signature.
+
+
+        :::info[Required scope: `warehouses:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        404 `qa_run_not_work_step` for a run that is not a work step check.
+
+
+        Authentication: Requires Bearer token. Scopes: warehouses:read and manufacturing:read.
+        Permissions: floor.use and manufacturing.index. A scanner whose device is
+        not allowed the Work steps task gets 403 `kiosk_task_forbidden`; a scanner
+        asking about a step or run at another warehouse gets 403 `kiosk_warehouse_mismatch`.'
+      parameters:
+      - name: run
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Check run id of a work step check
+        example: '5120'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      number:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      outcome:
+                        type: string
+                        nullable: true
+                      outcome_label:
+                        type: string
+                        nullable: true
+                      score_percent:
+                        type: string
+                        nullable: true
+                      context:
+                        type: string
+                      context_label:
+                        type: string
+                      owned_elsewhere:
+                        type: boolean
+                      owner_refusal:
+                        type: string
+                      source:
+                        type: string
+                      is_late:
+                        type: boolean
+                      template:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          version:
+                            type: integer
+                      occurrence_id:
+                        type: string
+                        nullable: true
+                      planned_sites:
+                        type: array
+                      subject_type:
+                        type: string
+                      subject_id:
+                        type: integer
+                      warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      work_center:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      manufacturing_order:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          mo_number:
+                            type: string
+                      mo_operation_id:
+                        type: integer
+                      fifo_layer_id:
+                        type: string
+                        nullable: true
+                      started_at:
+                        type: string
+                      completed_at:
+                        type: string
+                        nullable: true
+                      performed_by:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      verified_at:
+                        type: string
+                        nullable: true
+                      verified_by:
+                        type: string
+                        nullable: true
+                      verified_signature_id:
+                        type: string
+                        nullable: true
+                      locked_at:
+                        type: string
+                        nullable: true
+                      finalized_by:
+                        type: string
+                        nullable: true
+                      finalized_signature_id:
+                        type: string
+                        nullable: true
+                      amends:
+                        type: string
+                        nullable: true
+                      amendments:
+                        type: array
+                      notes:
+                        type: string
+                        nullable: true
+                      results:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            item_id:
+                              type: integer
+                            subject_line_type:
+                              type: string
+                              nullable: true
+                            subject_line_id:
+                              type: string
+                              nullable: true
+                            section_title:
+                              type: string
+                            label:
+                              type: string
+                            check_type:
+                              type: string
+                            unit:
+                              type: string
+                              nullable: true
+                            min_value:
+                              type: string
+                              nullable: true
+                            max_value:
+                              type: string
+                              nullable: true
+                            expected_answer:
+                              type: string
+                              nullable: true
+                            options:
+                              type: string
+                              nullable: true
+                            weight:
+                              type: integer
+                            is_critical:
+                              type: boolean
+                            is_required:
+                              type: boolean
+                            na_allowed:
+                              type: boolean
+                            value:
+                              type: string
+                              nullable: true
+                            numeric_value:
+                              type: string
+                              nullable: true
+                            is_na:
+                              type: boolean
+                            answered:
+                              type: boolean
+                            passed:
+                              type: string
+                              nullable: true
+                            score_awarded:
+                              type: string
+                              nullable: true
+                            comment:
+                              type: string
+                              nullable: true
+                            document_id:
+                              type: string
+                              nullable: true
+                            document_ids:
+                              type: array
+                            fifo_layer_id:
+                              type: string
+                              nullable: true
+                            incident_id:
+                              type: string
+                              nullable: true
+                      record:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                          id:
+                            type: integer
+                          label:
+                            type: string
+                          url:
+                            type: string
+                      products:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                            name:
+                              type: string
+                      product_count:
+                        type: integer
+                      held_quantity:
+                        type: integer
+                      waiting_since:
+                        type: string
+                      submitted_at:
+                        type: string
+                        nullable: true
+                      assigned_to:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      incident:
+                        type: string
+                        nullable: true
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            type:
+                              type: string
+                            product:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                name:
+                                  type: string
+                            label:
+                              type: string
+                      lots:
+                        type: array
+                      permissions:
+                        type: object
+                        properties:
+                          answer:
+                            type: boolean
+                      detail_url:
+                        type: string
+                example:
+                  data:
+                    id: 518
+                    number: QC-000518
+                    status: in_progress
+                    status_label: In progress
+                    outcome: null
+                    outcome_label: null
+                    score_percent: null
+                    context: work_step
+                    context_label: Work step
+                    owned_elsewhere: true
+                    owner_refusal: This check belongs to a work step. Answer it from
+                      Inventory → Inspections or from its record.
+                    source: web
+                    is_late: false
+                    template:
+                      id: 77
+                      name: Fill weight
+                      version: 3
+                    occurrence_id: null
+                    planned_sites: []
+                    subject_type: mo_operation
+                    subject_id: 41
+                    warehouse:
+                      id: 1
+                      name: Main Warehouse
+                    work_center:
+                      id: 6
+                      name: Filler 2
+                    manufacturing_order:
+                      id: 88
+                      mo_number: MO-000088
+                    mo_operation_id: 41
+                    fifo_layer_id: null
+                    started_at: '2026-12-11T14:05:12+00:00'
+                    completed_at: null
+                    performed_by:
+                      id: 7
+                      name: Priya Shah
+                    verified_at: null
+                    verified_by: null
+                    verified_signature_id: null
+                    locked_at: null
+                    finalized_by: null
+                    finalized_signature_id: null
+                    amends: null
+                    amendments: []
+                    notes: null
+                    results:
+                    - id: 5121
+                      item_id: 905
+                      subject_line_type: null
+                      subject_line_id: null
+                      section_title: This step
+                      label: Glaze free of pinholes
+                      check_type: pass_fail
+                      unit: null
+                      min_value: null
+                      max_value: null
+                      expected_answer: null
+                      options: null
+                      weight: 1
+                      is_critical: true
+                      is_required: true
+                      na_allowed: false
+                      value: null
+                      numeric_value: null
+                      is_na: false
+                      answered: false
+                      passed: null
+                      score_awarded: null
+                      comment: null
+                      document_id: null
+                      document_ids: []
+                      fifo_layer_id: null
+                      incident_id: null
+                    record:
+                      type: manufacturing_order
+                      id: 88
+                      label: MO-000088
+                      url: /manufacturing/orders/88
+                    products:
+                    - id: 512
+                      sku: MUG-STN-12
+                      name: Stoneware Mug 12oz
+                    product_count: 1
+                    held_quantity: 240
+                    waiting_since: '2026-12-11T14:05:12+00:00'
+                    submitted_at: null
+                    assigned_to:
+                      id: 7
+                      name: Priya Shah
+                    incident: null
+                    lines:
+                    - id: 20514
+                      type: fifo_layer
+                      product:
+                        id: 512
+                        sku: MUG-STN-12
+                        name: Stoneware Mug 12oz
+                      label: MUG-STN-12 · lot MO88-20261211
+                    lots: []
+                    permissions:
+                      answer: true
+                    detail_url: /inventory/inspections/412
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                example:
+                  message: That check is not on a work step.
+                  code: qa_run_not_work_step
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: warehouses:read
+      operationId: get-api-v2-floor-steps-runs-run
   /api/v2/floor/steps/runs/{run}/photos/{document}:
     get:
       tags:
@@ -1402152,8 +1402448,12 @@ paths:
       summary: Get Work Step Checks
       description: 'Gets a manufacturing order step''s checks: for each kind (`start`,
         `in_process`, `complete`) the checklist that applies to the step (or null)
-        with its sections and questions, and the step''s runs of it, newest first.
-        A checklist applies to a step through its conditions (`bom_operation_ids`
+        with its sections and questions, and the step''s runs of it, newest first,
+        with `current_run_id` (how the checklist stands: its open run, else its newest
+        run as corrected; a correction of an older run never stands for a newer one)
+        and `recheck_run_id` (the failed run Check again checks, also a failure corrected
+        to a pass while its output hold is active; null when there is nothing to check
+        again). A checklist applies to a step through its conditions (`bom_operation_ids`
         routing steps, `operation_template_ids` library steps, `work_center_ids`,
         `warehouse_ids` of the step''s work center, else the order''s) and its products
         and categories (the order''s primary output); the most specific one wins per
@@ -1402362,6 +1402662,11 @@ paths:
                                           type: array
                                         sort_order:
                                           type: integer
+                              current_run_id:
+                                type: integer
+                              recheck_run_id:
+                                type: string
+                                nullable: true
                               runs:
                                 type: array
                                 items:
@@ -1402529,6 +1402834,11 @@ paths:
                                     type: integer
                                   first_due_after_minutes:
                                     type: integer
+                              current_run_id:
+                                type: integer
+                              recheck_run_id:
+                                type: string
+                                nullable: true
                               runs:
                                 type: array
                                 items:
@@ -1402572,6 +1402882,12 @@ paths:
                             type: object
                             properties:
                               template:
+                                type: string
+                                nullable: true
+                              current_run_id:
+                                type: string
+                                nullable: true
+                              recheck_run_id:
                                 type: string
                                 nullable: true
                               runs:
@@ -1402649,6 +1402965,53 @@ paths:
                             type: integer
                           step_name:
                             type: string
+                          holds:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                run:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: integer
+                                    number:
+                                      type: string
+                                template:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: integer
+                                    name:
+                                      type: string
+                                step:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: integer
+                                    name:
+                                      type: string
+                                opened_at:
+                                  type: string
+                                held_quantity:
+                                  type: integer
+                                incident:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: integer
+                                    number:
+                                      type: string
+                                run_id:
+                                  type: integer
+                                run_number:
+                                  type: string
+                                mo_operation_id:
+                                  type: integer
+                                step_name:
+                                  type: string
                       other_checks:
                         type: array
                         items:
@@ -1402732,6 +1403095,8 @@ paths:
                             settings: null
                             defect_ids: []
                             sort_order: 12
+                        current_run_id: 511
+                        recheck_run_id: null
                         runs:
                         - id: 511
                           number: QC-000511
@@ -1402805,6 +1403170,8 @@ paths:
                             sort_order: 5
                           interval_minutes: 30
                           first_due_after_minutes: 15
+                        current_run_id: 518
+                        recheck_run_id: null
                         runs:
                         - id: 518
                           number: QC-000518
@@ -1402819,6 +1403186,785 @@ paths:
                           outcome_label: null
                           submitted_by: null
                           has_answers: false
+                        next_due_at: null
+                      complete:
+                        template: null
+                        current_run_id: null
+                        recheck_run_id: null
+                        runs: []
+                    gate:
+                      can_complete: false
+                      blocking:
+                      - template_id: 77
+                        name: Fill weight
+                        kind: in_process
+                        reason: open
+                        run_id: 518
+                        number: QC-000518
+                      can_override: true
+                    output_hold:
+                      active: true
+                      id: 5
+                      run:
+                        id: 902
+                        number: QC-000902
+                      template:
+                        id: 77
+                        name: Fill weight
+                      step:
+                        id: 41
+                        name: Fill
+                      opened_at: '2026-12-16T09:40:00+00:00'
+                      held_quantity: 120
+                      incident:
+                        id: 18
+                        number: INC-000018
+                      can_release: true
+                      run_id: 902
+                      run_number: QC-000902
+                      mo_operation_id: 41
+                      step_name: Fill
+                      holds:
+                      - id: 5
+                        run:
+                          id: 902
+                          number: QC-000902
+                        template:
+                          id: 77
+                          name: Fill weight
+                        step:
+                          id: 41
+                          name: Fill
+                        opened_at: '2026-12-16T09:40:00+00:00'
+                        held_quantity: 120
+                        incident:
+                          id: 18
+                          number: INC-000018
+                        run_id: 902
+                        run_number: QC-000902
+                        mo_operation_id: 41
+                        step_name: Fill
+                    other_checks:
+                    - id: 503
+                      number: QC-000503
+                      context: ccp_monitoring
+                      context_label: CCP monitoring
+                      status: submitted
+                      outcome: passed
+                      detail_url: /quality/checks/runs/503
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: This action is unauthorized.
+        '429': *id001
+        '401': *id002
+        '404': *id003
+      x-required-scope: manufacturing:read
+      operationId: get-api-v2-mo-operations-mooperation-checks
+  /api/v2/manufacturing-orders/{manufacturingOrder}/step-checks:
+    get:
+      tags:
+      - Work Step Checks
+      summary: List Manufacturing Order Step Checks
+      description: 'Gets the checks of every step of a manufacturing order in one
+        request, in step order. Each row of `data` is the same object Get Work Step
+        Checks returns for one step: `step`, `kinds`, `gate`, `output_hold` and `other_checks`.
+        An order without steps returns an empty list.
+
+
+        :::info[Required scope: `manufacturing:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token (`manufacturing` scope) and the `manufacturing.index`
+        permission.'
+      parameters:
+      - name: manufacturingOrder
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Manufacturing order ID
+        example: '88'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        step:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            status:
+                              type: string
+                            manufacturing_order_id:
+                              type: integer
+                            mo_number:
+                              type: string
+                            work_center:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                        kinds:
+                          type: object
+                          properties:
+                            start:
+                              type: object
+                              properties:
+                                template:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: integer
+                                    family_id:
+                                      type: string
+                                    name:
+                                      type: string
+                                    version:
+                                      type: integer
+                                    blocks_completion:
+                                      type: boolean
+                                    scoring:
+                                      type: string
+                                    sections:
+                                      type: array
+                                      items:
+                                        type: object
+                                        properties:
+                                          id:
+                                            type: integer
+                                          title:
+                                            type: string
+                                          scope:
+                                            type: string
+                                          sort_order:
+                                            type: integer
+                                          items:
+                                            type: array
+                                            items:
+                                              type: object
+                                              properties:
+                                                id:
+                                                  type: integer
+                                                item_key:
+                                                  type: string
+                                                label:
+                                                  type: string
+                                                help_text:
+                                                  type: string
+                                                  nullable: true
+                                                check_type:
+                                                  type: string
+                                                na_allowed:
+                                                  type: boolean
+                                                unit:
+                                                  type: string
+                                                  nullable: true
+                                                min_value:
+                                                  type: string
+                                                  nullable: true
+                                                max_value:
+                                                  type: string
+                                                  nullable: true
+                                                expected_answer:
+                                                  type: string
+                                                options:
+                                                  type: string
+                                                  nullable: true
+                                                weight:
+                                                  type: integer
+                                                is_required:
+                                                  type: boolean
+                                                is_critical:
+                                                  type: boolean
+                                                on_fail_actions:
+                                                  type: array
+                                                settings:
+                                                  type: string
+                                                  nullable: true
+                                                defect_ids:
+                                                  type: array
+                                                sort_order:
+                                                  type: integer
+                                    items:
+                                      type: array
+                                      items:
+                                        type: object
+                                        properties:
+                                          id:
+                                            type: integer
+                                          item_key:
+                                            type: string
+                                          label:
+                                            type: string
+                                          help_text:
+                                            type: string
+                                            nullable: true
+                                          check_type:
+                                            type: string
+                                          na_allowed:
+                                            type: boolean
+                                          unit:
+                                            type: string
+                                            nullable: true
+                                          min_value:
+                                            type: string
+                                            nullable: true
+                                          max_value:
+                                            type: string
+                                            nullable: true
+                                          expected_answer:
+                                            type: string
+                                          options:
+                                            type: string
+                                            nullable: true
+                                          weight:
+                                            type: integer
+                                          is_required:
+                                            type: boolean
+                                          is_critical:
+                                            type: boolean
+                                          on_fail_actions:
+                                            type: array
+                                          settings:
+                                            type: string
+                                            nullable: true
+                                          defect_ids:
+                                            type: array
+                                          sort_order:
+                                            type: integer
+                                runs:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      id:
+                                        type: integer
+                                      number:
+                                        type: string
+                                      status:
+                                        type: string
+                                      outcome:
+                                        type: string
+                                      is_late:
+                                        type: boolean
+                                      due_at:
+                                        type: string
+                                        nullable: true
+                                      started_at:
+                                        type: string
+                                      submitted_at:
+                                        type: string
+                                      rechecks_run_id:
+                                        type: string
+                                        nullable: true
+                                      template_version:
+                                        type: integer
+                                      outcome_label:
+                                        type: string
+                                      submitted_by:
+                                        type: object
+                                        properties:
+                                          id:
+                                            type: integer
+                                          name:
+                                            type: string
+                            in_process:
+                              type: object
+                              properties:
+                                template:
+                                  type: object
+                                  properties:
+                                    id:
+                                      type: integer
+                                    family_id:
+                                      type: string
+                                    name:
+                                      type: string
+                                    version:
+                                      type: integer
+                                    blocks_completion:
+                                      type: boolean
+                                    scoring:
+                                      type: string
+                                    sections:
+                                      type: array
+                                      items:
+                                        type: object
+                                        properties:
+                                          id:
+                                            type: integer
+                                          title:
+                                            type: string
+                                          scope:
+                                            type: string
+                                          sort_order:
+                                            type: integer
+                                          items:
+                                            type: array
+                                            items:
+                                              type: object
+                                              properties:
+                                                id:
+                                                  type: integer
+                                                item_key:
+                                                  type: string
+                                                label:
+                                                  type: string
+                                                help_text:
+                                                  type: string
+                                                  nullable: true
+                                                check_type:
+                                                  type: string
+                                                na_allowed:
+                                                  type: boolean
+                                                unit:
+                                                  type: string
+                                                min_value:
+                                                  type: integer
+                                                max_value:
+                                                  type: integer
+                                                expected_answer:
+                                                  type: string
+                                                  nullable: true
+                                                options:
+                                                  type: string
+                                                  nullable: true
+                                                weight:
+                                                  type: integer
+                                                is_required:
+                                                  type: boolean
+                                                is_critical:
+                                                  type: boolean
+                                                on_fail_actions:
+                                                  type: array
+                                                  items:
+                                                    type: string
+                                                settings:
+                                                  type: string
+                                                  nullable: true
+                                                defect_ids:
+                                                  type: array
+                                                sort_order:
+                                                  type: integer
+                                    items:
+                                      type: array
+                                      items:
+                                        type: object
+                                        properties:
+                                          id:
+                                            type: integer
+                                          item_key:
+                                            type: string
+                                          label:
+                                            type: string
+                                          help_text:
+                                            type: string
+                                            nullable: true
+                                          check_type:
+                                            type: string
+                                          na_allowed:
+                                            type: boolean
+                                          unit:
+                                            type: string
+                                          min_value:
+                                            type: integer
+                                          max_value:
+                                            type: integer
+                                          expected_answer:
+                                            type: string
+                                            nullable: true
+                                          options:
+                                            type: string
+                                            nullable: true
+                                          weight:
+                                            type: integer
+                                          is_required:
+                                            type: boolean
+                                          is_critical:
+                                            type: boolean
+                                          on_fail_actions:
+                                            type: array
+                                            items:
+                                              type: string
+                                          settings:
+                                            type: string
+                                            nullable: true
+                                          defect_ids:
+                                            type: array
+                                          sort_order:
+                                            type: integer
+                                    interval_minutes:
+                                      type: integer
+                                    first_due_after_minutes:
+                                      type: integer
+                                runs:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      id:
+                                        type: integer
+                                      number:
+                                        type: string
+                                      status:
+                                        type: string
+                                      outcome:
+                                        type: string
+                                        nullable: true
+                                      is_late:
+                                        type: boolean
+                                      due_at:
+                                        type: string
+                                      started_at:
+                                        type: string
+                                      submitted_at:
+                                        type: string
+                                        nullable: true
+                                      rechecks_run_id:
+                                        type: string
+                                        nullable: true
+                                      template_version:
+                                        type: integer
+                                      outcome_label:
+                                        type: string
+                                        nullable: true
+                                      submitted_by:
+                                        type: string
+                                        nullable: true
+                                next_due_at:
+                                  type: string
+                                  nullable: true
+                            complete:
+                              type: object
+                              properties:
+                                template:
+                                  type: string
+                                  nullable: true
+                                runs:
+                                  type: array
+                        gate:
+                          type: object
+                          properties:
+                            can_complete:
+                              type: boolean
+                            blocking:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  template_id:
+                                    type: integer
+                                  name:
+                                    type: string
+                                  kind:
+                                    type: string
+                                  reason:
+                                    type: string
+                                  run_id:
+                                    type: integer
+                                  number:
+                                    type: string
+                            can_override:
+                              type: boolean
+                        output_hold:
+                          type: object
+                          properties:
+                            active:
+                              type: boolean
+                            id:
+                              type: integer
+                            run:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                number:
+                                  type: string
+                            template:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                            step:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                            opened_at:
+                              type: string
+                            held_quantity:
+                              type: integer
+                            incident:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                number:
+                                  type: string
+                            can_release:
+                              type: boolean
+                            run_id:
+                              type: integer
+                            run_number:
+                              type: string
+                            mo_operation_id:
+                              type: integer
+                            step_name:
+                              type: string
+                            holds:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type: integer
+                                  run:
+                                    type: object
+                                    properties:
+                                      id:
+                                        type: integer
+                                      number:
+                                        type: string
+                                  template:
+                                    type: object
+                                    properties:
+                                      id:
+                                        type: integer
+                                      name:
+                                        type: string
+                                  step:
+                                    type: object
+                                    properties:
+                                      id:
+                                        type: integer
+                                      name:
+                                        type: string
+                                  opened_at:
+                                    type: string
+                                  held_quantity:
+                                    type: integer
+                                  incident:
+                                    type: object
+                                    properties:
+                                      id:
+                                        type: integer
+                                      number:
+                                        type: string
+                                  run_id:
+                                    type: integer
+                                  run_number:
+                                    type: string
+                                  mo_operation_id:
+                                    type: integer
+                                  step_name:
+                                    type: string
+                        other_checks:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              number:
+                                type: string
+                              context:
+                                type: string
+                              context_label:
+                                type: string
+                              status:
+                                type: string
+                              outcome:
+                                type: string
+                              detail_url:
+                                type: string
+                example:
+                  data:
+                  - step:
+                      id: 41
+                      name: Fill
+                      status: in_progress
+                      manufacturing_order_id: 88
+                      mo_number: MO-000088
+                      work_center:
+                        id: 6
+                        name: Filler 2
+                    kinds:
+                      start:
+                        template:
+                          id: 75
+                          family_id: 8b0d2c1e-5d1f-4f4e-9d5e-2c6b1f0a7e11
+                          name: Line clearance
+                          version: 1
+                          blocks_completion: false
+                          scoring: none
+                          sections:
+                          - id: 140
+                            title: This step
+                            scope: delivery
+                            sort_order: 0
+                            items:
+                            - id: 912
+                              item_key: itm_912
+                              label: Line clear of the previous run
+                              help_text: null
+                              check_type: yes_no
+                              na_allowed: false
+                              unit: null
+                              min_value: null
+                              max_value: null
+                              expected_answer: 'yes'
+                              options: null
+                              weight: 1
+                              is_required: true
+                              is_critical: false
+                              on_fail_actions: []
+                              settings: null
+                              defect_ids: []
+                              sort_order: 12
+                          items:
+                          - id: 912
+                            item_key: itm_912
+                            label: Line clear of the previous run
+                            help_text: null
+                            check_type: yes_no
+                            na_allowed: false
+                            unit: null
+                            min_value: null
+                            max_value: null
+                            expected_answer: 'yes'
+                            options: null
+                            weight: 1
+                            is_required: true
+                            is_critical: false
+                            on_fail_actions: []
+                            settings: null
+                            defect_ids: []
+                            sort_order: 12
+                        runs:
+                        - id: 511
+                          number: QC-000511
+                          status: submitted
+                          outcome: passed
+                          is_late: false
+                          due_at: null
+                          started_at: '2026-12-16T08:00:04+00:00'
+                          submitted_at: '2026-12-16T08:00:04+00:00'
+                          rechecks_run_id: null
+                          template_version: 1
+                          outcome_label: Passed
+                          submitted_by:
+                            id: 7
+                            name: Dana Ortiz
+                      in_process:
+                        template:
+                          id: 77
+                          family_id: f3a9b6c4-1e2d-4b7a-8c9d-0e1f2a3b4c5d
+                          name: Fill weight
+                          version: 3
+                          blocks_completion: true
+                          scoring: none
+                          sections:
+                          - id: 142
+                            title: This step
+                            scope: delivery
+                            sort_order: 0
+                            items:
+                            - id: 905
+                              item_key: itm_905
+                              label: Case weight
+                              help_text: null
+                              check_type: numeric
+                              na_allowed: false
+                              unit: g
+                              min_value: 248
+                              max_value: 252
+                              expected_answer: null
+                              options: null
+                              weight: 1
+                              is_required: true
+                              is_critical: false
+                              on_fail_actions:
+                              - hold_output
+                              - raise_incident
+                              settings: null
+                              defect_ids: []
+                              sort_order: 5
+                          items:
+                          - id: 905
+                            item_key: itm_905
+                            label: Case weight
+                            help_text: null
+                            check_type: numeric
+                            na_allowed: false
+                            unit: g
+                            min_value: 248
+                            max_value: 252
+                            expected_answer: null
+                            options: null
+                            weight: 1
+                            is_required: true
+                            is_critical: false
+                            on_fail_actions:
+                            - hold_output
+                            - raise_incident
+                            settings: null
+                            defect_ids: []
+                            sort_order: 5
+                          interval_minutes: 30
+                          first_due_after_minutes: 15
+                        runs:
+                        - id: 518
+                          number: QC-000518
+                          status: in_progress
+                          outcome: null
+                          is_late: false
+                          due_at: '2026-12-16T08:15:00+00:00'
+                          started_at: '2026-12-16T08:15:02+00:00'
+                          submitted_at: null
+                          rechecks_run_id: null
+                          template_version: 3
+                          outcome_label: null
+                          submitted_by: null
                         next_due_at: null
                       complete:
                         template: null
@@ -1402855,6 +1404001,26 @@ paths:
                       run_number: QC-000902
                       mo_operation_id: 41
                       step_name: Fill
+                      holds:
+                      - id: 5
+                        run:
+                          id: 902
+                          number: QC-000902
+                        template:
+                          id: 77
+                          name: Fill weight
+                        step:
+                          id: 41
+                          name: Fill
+                        opened_at: '2026-12-16T09:40:00+00:00'
+                        held_quantity: 120
+                        incident:
+                          id: 18
+                          number: INC-000018
+                        run_id: 902
+                        run_number: QC-000902
+                        mo_operation_id: 41
+                        step_name: Fill
                     other_checks:
                     - id: 503
                       number: QC-000503
@@ -1402883,7 +1404049,7 @@ paths:
         '401': *id002
         '404': *id003
       x-required-scope: manufacturing:read
-      operationId: get-api-v2-mo-operations-mooperation-checks
+      operationId: get-api-v2-manufacturing-orders-manufacturingorder-step-checks
   /api/v2/mo-operations/{moOperation}/checks/{kind}:
     post:
       tags:
@@ -1402893,7 +1404059,10 @@ paths:
         when there is one (one open run per checklist per step), else a new run. Answer
         and submit it with the Inspections endpoints (Inventory collection: Save Inspection
         Answers, Submit Inspection). Preparing a checklist whose last run failed makes
-        the new run a re-check (`rechecks_run_id`).
+        the new run a re-check (`rechecks_run_id`). Also 422 on `kind` for a start
+        checklist the step doesn''t owe: one on a step without a timer (`timer_mode`
+        `off`), or one published after the step started. 409 `mo_operation_finished`
+        when the step is already done or skipped.
 
 
         :::info[Required scope: `manufacturing:write`]
@@ -1403358,10 +1404527,14 @@ paths:
       summary: Recheck Work Step Check
       description: 'Checks again after a failed work step check: opens a new run of
         the same checklist on the same step, linked to the failed run (`rechecks_run_id`),
-        using the checklist''s active version. When a run of it is already open, that
-        run is returned instead. A passing re-check ends the order''s output hold
-        the failed run opened; lots it already holds stay held until a person releases
-        them.
+        using the checklist''s active version. When a newer failure of the same checklist
+        was recorded since, the new run re-checks that one, and it keeps the newest
+        run''s place in the schedule. When a run of it is already open, that run is
+        returned instead. A passing re-check ends the order''s output hold the failed
+        run opened; lots it already holds stay held until a person releases them.
+        409 `qa_run_not_failed` with "This check was checked again already and passed."
+        when the run''s checklist has a newer passing run on the step (two people
+        pressed Check again).
 
 
         :::info[Required scope: `manufacturing:write`]
@@ -1403380,8 +1404553,10 @@ paths:
 
 
         Errors: 422 `qa_run_not_work_step` (not a work step check), 409 `qa_run_not_failed`
-        (the run did not fail), 422 `qa_template_inactive` (the checklist is archived),
-        404 `mo_operation_missing` (the step was deleted).'
+        (the run did not fail), 409 `qa_run_open` (a correction of the check is open:
+        finish it first; a correction fixes what was recorded and never counts as
+        checking again), 422 `qa_template_inactive` (the checklist is archived), 404
+        `mo_operation_missing` (the step was deleted).'
       requestBody:
         content:
           application/json:
@@ -1404001,12 +1405176,12 @@ paths:
       tags:
       - Work Step Checks
       summary: Release Output Hold
-      description: 'Releases a manufacturing order''s output hold by hand. A failed
+      description: 'Releases a manufacturing order''s output holds by hand. A failed
         work step check whose question carries the `hold_output` failure action holds
         what the order already made and everything it makes next (quality-control
-        holds) until a re-check passes or someone releases it here. With `release_held_lots`
-        the units it already holds are released too; otherwise they stay held and
-        are released from the stock holds.
+        holds) until a re-check passes or someone releases it here. Several failed
+        checks can each hold the output: name the ones to release in `hold_ids`; the
+        others stay in force.
 
 
         :::info[Required scope: `manufacturing:write`]
@@ -1404015,6 +1405190,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        With `release_held_lots` the units the chosen holds keep are released too,
+        except units another active hold still covers and units a person had quarantined
+        by hand before. Otherwise they stay held and are released from the stock holds.
 
 
         Authentication: Requires Bearer token (`manufacturing` scope) and the `inventory.manage_quality`
@@ -1404027,12 +1405207,33 @@ paths:
 
         - `release_held_lots` (optional, boolean, default false)
 
+        - `hold_ids` (array of integers, from `output_hold.holds` on the order): required
+        when more than one hold is active, optional with a single one
 
-        Response: the released hold; `released_quantity` is the units of the lots
-        it already held that were released with it (0 unless `release_held_lots`).
+        - `seen_hold_ids` (optional, array of integers): every active hold your user
+        was shown. The release is refused when the active holds differ, so nobody
+        releases stock on an outdated list
+
+        - `max_released_quantity` (optional, number, min 0): the most units your user
+        agreed to put on sale. The release is refused when it would put more on sale,
+        for example because more output was recorded under the hold meanwhile. Use
+        0 when the units should pass to another active hold
 
 
-        422 with errors under `hold` when the order''s output is not on hold.'
+        Response: the released hold (the oldest one released); `released_quantity`
+        is the units that went back on sale, `released_hold_ids` every hold released,
+        and `still_on_hold` whether another failed check still holds the order''s
+        output.
+
+
+        422 with errors under `hold` when the order''s output is not on hold, and
+        under `hold_ids` when several are active and none was named, a named one is
+        no longer active, or the active holds differ from `seen_hold_ids`.
+
+
+        409 `output_hold_releases_more` when the release would put more units on sale
+        than `max_released_quantity`: nothing is released, and `releasable_quantity`
+        is the number to confirm and send back.'
       requestBody:
         content:
           application/json:
@@ -1404043,9 +1405244,25 @@ paths:
                   type: string
                 release_held_lots:
                   type: boolean
+                hold_ids:
+                  type: array
+                  items:
+                    type: integer
+                seen_hold_ids:
+                  type: array
+                  items:
+                    type: integer
+                max_released_quantity:
+                  type: integer
               example:
                 reason: Re-weighed every case
                 release_held_lots: true
+                hold_ids:
+                - 9
+                seen_hold_ids:
+                - 9
+                - 12
+                max_released_quantity: 0
       parameters:
       - name: manufacturingOrder
         in: path
@@ -1404084,6 +1405301,12 @@ paths:
                         type: boolean
                       released_quantity:
                         type: integer
+                      released_hold_ids:
+                        type: array
+                        items:
+                          type: integer
+                      still_on_hold:
+                        type: boolean
                 example:
                   data:
                     id: 9
@@ -1404093,8 +1405316,11 @@ paths:
                     release_reason: Re-weighed every case
                     released_held_lots: true
                     released_quantity: 8
-        '422':
-          description: Unprocessable Entity
+                    released_hold_ids:
+                    - 9
+                    still_on_hold: false
+        '409':
+          description: Conflict
           headers:
             Content-Type:
               schema:
@@ -1404107,18 +1405333,43 @@ paths:
                 properties:
                   message:
                     type: string
-                  errors:
-                    type: object
-                    properties:
-                      hold:
-                        type: array
-                        items:
-                          type: string
+                  code:
+                    type: string
+                  releasable_quantity:
+                    type: integer
                 example:
-                  message: This order's output is not on hold.
-                  errors:
-                    hold:
-                    - This order's output is not on hold.
+                  message: This release would put 120 units on sale. Confirm it to
+                    go on.
+                  code: output_hold_releases_more
+                  releasable_quantity: 120
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Not on hold
+                  value:
+                    message: This order's output is not on hold.
+                    errors:
+                      hold:
+                      - This order's output is not on hold.
+                example-1:
+                  summary: 422 Several holds
+                  value:
+                    message: Several failed checks hold this order's output. Choose
+                      which holds to release.
+                    errors:
+                      hold_ids:
+                      - Several failed checks hold this order's output. Choose which
+                        holds to release.
         '429': *id001
         '401': *id002
         '403': *id005
