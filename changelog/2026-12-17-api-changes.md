@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 78 additions, 6 changes.
+description: This release includes 93 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 78 additions, 6 changes.
+This release includes 93 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -51,6 +51,22 @@ This release includes 78 additions, 6 changes.
 - `POST /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/photos` — Upload Work Step Check Entry Photo
 - `DELETE /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/sign` — Clear Work Step Check Worksheet Sign-off
 - `POST /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/sign` — Sign Work Step Check Worksheet Field
+
+### Fulfillment Orders
+- `GET /api/v2/check-templates/sales_fulfillment` — List Delivery Checklist Templates
+- `POST /api/v2/check-templates/sales_fulfillment` — Create Delivery Checklist Template
+- `GET /api/v2/check-templates/sales_fulfillment/meta` — Get Delivery Checklist Template Options
+- `DELETE /api/v2/check-templates/sales_fulfillment/{template}` — Delete Delivery Checklist Template
+- `GET /api/v2/check-templates/sales_fulfillment/{template}` — Get Delivery Checklist Template
+- `PUT /api/v2/check-templates/sales_fulfillment/{template}` — Update Delivery Checklist Template
+- `POST /api/v2/check-templates/sales_fulfillment/{template}/archive` — Archive Delivery Checklist Template
+- `POST /api/v2/check-templates/sales_fulfillment/{template}/publish` — Publish Delivery Checklist Template
+- `POST /api/v2/check-templates/sales_fulfillment/{template}/unarchive` — Unarchive Delivery Checklist Template
+- `GET /api/v2/check-templates/sales_fulfillment/{template}/versions` — List Delivery Checklist Template Versions
+- `GET /api/v2/fulfillment-orders/{fulfillmentOrder}/delivery-checks` — List Fulfillment Order Delivery Checks
+- `GET /api/v2/fulfillment-orders/{fulfillmentOrder}/delivery-checks/preview` — Preview Fulfillment Order Delivery Checks
+- `POST /api/v2/fulfillment-orders/{fulfillmentOrder}/delivery-checks/{template}/release` — Release Fulfillment Order Delivery Check
+- `POST /api/v2/fulfillment-orders/{fulfillmentOrder}/delivery-checks/{template}/start` — Start Fulfillment Order Delivery Check
 
 ### Hub
 - `POST /api/v2/e-sign/badge-lookup` — Look Up Signing Badge (Any Check)
@@ -122,6 +138,7 @@ This release includes 78 additions, 6 changes.
 - `GET /api/sales-orders/{salesOrder}/tax-relief/file` — Download Sales Order Tax Relief File
 - `POST /api/sales-orders/{salesOrder}/tax-relief/preview` — Preview Sales Order Tax Relief
 - `PUT /api/sales-orders/{salesOrder}/tax-relief/rates` — Set Sales Order Tax Relief Rates
+- `GET /api/v2/sales-orders/{salesOrder}/delivery-checks` — List Sales Order Delivery Checks
 
 ### Sensors
 - `GET /api/v2/quality/sensors/devices/{device}/check-items` — List Sensor Check Questions
