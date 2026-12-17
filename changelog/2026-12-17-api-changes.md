@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 95 additions, 9 changes.
+description: This release includes 101 additions, 9 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 95 additions, 9 changes.
+This release includes 101 additions, 9 changes.
 
 <!-- truncate -->
 
@@ -59,7 +59,6 @@ This release includes 95 additions, 9 changes.
 - `GET /api/v2/check-templates/sales_fulfillment/meta` — Get Delivery Checklist Template Options
 - `DELETE /api/v2/check-templates/sales_fulfillment/{template}` — Delete Delivery Checklist Template
 - `GET /api/v2/check-templates/sales_fulfillment/{template}` — Get Delivery Checklist Template
-- `PUT /api/v2/check-templates/sales_fulfillment/{template}` — Update Delivery Checklist Template
 - `POST /api/v2/check-templates/sales_fulfillment/{template}/archive` — Archive Delivery Checklist Template
 - `POST /api/v2/check-templates/sales_fulfillment/{template}/publish` — Publish Delivery Checklist Template
 - `POST /api/v2/check-templates/sales_fulfillment/{template}/unarchive` — Unarchive Delivery Checklist Template
@@ -81,6 +80,11 @@ This release includes 95 additions, 9 changes.
 ### Inventory Intelligence
 - `GET /api/v2/cash-flow/settings` — Get Cash Flow Settings
 - `PUT /api/v2/cash-flow/settings` — Update Cash Flow Settings
+
+### Ledger (Accounting v2)
+- `DELETE /api/ledger/close/periods/{period}/fx-revaluation` — Undo FX Revaluation
+- `GET /api/ledger/close/periods/{period}/fx-revaluation` — Get FX Revaluation
+- `POST /api/ledger/close/periods/{period}/fx-revaluation` — Post FX Revaluation
 
 ### Products
 - `GET /api/products/tax-rates` — Get Product Tax Rates
@@ -131,6 +135,9 @@ This release includes 95 additions, 9 changes.
 - `GET /api/sales-targets/performance` — Get Sales Target Performance
 - `POST /api/sales-targets/seed` — Seed Sales Targets
 - `POST /api/v2/exports/marketing-pnl` — Export Marketing P&L
+- `GET /api/v2/reports/fx-gains-losses` — List Exchange Gains and Losses Entries
+- `GET /api/v2/reports/fx-gains-losses/export` — Export Exchange Gains and Losses
+- `GET /api/v2/reports/fx-gains-losses/summary` — Get Exchange Gains and Losses Summary
 
 ### Sales Orders
 - `DELETE /api/sales-orders/{salesOrder}/tax-relief` — Charge Tax on Sales Order Again
@@ -146,6 +153,8 @@ This release includes 95 additions, 9 changes.
 
 ### Work Step Checks
 - `GET /api/v2/manufacturing-orders/{manufacturingOrder}/step-checks` — List Manufacturing Order Step Checks
+
+_…plus 1 more (see the API reference)._
 
 ## Changed
 
