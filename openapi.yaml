@@ -128514,7 +128514,10 @@ paths:
 
         `channel_unlist_unsupported_reason` is set when the listing''s channel cannot
         end or recover listings through its API (it unlists only in its own seller
-        portal, e.g. Target Plus); null otherwise.
+        portal, e.g. Target Plus); null otherwise. `channel_delete_unsupported_reason`
+        is set when the channel can end and recover this listing but not delete it
+        (e.g. Faire). `acts_on_whole_channel_product` is true when ending or recovering
+        the listing changes every variant of its product on the channel.
 
 
         **Auction fields** (channels whose listings can be auctions, such as eBay):
@@ -128581,6 +128584,11 @@ paths:
                         channel_unlist_unsupported_reason:
                           type: string
                           nullable: true
+                        channel_delete_unsupported_reason:
+                          type: string
+                          nullable: true
+                        acts_on_whole_channel_product:
+                          type: boolean
                         listing_format:
                           type: string
                           nullable: true
@@ -128647,6 +128655,8 @@ paths:
                       Date has passed.
                     remote_status_checked_at: '2026-09-16T00:00:52+00:00'
                     channel_unlist_unsupported_reason: null
+                    channel_delete_unsupported_reason: null
+                    acts_on_whole_channel_product: false
                     listing_format: null
                     ends_at: null
                     archive_label: null
@@ -131846,11 +131856,13 @@ paths:
 
         - WooCommerce: trashes the product (DELETE without force, reversible)
 
+        - Faire: unpublishes the product and all its variants (reversible)
+
 
         On success the local ProductListing''s remote_status is stamped with the channel-side
         state the listing was left in — `missing` for hard deletes/retires (Amazon,
-        eBay, Walmart) or `archived` for native unpublish (Shopify, BigCommerce, WooCommerce)
-        — so the Publish matrix demotes the cell and offers a republish.
+        eBay, Walmart) or `archived` for native unpublish (Shopify, BigCommerce, WooCommerce,
+        Faire) — so the Publish matrix demotes the cell and offers a republish.
 
 
         Authentication: Requires Bearer token.
@@ -947349,6 +947361,8 @@ paths:
                           type: boolean
                         sync_due_dates:
                           type: boolean
+                        terms_from_ship_date:
+                          type: boolean
                         connection_status:
                           type: string
                         created_at:
@@ -947365,6 +947379,7 @@ paths:
                     is_authenticated: true
                     is_auto_sync_enabled: true
                     sync_due_dates: true
+                    terms_from_ship_date: false
                     connection_status: connected
                     created_at: '2024-01-01T00:00:00.000000Z'
                     updated_at: '2024-01-01T00:00:00.000000Z'
@@ -947439,7 +947454,23 @@ paths:
         :::
 
 
-        Requires the `integrations.update` permission.'
+        Requires the `integrations.update` permission.
+
+
+        **Body** (all optional)
+
+        - is_automatic_sync_enabled (boolean): sync automatically
+
+        - name (string): the connection''s name
+
+        - sync_due_dates (boolean): send payment due dates to QuickBooks
+
+        - terms_from_ship_date (boolean, default false): count payment terms from
+        the day the order first ships instead of the order date. When an order ships,
+        the new due date is saved on the order and sent to its QuickBooks invoice.
+        Needs `sync_due_dates`; applies to invoices that cover the whole order. Orders
+        that shipped before it was turned on, paid invoices and closed periods keep
+        their due date.'
       requestBody:
         content:
           application/json:
@@ -947450,9 +947481,15 @@ paths:
                   type: boolean
                 name:
                   type: string
+                sync_due_dates:
+                  type: boolean
+                terms_from_ship_date:
+                  type: boolean
               example:
                 is_automatic_sync_enabled: true
                 name: My Company QBO
+                sync_due_dates: true
+                terms_from_ship_date: false
       parameters:
       - name: id
         in: path
@@ -947495,6 +947532,8 @@ paths:
                         type: boolean
                       sync_due_dates:
                         type: boolean
+                      terms_from_ship_date:
+                        type: boolean
                       connection_status:
                         type: string
                       created_at:
@@ -947512,6 +947551,7 @@ paths:
                     is_authenticated: true
                     is_auto_sync_enabled: true
                     sync_due_dates: true
+                    terms_from_ship_date: false
                     connection_status: connected
                     created_at: '2024-01-01T00:00:00.000000Z'
                     updated_at: '2024-01-01T00:00:00.000000Z'
@@ -964861,6 +964901,688 @@ paths:
         '422': *id004
       x-required-scope: accounting:write
       operationId: post-api-qbo-tax-code-mappings-bulk-update
+  /api/qbo/term-mappings:
+    get:
+      tags:
+      - QuickBooks Online
+      summary: List Payment Term Mappings
+      description: 'Lists your payment terms that apply to sales, each with the QuickBooks
+        term it is mapped to.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        A term with no mapping may carry a suggestion in `suggested_qbo_term`; `suggested_by`
+        is `name` (same name) or `days` (the only QuickBooks term with the same days
+        and early-payment discount). Suggestions are never applied automatically.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        payment_term_id:
+                          type: integer
+                        payment_term_name:
+                          type: string
+                        due_date_type:
+                          type: string
+                        net_days:
+                          type: integer
+                        qbo_term:
+                          type: string
+                          nullable: true
+                        is_mapped:
+                          type: boolean
+                        suggested_qbo_term:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            qbo_id:
+                              type: string
+                            name:
+                              type: string
+                            type:
+                              type: string
+                            due_days:
+                              type: integer
+                            day_of_month_due:
+                              type: string
+                              nullable: true
+                            discount_percent:
+                              type: string
+                              nullable: true
+                            discount_days:
+                              type: string
+                              nullable: true
+                            active:
+                              type: boolean
+                        suggested_by:
+                          type: string
+                  meta:
+                    type: object
+                    properties:
+                      total_payment_terms:
+                        type: integer
+                      mapped_count:
+                        type: integer
+                      unmapped_count:
+                        type: integer
+                example:
+                  success: true
+                  data:
+                  - payment_term_id: 1
+                    payment_term_name: Net 30
+                    due_date_type: from_invoice_date
+                    net_days: 30
+                    qbo_term: null
+                    is_mapped: false
+                    suggested_qbo_term:
+                      id: 3
+                      qbo_id: '3'
+                      name: Net 30
+                      type: STANDARD
+                      due_days: 30
+                      day_of_month_due: null
+                      discount_percent: null
+                      discount_days: null
+                      active: true
+                    suggested_by: name
+                  - payment_term_id: 2
+                    payment_term_name: End of month
+                    due_date_type: end_of_month
+                    net_days: 0
+                    qbo_term: null
+                    is_mapped: false
+                    suggested_qbo_term: null
+                    suggested_by: null
+                  meta:
+                    total_payment_terms: 2
+                    mapped_count: 0
+                    unmapped_count: 2
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  success: false
+                  error: No QBO integration found
+                  message: Please set up your QuickBooks Online integration first.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-qbo-term-mappings
+  /api/qbo/term-mappings/available-terms:
+    get:
+      tags:
+      - QuickBooks Online
+      summary: Get Available QuickBooks Terms
+      description: 'Lists the active QuickBooks terms a payment term can be mapped
+        to, as last read from QuickBooks.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `type` is `STANDARD` (due a number of days after the invoice date) or `DATE_DRIVEN`
+        (due on a day of the month).'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        qbo_id:
+                          type: string
+                        name:
+                          type: string
+                        type:
+                          type: string
+                        due_days:
+                          type: integer
+                        day_of_month_due:
+                          type: string
+                          nullable: true
+                        discount_percent:
+                          type: string
+                          nullable: true
+                        discount_days:
+                          type: string
+                          nullable: true
+                        active:
+                          type: boolean
+                example:
+                  success: true
+                  data:
+                  - id: 3
+                    qbo_id: '3'
+                    name: Net 30
+                    type: STANDARD
+                    due_days: 30
+                    day_of_month_due: null
+                    discount_percent: null
+                    discount_days: null
+                    active: true
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  success: false
+                  error: No QBO integration found
+                  message: Please set up your QuickBooks Online integration first.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-qbo-term-mappings-available-terms
+  /api/qbo/term-mappings/refresh:
+    post:
+      tags:
+      - QuickBooks Online
+      summary: Refresh QuickBooks Terms
+      description: 'Reads the list of terms from QuickBooks now, then returns the
+        mappings. The list is also read once a day.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Requires the `accounting.manage_settings` permission.'
+      requestBody:
+        content: {}
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        payment_term_id:
+                          type: integer
+                        payment_term_name:
+                          type: string
+                        due_date_type:
+                          type: string
+                        net_days:
+                          type: integer
+                        qbo_term:
+                          type: string
+                          nullable: true
+                        is_mapped:
+                          type: boolean
+                        suggested_qbo_term:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            qbo_id:
+                              type: string
+                            name:
+                              type: string
+                            type:
+                              type: string
+                            due_days:
+                              type: integer
+                            day_of_month_due:
+                              type: string
+                              nullable: true
+                            discount_percent:
+                              type: string
+                              nullable: true
+                            discount_days:
+                              type: string
+                              nullable: true
+                            active:
+                              type: boolean
+                        suggested_by:
+                          type: string
+                  meta:
+                    type: object
+                    properties:
+                      total_payment_terms:
+                        type: integer
+                      mapped_count:
+                        type: integer
+                      unmapped_count:
+                        type: integer
+                example:
+                  success: true
+                  data:
+                  - payment_term_id: 1
+                    payment_term_name: Net 30
+                    due_date_type: from_invoice_date
+                    net_days: 30
+                    qbo_term: null
+                    is_mapped: false
+                    suggested_qbo_term:
+                      id: 3
+                      qbo_id: '3'
+                      name: Net 30
+                      type: STANDARD
+                      due_days: 30
+                      day_of_month_due: null
+                      discount_percent: null
+                      discount_days: null
+                      active: true
+                    suggested_by: name
+                  - payment_term_id: 2
+                    payment_term_name: End of month
+                    due_date_type: end_of_month
+                    net_days: 0
+                    qbo_term: null
+                    is_mapped: false
+                    suggested_qbo_term: null
+                    suggested_by: null
+                  meta:
+                    total_payment_terms: 2
+                    mapped_count: 0
+                    unmapped_count: 2
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  error:
+                    type: string
+                  required_permissions:
+                    type: array
+                    items:
+                      type: string
+                example:
+                  message: 'Your user account is missing the required permission:
+                    accounting.manage_settings. This is a role permission, not a token
+                    scope — the token itself is valid.'
+                  error: insufficient_permission
+                  required_permissions:
+                  - accounting.manage_settings
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  success: false
+                  error: No QBO integration found
+                  message: Please set up your QuickBooks Online integration first.
+        '502':
+          description: Bad Gateway
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  success: false
+                  error: QuickBooks terms not refreshed
+                  message: The payment terms could not be read from QuickBooks. Check
+                    the connection and try again.
+        '429': *id001
+        '401': *id002
+        '422': *id004
+      x-required-scope: accounting:write
+      operationId: post-api-qbo-term-mappings-refresh
+  /api/qbo/term-mappings/bulk-update:
+    post:
+      tags:
+      - QuickBooks Online
+      summary: Bulk Update Payment Term Mappings
+      description: 'Maps payment terms to QuickBooks terms. Terms you leave out keep
+        their mapping. All mappings are saved, or none.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Requires the `accounting.manage_settings` permission.
+
+
+        **Body**
+
+        - mappings (array, required): 1 to 500 mappings
+
+        - mappings[].payment_term_id (integer, required): a payment term that applies
+        to sales; each may appear once
+
+        - mappings[].qbo_term_id (integer|null, required): the `id` of an active term
+        from Get Available QuickBooks Terms, or null to remove the mapping
+
+
+        A mapped term is sent on invoices created from then on, with the order''s
+        due date while payment due dates are being sent. Invoices already in QuickBooks
+        are not sent again.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mappings:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      payment_term_id:
+                        type: integer
+                      qbo_term_id:
+                        type: integer
+              example:
+                mappings:
+                - payment_term_id: 1
+                  qbo_term_id: 3
+                - payment_term_id: 2
+                  qbo_term_id: null
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        payment_term_id:
+                          type: integer
+                        payment_term_name:
+                          type: string
+                        due_date_type:
+                          type: string
+                        net_days:
+                          type: integer
+                        qbo_term:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            qbo_id:
+                              type: string
+                            name:
+                              type: string
+                            type:
+                              type: string
+                            due_days:
+                              type: integer
+                            day_of_month_due:
+                              type: string
+                              nullable: true
+                            discount_percent:
+                              type: string
+                              nullable: true
+                            discount_days:
+                              type: string
+                              nullable: true
+                            active:
+                              type: boolean
+                        is_mapped:
+                          type: boolean
+                        suggested_qbo_term:
+                          type: string
+                          nullable: true
+                        suggested_by:
+                          type: string
+                          nullable: true
+                  meta:
+                    type: object
+                    properties:
+                      total_payment_terms:
+                        type: integer
+                      mapped_count:
+                        type: integer
+                      unmapped_count:
+                        type: integer
+                example:
+                  success: true
+                  data:
+                  - payment_term_id: 1
+                    payment_term_name: Net 30
+                    due_date_type: from_invoice_date
+                    net_days: 30
+                    qbo_term:
+                      id: 3
+                      qbo_id: '3'
+                      name: Net 30
+                      type: STANDARD
+                      due_days: 30
+                      day_of_month_due: null
+                      discount_percent: null
+                      discount_days: null
+                      active: true
+                    is_mapped: true
+                    suggested_qbo_term: null
+                    suggested_by: null
+                  - payment_term_id: 2
+                    payment_term_name: End of month
+                    due_date_type: end_of_month
+                    net_days: 0
+                    qbo_term: null
+                    is_mapped: false
+                    suggested_qbo_term: null
+                    suggested_by: null
+                  meta:
+                    total_payment_terms: 2
+                    mapped_count: 1
+                    unmapped_count: 1
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  error:
+                    type: string
+                  required_permissions:
+                    type: array
+                    items:
+                      type: string
+                example:
+                  message: 'Your user account is missing the required permission:
+                    accounting.manage_settings. This is a role permission, not a token
+                    scope — the token itself is valid.'
+                  error: insufficient_permission
+                  required_permissions:
+                  - accounting.manage_settings
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  success: false
+                  error: No QBO integration found
+                  message: Please set up your QuickBooks Online integration first.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      mappings.1.payment_term_id:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: A payment term can be mapped only once.
+                  errors:
+                    mappings.1.payment_term_id:
+                    - A payment term can be mapped only once.
+        '429': *id001
+        '401': *id002
+      x-required-scope: accounting:write
+      operationId: post-api-qbo-term-mappings-bulk-update
   /api/qbo/customers/match-runs/{matchRun}:
     delete:
       tags:
@@ -1190542,8 +1191264,8 @@ paths:
 
 
         `supports_archive` is true when the channel can deactivate a listing; `supports_lifecycle`
-        is true when it can also recover (reactivate/restore) and permanently delete
-        a listing. TikTok Shop is the first channel to support the full lifecycle.
+        is true when it can also recover (reactivate/restore) a listing; `supports_delete`
+        is true when it can permanently delete one.
 
 
         Authentication: Requires Bearer token.
@@ -1190551,8 +1191273,18 @@ paths:
 
         `supports_publish` is whether the channel can publish from SKU.io. `supports_archive`
         is false on a channel that only unlists items in its own seller portal (`archive_strategy:
-        channel_portal`, e.g. Target Plus); `supports_lifecycle` covers recover and
-        delete. `archive_strategy` is `end`, `out_of_stock` or `channel_portal`.'
+        channel_portal`, e.g. Target Plus); `supports_lifecycle` covers recover. `archive_strategy`
+        is `end`, `out_of_stock` or `channel_portal`.
+
+
+        `supports_delete` is false on a channel that can archive and recover but not
+        delete (e.g. Faire), and `delete_unsupported_reason` says why; it is null
+        otherwise.
+
+
+        `acts_on_whole_product` is true when the channel archives and recovers whole
+        products (e.g. Faire): acting on one variant changes every variant of that
+        product.'
       parameters:
       - name: product_ids[]
         in: query
@@ -1190605,6 +1191337,13 @@ paths:
                               type: boolean
                             archive_strategy:
                               type: string
+                            supports_delete:
+                              type: boolean
+                            delete_unsupported_reason:
+                              type: string
+                              nullable: true
+                            acts_on_whole_product:
+                              type: boolean
                 example:
                   data:
                     total_selected: 2
@@ -1190620,6 +1191359,9 @@ paths:
                       supports_archive: true
                       supports_lifecycle: true
                       archive_strategy: end
+                      supports_delete: true
+                      delete_unsupported_reason: null
+                      acts_on_whole_product: false
                     - sales_channel_id: 3
                       integration_instance_id: 7
                       name: Shopify — US
@@ -1190631,6 +1191373,9 @@ paths:
                       supports_archive: true
                       supports_lifecycle: false
                       archive_strategy: end
+                      supports_delete: false
+                      delete_unsupported_reason: null
+                      acts_on_whole_product: false
                     - sales_channel_id: 9
                       integration_instance_id: 21
                       name: Target Plus
@@ -1190642,6 +1191387,24 @@ paths:
                       supports_archive: false
                       supports_lifecycle: false
                       archive_strategy: channel_portal
+                      supports_delete: false
+                      delete_unsupported_reason: null
+                      acts_on_whole_product: false
+                    - sales_channel_id: 11
+                      integration_instance_id: 27
+                      name: Faire
+                      integration_name: Faire
+                      integration_image_url: https://cdn.sku.io/integrations/faire.png
+                      listed_count: 2
+                      not_listed_count: 0
+                      supports_publish: true
+                      supports_archive: true
+                      supports_lifecycle: true
+                      supports_delete: false
+                      delete_unsupported_reason: SKU.io can't delete a product on
+                        Faire. Archive it to unpublish it, or delete it in Faire itself.
+                      acts_on_whole_product: true
+                      archive_strategy: end
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1190683,7 +1191446,11 @@ paths:
         Each action carries `unsupported_reason`: null when the action is supported
         (or the channel gives no reason), otherwise the channel''s explanation, e.g.
         "This channel has no API to unlist items. Unlist them in the channel''s seller
-        portal; SKU.io shows them as archived after its next status read."'
+        portal; SKU.io shows them as archived after its next status read."
+
+
+        Delete is unsupported, with a reason, on a channel that can archive and recover
+        but not delete (e.g. Faire).'
       parameters:
       - name: sales_channel_id
         in: query
@@ -1190826,7 +1191593,12 @@ paths:
         - `delete` permanently removes the listing from the channel.
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        On a channel that changes whole products (`acts_on_whole_product` in List
+        Channels for Products), the channel is asked once per product, and every variant
+        of it changes, including variants you did not select.'
       requestBody:
         content:
           application/json:
@@ -1205245,7 +1206017,10 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        On Faire this publishes the product again, with all its variants.'
       requestBody:
         content: {}
       parameters:
@@ -1206337,7 +1207112,12 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        A channel that can end a listing but not delete it (e.g. Faire) returns 422
+        with code `not_supported`, and the local record is kept, unless the listing
+        never went live.'
       requestBody:
         content: {}
       parameters:
@@ -1206383,23 +1207163,22 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        code:
-                          type: string
-                        message:
-                          type: string
-                example:
-                  message: Failed to delete the listing from the channel.
-                  errors:
-                  - code: channel_rejected
-                    message: The channel rejected the request.
+              examples:
+                example-0:
+                  summary: 422 Channel Error
+                  value:
+                    message: Failed to delete the listing from the channel.
+                    errors:
+                    - code: channel_rejected
+                      message: The channel rejected the request.
+                example-1:
+                  summary: 422 Delete Not Supported
+                  value:
+                    message: Failed to delete the listing from the channel.
+                    errors:
+                    - code: not_supported
+                      message: SKU.io can't delete a product on Faire. Archive it
+                        to unpublish it, or delete it in Faire itself.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1401384,6 +1402163,7 @@ paths:
                       payment_term_name: Net 30
                       payment_due_date: '2026-07-18'
                       due_date_source: derived
+                      payment_terms_start_date: null
                       credit_hold_status: null
                       credit_held_at: null
                       credit_hold_released_at: null
@@ -1401516,6 +1402296,7 @@ paths:
                       payment_term_name: Net 30
                       payment_due_date: '2026-07-18'
                       due_date_source: derived
+                      payment_terms_start_date: null
                       credit_hold_status: null
                       credit_held_at: null
                       credit_hold_released_at: null
@@ -1402392,6 +1403173,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                         nullable: true
@@ -1402984,6 +1403768,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-05'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: null
                     credit_held_at: null
                     credit_hold_released_at: null
@@ -1403487,6 +1404272,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                         nullable: true
@@ -1404079,6 +1404867,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-05'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: null
                     credit_held_at: null
                     credit_hold_released_at: null
@@ -1404608,6 +1405397,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                         nullable: true
@@ -1405256,6 +1406048,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-05'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: null
                     credit_held_at: null
                     credit_hold_released_at: null
@@ -1405862,6 +1406655,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                       credit_held_at:
@@ -1406451,6 +1407247,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-07'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: released
                     credit_held_at: '2026-07-08T09:30:01+00:00'
                     credit_hold_released_at: '2026-07-09T15:42:10+00:00'
@@ -1406916,6 +1407713,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                       credit_held_at:
@@ -1407496,6 +1408296,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-07'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: released
                     credit_held_at: '2026-07-08T09:30:01+00:00'
                     credit_hold_released_at: '2026-07-09T15:42:10+00:00'
@@ -1419297,6 +1420098,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                       credit_held_at:
@@ -1420477,6 +1421281,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-07-18'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: released
                     credit_held_at: '2026-06-18T14:23:15+00:00'
                     credit_hold_released_at: '2026-06-20T09:12:44+00:00'
@@ -1425846,6 +1426651,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                         nullable: true
@@ -1426514,6 +1427322,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-05'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: null
                     credit_held_at: null
                     credit_hold_released_at: null
@@ -1427075,6 +1427884,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       credit_hold_status:
                         type: string
                         nullable: true
@@ -1427751,6 +1428563,7 @@ paths:
                     payment_term_name: Net 30
                     payment_due_date: '2026-08-05'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     credit_hold_status: null
                     credit_held_at: null
                     credit_hold_released_at: null
@@ -1619929,6 +1620742,9 @@ paths:
                           type: string
                         due_date_source:
                           type: string
+                        payment_terms_start_date:
+                          type: string
+                          nullable: true
                         needs_shipment_link:
                           type: boolean
                         other_date:
@@ -1620057,6 +1620873,7 @@ paths:
                     purchase_invoice_date: '2024-01-20'
                     due_date: '2024-02-20'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     needs_shipment_link: false
                     other_date: null
                     currency_id: 1
@@ -1620906,6 +1621723,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       needs_shipment_link:
                         type: boolean
                       due_date_basis:
@@ -1621250,6 +1622070,7 @@ paths:
                     posting_date: null
                     due_date: '2024-02-20'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     needs_shipment_link: false
                     due_date_basis:
                       kind: term
@@ -1622388,6 +1623209,9 @@ paths:
                         type: string
                       due_date_source:
                         type: string
+                      payment_terms_start_date:
+                        type: string
+                        nullable: true
                       payment_term_name:
                         type: string
                       payment_term_snapshot:
@@ -1622432,6 +1623256,7 @@ paths:
                     purchase_invoice_date: '2026-01-01'
                     due_date: '2026-01-31'
                     due_date_source: derived
+                    payment_terms_start_date: null
                     payment_term_name: Net 30
                     payment_term_snapshot:
                       payment_term_id: 2
@@ -1623358,6 +1624183,7 @@ paths:
                       auto_link_enabled: true
                       due_date: '2026-04-09'
                       due_date_source: derived
+                      payment_terms_start_date: null
                       due_date_basis:
                         kind: shipment
                         label: IS-00087 dispatched 10 Mar 2026 + 30 days
@@ -1623393,6 +1624219,7 @@ paths:
                       auto_link_enabled: false
                       due_date: '2026-04-30'
                       due_date_source: derived
+                      payment_terms_start_date: null
                       due_date_basis:
                         kind: order
                         label: PO ETD 31 Mar 2026 + 30 days (projected)
@@ -2061830,6 +2062657,39 @@ paths:
         `sku: null` and falls back to the line''s own description for `name`.
 
 
+        **Backorder payload notes** (`sales_order.backordered`, `sales_order.backorder_cleared`)
+
+
+        - `sales_order.backordered` fires once when an open order goes from no line
+        waiting on stock to at least one, whichever change caused it. It fires once
+        per order, not per line, and not again while the order stays short. If the
+        order gets its stock and later runs short again, it fires again.
+
+        - `sales_order.backorder_cleared` fires once when that order is no longer
+        waiting: the stock arrived or was freed up, or the short quantity was removed.
+        A cancelled or archived order does not fire it.
+
+        - Both arrive one to two minutes after the change. A shortage that is gone
+        before then is not reported. When one change affects many orders, up to 100
+        orders are sent per minute, oldest first.
+
+        - Orders already short when you subscribe are not sent. Draft, reserved, cancelled,
+        archived, fully shipped and historically imported orders, drop-ship lines,
+        stock held by a sales channel, pre-orders and products that are not released
+        yet do not count.
+
+        - The payload is the sales order payload plus `sales_channel_id`, `sales_channel_name`,
+        `summary` (one line ready for a message), `link` and `backordered_at`.
+
+        - `sales_order.backordered` adds `short_lines` (capped at 100; `short_line_count`
+        is the true total) and `expected_date`. A short line''s `expected_date` is
+        when its last short unit is due, or `null` when purchase orders with a date
+        do not cover every short unit. The order''s `expected_date` is the latest
+        of them, or `null` when any line has none.
+
+        - `sales_order.backorder_cleared` adds `cleared_at`.
+
+
         **Purchase order payload notes**
 
 
@@ -2062154,11 +2063014,11 @@ paths:
           type: string
         required: true
         description: 'Required. Wire event name. One of: sales_order.created, sales_order.shipped,
-          sales_order.cancelled, sales_order.updated, fulfillment.shipped, purchase_order.created,
-          purchase_order.approved, purchase_order.submitted, purchase_order.received,
-          purchase_order.partially_received, inventory.adjusted, inventory.level_changed,
-          warehouse_transfer.shipped, warehouse_transfer.received, product.created,
-          product.updated, customer.created, customer.updated, supplier_product.availability_changed,
+          sales_order.cancelled, sales_order.updated, sales_order.backordered, sales_order.backorder_cleared,
+          fulfillment.shipped, purchase_order.created, purchase_order.approved, purchase_order.submitted,
+          purchase_order.received, purchase_order.partially_received, inventory.adjusted,
+          inventory.level_changed, warehouse_transfer.shipped, warehouse_transfer.received,
+          product.created, product.updated, customer.created, customer.updated, supplier_product.availability_changed,
           export.completed, export.failed, tiktok_post.status_changed, quality_incident.created,
           quality_incident.status_changed, quality_incident.closed, quality_hold.placed,
           quality_hold.released, quality_disposition.executed, quality_capa.opened,
@@ -2062236,6 +2063096,80 @@ paths:
                           warehouse_id: 2
                           warehouse_name: Main Warehouse
                 example-1:
+                  summary: 200 OK — sales_order.backordered
+                  value:
+                    data:
+                    - event: sales_order.backordered
+                      occurred_at: '2026-06-15T14:03:11+00:00'
+                      data:
+                        id: 4821
+                        order_number: SO-10293
+                        customer_po_number: PO-55821
+                        status: open
+                        fulfillment_status: unfulfilled
+                        currency: USD
+                        subtotal: '129.90'
+                        tax_total: '10.39'
+                        total: '140.29'
+                        line_count: 2
+                        customer_id: 312
+                        customer_name: Blue Bottle Retail
+                        customer_email: purchasing@bluebottleretail.example
+                        customer_company: Blue Bottle Retail LLC
+                        shipping_name: Jane Doe
+                        shipping_email: jane@example.com
+                        shipping_phone: +1-415-555-0142
+                        shipping_address1: 1200 Harbor Street
+                        shipping_city: San Francisco
+                        shipping_province: CA
+                        shipping_zip: '94103'
+                        shipping_country: US
+                        store_id: 7
+                        store_name: Harbor Street Outlet
+                        warehouse_id: 2
+                        warehouse_name: Main Warehouse
+                        order_date: '2026-06-15T14:03:11+00:00'
+                        ship_by_date: '2026-06-18T00:00:00+00:00'
+                        fulfilled_at: null
+                        canceled_at: null
+                        created_at: '2026-06-15T14:03:11+00:00'
+                        updated_at: '2026-06-15T14:03:11+00:00'
+                        lines:
+                        - id: 88231
+                          sku: WIDGET-BLK
+                          name: Black Widget
+                          quantity: 2
+                          unit_price: '49.95'
+                          total: '99.90'
+                          warehouse_id: 2
+                          warehouse_name: Main Warehouse
+                        - id: 88232
+                          sku: GADGET-SM
+                          name: Small Gadget
+                          quantity: 1
+                          unit_price: '30.00'
+                          total: '30.00'
+                          warehouse_id: 2
+                          warehouse_name: Main Warehouse
+                        sales_channel_id: 4
+                        sales_channel_name: Shopify
+                        summary: 'Sales order SO-10293 (Blue Bottle Retail, Shopify)
+                          is waiting on stock: 2 x WIDGET-BLK (expected Jun 24, 2026).'
+                        link: https://your-tenant.sku.io/v2/orders/sales-orders/4821
+                        backordered_at: '2026-06-15T14:04:00+00:00'
+                        expected_date: '2026-06-24'
+                        short_line_count: 1
+                        short_lines:
+                        - sales_order_line_id: 88231
+                          product_id: 1207
+                          sku: WIDGET-BLK
+                          name: Black Widget
+                          ordered_quantity: 2
+                          short_quantity: 2
+                          warehouse_id: 2
+                          warehouse_name: Main Warehouse
+                          expected_date: '2026-06-24'
+                example-2:
                   summary: 200 OK — export.completed
                   value:
                     data:
@@ -2062252,7 +2063186,7 @@ paths:
                         user_id: 17
                         started_at: '2026-10-07T21:13:41+00:00'
                         completed_at: '2026-10-07T21:14:02+00:00'
-                example-2:
+                example-3:
                   summary: 200 OK — inventory.level_changed
                   value:
                     data:
@@ -2062276,7 +2063210,7 @@ paths:
                         available_change: 100
                         coalescing_window_seconds: 30
                         changed_at: '2026-11-12T17:42:10+00:00'
-                example-3:
+                example-4:
                   summary: 200 OK — supplier_product.availability_changed
                   value:
                     data:
@@ -2062319,7 +2063253,7 @@ paths:
                           name: Example Publishing
                         change_type: sample
                         previous_available_on: null
-                example-4:
+                example-5:
                   summary: 200 OK — quality_incident.created
                   value:
                     data:
@@ -2062364,7 +2063298,7 @@ paths:
                           created_at: '2026-12-08T14:31:12+00:00'
                           updated_at: '2026-12-08T14:31:12+00:00'
                         change: []
-                example-5:
+                example-6:
                   summary: 200 OK — quality_disposition.executed
                   value:
                     data:
@@ -2062398,7 +2063332,7 @@ paths:
                           title: Glass fragment found on packing line 2
                           type: foreign_material
                           status: closed
-                example-6:
+                example-7:
                   summary: 200 OK — fulfillment.shipped
                   value:
                     data:
@@ -2062433,7 +2063367,7 @@ paths:
                           sku: BOOK-HC-001
                           name: The Long Winter (Hardcover)
                           quantity: 2
-                example-7:
+                example-8:
                   summary: 200 OK — warehouse_transfer.received
                   value:
                     data:

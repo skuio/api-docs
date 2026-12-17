@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 49 additions, 5 changes.
+description: This release includes 53 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 49 additions, 5 changes.
+This release includes 53 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -39,6 +39,12 @@ This release includes 49 additions, 5 changes.
 
 ### Products
 - `GET /api/products/tax-rates` — Get Product Tax Rates
+
+### QuickBooks Online
+- `GET /api/qbo/term-mappings` — List Payment Term Mappings
+- `GET /api/qbo/term-mappings/available-terms` — Get Available QuickBooks Terms
+- `POST /api/qbo/term-mappings/bulk-update` — Bulk Update Payment Term Mappings
+- `POST /api/qbo/term-mappings/refresh` — Refresh QuickBooks Terms
 
 ### Quotes
 - `DELETE /api/quotes/{quote}/tax-relief` — Charge Tax on Quote Again
