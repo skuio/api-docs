@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 33 additions, 3 changes.
+description: This release includes 33 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 33 additions, 3 changes.
+This release includes 33 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -58,6 +58,12 @@ This release includes 33 additions, 3 changes.
 - `POST /api/v2/exports/marketing-pnl` — Export Marketing P&L
 
 ## Changed
+
+### Etsy
+- `POST /api/etsy/instances/{integrationInstance}/fulfillments/{salesOrderFulfillment}/submit` — Send Etsy Fulfillment Tracking
+  - new response code(s): `409`
+- `POST /api/etsy/instances/{integrationInstance}/orders/{receipt}/submit-tracking` — Submit Etsy Order Tracking
+  - new response code(s): `409`
 
 ### Inventory Intelligence
 - `GET /api/v2/cash-flow/month` — Get Cash Flow Month
