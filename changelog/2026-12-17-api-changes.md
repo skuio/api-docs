@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 33 additions, 5 changes.
+description: This release includes 46 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 33 additions, 5 changes.
+This release includes 46 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -26,12 +26,23 @@ This release includes 33 additions, 5 changes.
 - `GET /odata/v1/$metadata` — Get OData Metadata
 - `GET /odata/v1/SalesOrderLines` — List OData Sales Order Lines
 
+### Customers
+- `GET /api/tax-exemption-certificates/options` — Get Tax Exemption Certificate Options
+
 ### Inventory Intelligence
 - `GET /api/v2/cash-flow/settings` — Get Cash Flow Settings
 - `PUT /api/v2/cash-flow/settings` — Update Cash Flow Settings
 
 ### Products
 - `GET /api/products/tax-rates` — Get Product Tax Rates
+
+### Quotes
+- `DELETE /api/quotes/{quote}/tax-relief` — Charge Tax on Quote Again
+- `GET /api/quotes/{quote}/tax-relief` — Get Quote Tax Relief
+- `POST /api/quotes/{quote}/tax-relief` — Exempt Quote from Tax
+- `GET /api/quotes/{quote}/tax-relief/file` — Download Quote Tax Relief File
+- `POST /api/quotes/{quote}/tax-relief/preview` — Preview Quote Tax Relief
+- `PUT /api/quotes/{quote}/tax-relief/rates` — Set Quote Tax Relief Rates
 
 ### Reporting
 - `GET /api/marketing-budget/export` — Export Marketing Budget
@@ -56,6 +67,14 @@ This release includes 33 additions, 5 changes.
 - `GET /api/sales-targets/performance` — Get Sales Target Performance
 - `POST /api/sales-targets/seed` — Seed Sales Targets
 - `POST /api/v2/exports/marketing-pnl` — Export Marketing P&L
+
+### Sales Orders
+- `DELETE /api/sales-orders/{salesOrder}/tax-relief` — Charge Tax on Sales Order Again
+- `GET /api/sales-orders/{salesOrder}/tax-relief` — Get Sales Order Tax Relief
+- `POST /api/sales-orders/{salesOrder}/tax-relief` — Exempt Sales Order from Tax
+- `GET /api/sales-orders/{salesOrder}/tax-relief/file` — Download Sales Order Tax Relief File
+- `POST /api/sales-orders/{salesOrder}/tax-relief/preview` — Preview Sales Order Tax Relief
+- `PUT /api/sales-orders/{salesOrder}/tax-relief/rates` — Set Sales Order Tax Relief Rates
 
 ## Changed
 
