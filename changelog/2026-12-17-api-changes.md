@@ -1,0 +1,69 @@
+---
+title: API changes — 2026-12-17
+description: This release includes 32 additions, 3 changes.
+authors: [product-team]
+tags: [added, changed]
+date: 2026-12-17
+---
+
+This release includes 32 additions, 3 changes.
+
+<!-- truncate -->
+
+> 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
+
+## Added
+
+### Costing
+- `POST /api/cost-entries/{costEntry}/allocate/category/{category}` — Allocate Cost Entry to Category
+
+### Custom Report Builder
+- `PUT /api/custom-reports/{customReport}/feed` — Publish Custom Report To Feed
+- `GET /api/odata/pbids` — Download Power BI Data Source File
+- `GET /api/odata/settings` — Get Power BI Feed Settings
+- `GET /api/odata/starter-report` — Download Power BI Starter Report
+- `GET /odata/v1` — Get OData Service Document
+- `GET /odata/v1/$metadata` — Get OData Metadata
+- `GET /odata/v1/SalesOrderLines` — List OData Sales Order Lines
+
+### Inventory Intelligence
+- `GET /api/v2/cash-flow/settings` — Get Cash Flow Settings
+- `PUT /api/v2/cash-flow/settings` — Update Cash Flow Settings
+
+### Reporting
+- `GET /api/marketing-budget/export` — Export Marketing Budget
+- `POST /api/marketing-budget/import` — Import Marketing Budget
+- `GET /api/marketing-budget/lines` — Get Marketing Budget
+- `PUT /api/marketing-budget/lines` — Save Marketing Budget Lines
+- `GET /api/marketing-budget/pnl` — Get Marketing P&L
+- `GET /api/marketing-budget/pnl/drilldown` — Get Marketing P&L Drilldown
+- `POST /api/marketing-budget/seed` — Seed Marketing Budget Row
+- `GET /api/marketing-budget/types/{costEntryType}/impact` — Get Marketing Type Impact
+- `DELETE /api/reporting/suppliers/company/targets/{year}/{month}` — Clear Company Purchasing Budget Month
+- `GET /api/reporting/suppliers/targets` — Get Purchasing Targets Matrix
+- `PUT /api/reporting/suppliers/targets` — Save Purchasing Targets
+- `POST /api/reporting/suppliers/targets/seed` — Preview Purchasing Target Seed
+- `GET /api/reporting/suppliers/targets/settings` — Get Purchasing Target Settings
+- `PUT /api/reporting/suppliers/targets/settings` — Update Purchasing Target Settings
+- `GET /api/reporting/suppliers/{supplier}/targets/purchase-orders` — List Supplier Purchasing Target Purchase Orders
+- `GET /api/reporting/suppliers/{supplier}/targets/summary` — Get Supplier Purchasing Target Summary
+- `DELETE /api/reporting/suppliers/{supplier}/targets/{year}/{month}` — Clear Supplier Purchasing Target
+- `PUT /api/sales-targets` — Save Sales Targets
+- `GET /api/sales-targets/matrix` — Get Sales Targets Matrix
+- `GET /api/sales-targets/performance` — Get Sales Target Performance
+- `POST /api/sales-targets/seed` — Seed Sales Targets
+- `POST /api/v2/exports/marketing-pnl` — Export Marketing P&L
+
+## Changed
+
+### Inventory Intelligence
+- `GET /api/v2/cash-flow/month` — Get Cash Flow Month
+  - new response code(s): `422`
+- `GET /api/v2/cash-flow/projection` — Get Cash Flow Projection
+  - new response code(s): `422`
+
+### Sales Rep Targets
+- `DELETE /api/sales-rep-targets/{salesRepTarget}` — Delete Sales Rep Target
+  - new response code(s): `422`
+
+_Spec version 1.0.0 → 1.0.0._
