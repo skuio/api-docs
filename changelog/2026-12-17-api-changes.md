@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 53 additions, 5 changes.
+description: This release includes 78 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 53 additions, 5 changes.
+This release includes 78 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -14,9 +14,21 @@ This release includes 53 additions, 5 changes.
 
 ## Added
 
+### Audits
+- `POST /api/v2/quality/audits/internal/runs/{run}/results/{result}/entries/{entry}/photos` — Upload Internal Audit Entry Photo
+- `DELETE /api/v2/quality/audits/internal/runs/{run}/results/{result}/entries/{entry}/sign` — Clear Internal Audit Worksheet Sign-off
+- `POST /api/v2/quality/audits/internal/runs/{run}/results/{result}/entries/{entry}/sign` — Sign Internal Audit Worksheet Field
+
 ### Checks
 - `POST /api/v2/check-readings/lookup` — Look Up Check Readings
 - `GET /api/v2/check-results/{result}/history` — Get Check Answer History
+- `POST /api/v2/floor/checks/runs/{run}/results/{result}/entries/{entry}/photos` — Upload Floor Check Entry Photo
+- `DELETE /api/v2/floor/checks/runs/{run}/results/{result}/entries/{entry}/sign` — Clear Floor Check Worksheet Sign-off
+- `POST /api/v2/floor/checks/runs/{run}/results/{result}/entries/{entry}/sign` — Sign Floor Check Worksheet Field
+- `POST /api/v2/quality/checks/runs/{run}/results/{result}/entries/{entry}/photos` — Upload Check Run Entry Photo
+- `DELETE /api/v2/quality/checks/runs/{run}/results/{result}/entries/{entry}/sign` — Clear Check Run Worksheet Sign-off
+- `POST /api/v2/quality/checks/runs/{run}/results/{result}/entries/{entry}/sign` — Sign Check Run Worksheet Field
+- `POST /api/v2/quality/checks/template-references` — Upload Check Template Reference Image
 
 ### Costing
 - `POST /api/cost-entries/{costEntry}/allocate/category/{category}` — Allocate Cost Entry to Category
@@ -32,6 +44,22 @@ This release includes 53 additions, 5 changes.
 
 ### Customers
 - `GET /api/tax-exemption-certificates/options` — Get Tax Exemption Certificate Options
+
+### Floor Work Steps
+- `GET /api/v2/floor/steps/runs/{run}` — Get Work Step Check Run
+- `GET /api/v2/floor/steps/runs/{run}/photos/{document}` — Get Work Step Check Photo
+- `POST /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/photos` — Upload Work Step Check Entry Photo
+- `DELETE /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/sign` — Clear Work Step Check Worksheet Sign-off
+- `POST /api/v2/floor/steps/runs/{run}/results/{result}/entries/{entry}/sign` — Sign Work Step Check Worksheet Field
+
+### Hub
+- `POST /api/v2/e-sign/badge-lookup` — Look Up Signing Badge (Any Check)
+- `POST /api/v2/e-sign/first-pin` — Set First Worker PIN With Badge (Any Check)
+
+### Inspections
+- `POST /api/v2/inspections/{run}/results/{result}/entries/{entry}/photos` — Upload Inspection Entry Photo
+- `DELETE /api/v2/inspections/{run}/results/{result}/entries/{entry}/sign` — Clear Inspection Worksheet Sign-off
+- `POST /api/v2/inspections/{run}/results/{result}/entries/{entry}/sign` — Sign Inspection Worksheet Field
 
 ### Inventory Intelligence
 - `GET /api/v2/cash-flow/settings` — Get Cash Flow Settings
@@ -53,6 +81,15 @@ This release includes 53 additions, 5 changes.
 - `GET /api/quotes/{quote}/tax-relief/file` — Download Quote Tax Relief File
 - `POST /api/quotes/{quote}/tax-relief/preview` — Preview Quote Tax Relief
 - `PUT /api/quotes/{quote}/tax-relief/rates` — Set Quote Tax Relief Rates
+
+### Receiving Inspections
+- `POST /api/v2/check-templates/receiving_inspection/template-references` — Upload Receiving Checklist Reference Image
+
+### Repairs & Warranty
+- `POST /api/repairs/inspection-runs/{run}/results/{result}/entries/{entry}/photos` — Upload Repair Inspection Entry Photo
+- `DELETE /api/repairs/inspection-runs/{run}/results/{result}/entries/{entry}/sign` — Clear Repair Inspection Worksheet Sign-off
+- `POST /api/repairs/inspection-runs/{run}/results/{result}/entries/{entry}/sign` — Sign Repair Inspection Worksheet Field
+- `POST /api/v2/check-templates/repair_inspection/template-references` — Upload Repair Inspection Reference Image
 
 ### Reporting
 - `GET /api/marketing-budget/export` — Export Marketing Budget
@@ -95,6 +132,10 @@ This release includes 53 additions, 5 changes.
 - `POST /api/etsy/instances/{integrationInstance}/fulfillments/{salesOrderFulfillment}/submit` — Send Etsy Fulfillment Tracking
   - new response code(s): `409`
 - `POST /api/etsy/instances/{integrationInstance}/orders/{receipt}/submit-tracking` — Submit Etsy Order Tracking
+  - new response code(s): `409`
+
+### Floor Work Steps
+- `POST /api/v2/floor/steps/{moOperation}/start` — Start Work Step
   - new response code(s): `409`
 
 ### Inventory Intelligence
