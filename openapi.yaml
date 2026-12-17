@@ -359488,7 +359488,24 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **TOTAL row:** `total_row` holds the TOTAL row of the table: `total_row.intervals[<period>]`
+        has each period''s cells and `total_row.totals` the whole window, for the
+        requested metrics plus the `revenue`, `profit` and `cogs` the rows carry (a
+        percentage is `null` when the period has no revenue). It counts each order
+        once, also for a top or bottom N (the orders of the groups shown). Where rows
+        can share an order, it is less than the sum of the rows: with `group_by=customer_tags`
+        a customer with several tags is in each tag''s row, with `group_by=discount_code`
+        an order with several promo codes is in each code''s row, and for groupings
+        by product (`brand`, `sku`, `supplier`, `product_type`, `category`, `attribute`,
+        `fulfillment_source`) and `ad_source` an order with lines under several rows
+        counts in each row''s `num_orders`. `grand_totals` follows the same rule for
+        the whole window. `overlap_note` is a sentence explaining this when the rows
+        can overlap, and `null` otherwise. A row''s `num_orders` counts each order
+        once in that row (an order with two SKUs of one brand is one order in that
+        brand''s row).'
       parameters:
       - name: group_by
         in: query
@@ -359568,41 +359585,87 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      type: object
-                      properties:
-                        period:
-                          type: string
-                        dimension_value:
-                          type: string
-                        revenue:
-                          type: number
-                        cogs:
-                          type: number
-                        total_cost:
-                          type: number
-                        profit:
-                          type: number
-                        quantity:
-                          type: integer
-                        num_orders:
-                          type: integer
-                        margin:
-                          type: number
-                example:
-                  data:
-                  - period: 2024-06
-                    dimension_value: Acme Brand
-                    revenue: 15200.0
-                    cogs: 8500.0
-                    total_cost: 9200.0
-                    profit: 6000.0
-                    quantity: 320
-                    num_orders: 45
-                    margin: 39.47
+              examples:
+                example-0:
+                  summary: 200 OK
+                  value:
+                    data:
+                    - period: 2024-06
+                      dimension_value: Acme Brand
+                      revenue: 15200.0
+                      cogs: 8500.0
+                      total_cost: 9200.0
+                      profit: 6000.0
+                      quantity: 320
+                      num_orders: 45
+                      margin: 39.47
+                example-1:
+                  summary: 200 OK, grouped by customer tags
+                  value:
+                    data:
+                      headers:
+                        dimension_headers:
+                        - Customer Tags
+                        intervals:
+                        - 2025-11
+                        - 2025-12
+                        metrics:
+                        - revenue
+                        - num_orders
+                      data:
+                      - rowLabel: Wholesale
+                        2025-11_revenue: 100.0
+                        2025-11_num_orders: 1
+                        2025-12_revenue: 0.0
+                        2025-12_num_orders: 0
+                        totals:
+                          revenue: 100.0
+                          num_orders: 1
+                          cogs: 40.0
+                      - rowLabel: Retail Partner
+                        2025-11_revenue: 100.0
+                        2025-11_num_orders: 1
+                        2025-12_revenue: 0.0
+                        2025-12_num_orders: 0
+                        totals:
+                          revenue: 100.0
+                          num_orders: 1
+                          cogs: 40.0
+                      - rowLabel: No Tags
+                        2025-11_revenue: 100.0
+                        2025-11_num_orders: 1
+                        2025-12_revenue: 180.0
+                        2025-12_num_orders: 1
+                        totals:
+                          revenue: 280.0
+                          num_orders: 2
+                          cogs: 110.0
+                      grand_totals:
+                        revenue: 380.0
+                        num_orders: 3
+                        cogs: 150.0
+                      total_row:
+                        totals:
+                          revenue: 380.0
+                          num_orders: 3
+                          cogs: 150.0
+                          profit: 230.0
+                        intervals:
+                          2025-11:
+                            revenue: 200.0
+                            num_orders: 2
+                            cogs: 80.0
+                            profit: 120.0
+                          2025-12:
+                            revenue: 180.0
+                            num_orders: 1
+                            cogs: 70.0
+                            profit: 110.0
+                      overlap_note: A customer with several tags appears under each
+                        one, so the rows add up to more than the total.
+                      scope:
+                        date_basis: order
+                    status: success
         '403':
           description: Forbidden
           headers:
@@ -359737,7 +359800,14 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Overlapping rows:** with `group_by=customer_tags` or `group_by=discount_code`
+        one order can be in several rows; `grand_totals` and each `financial_line_types[].total`
+        count it once, so they are less than the sum of the rows. `overlap_note` is
+        a sentence explaining this when the rows overlap (also for `ad_source` when
+        an order is credited to two sources), and `null` otherwise.'
       parameters:
       - name: group_by
         in: query
@@ -367013,7 +367083,14 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `2026-10-12`. Sorting, filtering or choosing columns by a cost field
-        gets `403` with `code: cost_visibility` for those users.'
+        gets `403` with `code: cost_visibility` for those users.
+
+
+        **Order counts:** with `metric=num_orders` an order with lines in several
+        rows counts once in each row, so the response adds `order_totals` (each period''s
+        distinct order count, keyed by period, plus `Total`) for the table''s TOTAL
+        row, and `overlap_note`, a sentence explaining why the rows add up to more
+        than the total. Other metrics add up across rows and carry neither key.'
       parameters:
       - name: interval
         in: query
@@ -367153,7 +367230,14 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `2026-10-12`. Sorting, filtering or choosing columns by a cost field
-        gets `403` with `code: cost_visibility` for those users.'
+        gets `403` with `code: cost_visibility` for those users.
+
+
+        **Order counts:** with `metric=num_orders` an order with lines in several
+        rows counts once in each row, so the response adds `order_totals` (each period''s
+        distinct order count, keyed by period, plus `Total`) for the table''s TOTAL
+        row, and `overlap_note`, a sentence explaining why the rows add up to more
+        than the total. Other metrics add up across rows and carry neither key.'
       parameters:
       - name: interval
         in: query
@@ -367307,7 +367391,14 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `2026-10-12`. Sorting, filtering or choosing columns by a cost field
-        gets `403` with `code: cost_visibility` for those users.'
+        gets `403` with `code: cost_visibility` for those users.
+
+
+        **Order counts:** with `metric=num_orders` an order with lines in several
+        rows counts once in each row, so the response adds `order_totals` (each period''s
+        distinct order count, keyed by period, plus `Total`) for the table''s TOTAL
+        row, and `overlap_note`, a sentence explaining why the rows add up to more
+        than the total. Other metrics add up across rows and carry neither key.'
       parameters:
       - name: interval
         in: query
@@ -367734,7 +367825,14 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `2026-10-12`. Sorting, filtering or choosing columns by a cost field
-        gets `403` with `code: cost_visibility` for those users.'
+        gets `403` with `code: cost_visibility` for those users.
+
+
+        **Order counts:** with `metric=num_orders` an order with lines in several
+        rows counts once in each row, so the response adds `order_totals` (each period''s
+        distinct order count, keyed by period, plus `Total`) for the table''s TOTAL
+        row, and `overlap_note`, a sentence explaining why the rows add up to more
+        than the total. Other metrics add up across rows and carry neither key.'
       parameters:
       - name: interval
         in: query
@@ -417462,9 +417560,12 @@ paths:
         schema:
           type: string
         description: 'Required. trend: one row per group per period (Group, Period,
-          Period Start, then the requested metrics), ready to pivot. cost-breakdown:
-          one row per group (revenue, COGS, costs, profit, margin and a column per
-          financial line type) plus a Total row.'
+          Period Start, the requested metrics, then Row Type `Group`), ready to pivot,
+          then the TOTAL row for each period (Row Type `Total`, each order counted
+          once). cost-breakdown: one row per group (revenue, COGS, costs, profit,
+          margin and a column per financial line type) plus a Total row. When rows
+          can share an order (customer tags, promo codes) a last row holds a note
+          saying the rows add up to more than the total.'
         example: trend
       - name: group_by
         in: query
