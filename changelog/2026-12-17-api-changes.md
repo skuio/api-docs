@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 32 additions, 3 changes.
+description: This release includes 33 additions, 3 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 32 additions, 3 changes.
+This release includes 33 additions, 3 changes.
 
 <!-- truncate -->
 
@@ -29,6 +29,9 @@ This release includes 32 additions, 3 changes.
 ### Inventory Intelligence
 - `GET /api/v2/cash-flow/settings` — Get Cash Flow Settings
 - `PUT /api/v2/cash-flow/settings` — Update Cash Flow Settings
+
+### Products
+- `GET /api/products/tax-rates` — Get Product Tax Rates
 
 ### Reporting
 - `GET /api/marketing-budget/export` — Export Marketing Budget
