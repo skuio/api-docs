@@ -1,18 +1,22 @@
 ---
 title: API changes — 2026-12-17
-description: This release includes 46 additions, 5 changes.
+description: This release includes 49 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-17
 ---
 
-This release includes 46 additions, 5 changes.
+This release includes 49 additions, 5 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Checks
+- `POST /api/v2/check-readings/lookup` — Look Up Check Readings
+- `GET /api/v2/check-results/{result}/history` — Get Check Answer History
 
 ### Costing
 - `POST /api/cost-entries/{costEntry}/allocate/category/{category}` — Allocate Cost Entry to Category
@@ -75,6 +79,9 @@ This release includes 46 additions, 5 changes.
 - `GET /api/sales-orders/{salesOrder}/tax-relief/file` — Download Sales Order Tax Relief File
 - `POST /api/sales-orders/{salesOrder}/tax-relief/preview` — Preview Sales Order Tax Relief
 - `PUT /api/sales-orders/{salesOrder}/tax-relief/rates` — Set Sales Order Tax Relief Rates
+
+### Sensors
+- `GET /api/v2/quality/sensors/devices/{device}/check-items` — List Sensor Check Questions
 
 ## Changed
 
