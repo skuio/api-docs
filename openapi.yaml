@@ -131778,7 +131778,16 @@ paths:
 
         Pagination: `page` and `per_page` (default 10). Each row is one product on
         one ship-by day; a day with several products returns several rows sharing
-        the same `ship_by_date`.'
+        the same `ship_by_date`.
+
+
+        Order filters (channel, ship to, tag) narrow which orders are on the schedule:
+        the product quantities and each day''s order count both reflect only the matching
+        orders.
+
+
+        The response also returns `home_country_code`, the ISO-2 country that `domestic`
+        and `international` are measured against.'
       parameters: []
       responses:
         '200':
@@ -131839,6 +131848,8 @@ paths:
                     nullable: true
                   path:
                     type: string
+                  home_country_code:
+                    type: string
                 example:
                   data:
                   - ship_by_date: '2026-09-23'
@@ -131879,6 +131890,7 @@ paths:
                   next_page_url: https://example.sku.io/api/v2/reporting/ship-by-schedule?page=2
                   prev_page_url: null
                   path: https://example.sku.io/api/v2/reporting/ship-by-schedule
+                  home_country_code: GB
         '429': *id001
         '401': *id002
         '403': *id005
@@ -418246,7 +418258,12 @@ paths:
         Authentication: Requires Bearer token
 
 
-        Response: file download'
+        Response: file download
+
+
+        Order filters (channel, ship to, tag) narrow which orders are on the schedule:
+        the product quantities and each day''s order count both reflect only the matching
+        orders.'
       parameters: []
       responses:
         '200':
@@ -457386,9 +457403,9 @@ paths:
         The example shows 5 of the 19 probes: products_total, products_without_cost,
         bundles_without_components, unmapped_listings, warehouses, inventory_start_date,
         opening_stock, sku_is_inventory_record, sales_channels_connected, last_order_import_at,
-        channels_without_recent_orders, fulfillment_connected, provider_fulfillments_30d,
-        fulfillment_debt, accounting_connected, accounting_last_sync_at, month_end_closed_through,
-        sandbox_sales_channels, test_mode_payment_orders.
+        channels_without_recent_orders, open_orders_before_start, fulfillment_connected,
+        provider_fulfillments_30d, fulfillment_debt, accounting_connected, accounting_last_sync_at,
+        month_end_closed_through, sandbox_sales_channels, test_mode_payment_orders.
 
 
         :::info[Required scope: `onboarding:read`]
@@ -457568,6 +457585,9 @@ paths:
                     - key: sku_is_inventory_record
                       label: SKU.io is the inventory record
                       completed: true
+                    - key: open_orders_before_start_reviewed
+                      label: Open orders from before the start date reviewed
+                      completed: false
                   - key: route
                     label: Route
                     completed: false
@@ -457606,6 +457626,13 @@ paths:
                     ok: true
                     detail: When the newest order from a live channel was created
                       in SKU.io. Ready when within 3 days.
+                  - key: open_orders_before_start
+                    label: Open orders placed before the inventory start date
+                    value: 286
+                    ok: false
+                    detail: 'Open or reserved sales orders placed before 2026-11-01:
+                      607 units still to ship on them, oldest from 2020-05-04. 0 older
+                      open channel orders not reviewed yet. Review: /settings/order-history'
                   - key: accounting_last_sync_at
                     label: Last successful accounting sync
                     value: null
@@ -457620,7 +457647,7 @@ paths:
                   summary:
                     milestones_completed: 0
                     probes_ok: 11
-                    probes_needing_work: 5
+                    probes_needing_work: 6
                     probes_not_applicable: 3
         '403':
           description: Forbidden
@@ -475830,11 +475857,21 @@ paths:
         among `open_order_ids`, that already shipped outside SKU.io; they are imported
         as shipped before tracking and take no stock.
 
+        - `confirm_older_open_orders` (boolean, optional, default false): import open
+        orders placed before the automatic import window (more than the account''s
+        automatic window, 60 days by default, before the inventory start date) as
+        live orders. Without it such orders are refused with 422, since an order that
+        old is often already shipped and only left open on the channel; leave them
+        out, mark them shipped before tracking, or set this to `true`.
+
 
         The window is re-checked on the server: a `from` the account or channel cannot
-        reach returns 422 `window_not_allowed` with the quote. A second run while
-        one is active on the same channel returns 409. Returns 201 with the run id
-        and tracked job id.
+        reach returns 422 `window_not_allowed` with the quote. Open orders older than
+        the automatic window in `open_order_ids` (not marked shipped before tracking)
+        without `confirm_older_open_orders` return 422 on `confirm_older_open_orders`,
+        saying how many units they would reserve. A second run while one is active
+        on the same channel returns 409. Returns 201 with the run id and tracked job
+        id.
 
 
         Requires `integrations:write` and the `integrations.sync` permission.
@@ -475863,6 +475900,8 @@ paths:
                   type: array
                   items:
                     type: string
+                confirm_older_open_orders:
+                  type: boolean
               example:
                 from: '2026-06-01'
                 open_order_ids:
@@ -475870,6 +475909,7 @@ paths:
                 - '5512400132179'
                 mark_shipped_before_tracking_ids:
                 - '5512400132179'
+                confirm_older_open_orders: false
       parameters:
       - name: integrationInstance
         in: path
@@ -475977,6 +476017,19 @@ paths:
                       blocked_by:
                       - plan
                 example-1:
+                  summary: 422 Older Open Orders Not Confirmed
+                  value:
+                    message: 34 open orders were placed before the automatic import
+                      window and would reserve 96 units from your opening count. Leave
+                      them in the review list, mark them shipped before tracking,
+                      or confirm importing them live.
+                    errors:
+                      confirm_older_open_orders:
+                      - 34 open orders were placed before the automatic import window
+                        and would reserve 96 units from your opening count. Leave
+                        them in the review list, mark them shipped before tracking,
+                        or confirm importing them live.
+                example-2:
                   summary: 422 Validation Error
                   value:
                     message: Only open orders being imported can be marked as shipped
@@ -1703811,7 +1703864,7 @@ paths:
         order is refused with 409 `code: tote_in_use` (naming that order in `fulfillment_order_id`
         and `order_number`); send `force: true` with `expected_fulfillment_order_id`
         and `expected_fulfillment_order_tote_id` (the refusal''s `fulfillment_order_id`
-        and `link_id`) to move it off that order, which needs the packing.override
+        and `link_id`) to move it off that order, which needs the fulfillment_orders.administer
         permission (403 `code: forbidden` otherwise). The response then names the
         order it left in `reassigned_from` and `warning`.
 
@@ -1703828,7 +1703881,7 @@ paths:
         is refused (422).
 
         - force (boolean, optional) — take the tote off the order it holds. Needs
-        packing.override.
+        fulfillment_orders.administer.
 
         - expected_fulfillment_order_id (integer, required when force is true) — the
         order you saw holding the tote: the `tote_in_use` refusal''s `fulfillment_order_id`.
@@ -1704053,7 +1704106,7 @@ paths:
         or an order number.
 
         - force (boolean, optional) — move the tote off the order it holds. Needs
-        packing.override.
+        fulfillment_orders.administer.
 
         - expected_fulfillment_order_id (integer, required when force is true) — the
         order you saw holding the tote: the `tote_in_use` refusal''s `fulfillment_order_id`.
@@ -1704074,7 +1704127,7 @@ paths:
         Errors: 409 `code: tote_in_use` (with `link_id`, `fulfillment_order_id` and
         `order_number`) when the tote holds another order and `force` is not sent;
         409 `code: tote_owner_changed` when a forced move names an owner the tote
-        no longer has; 403 `code: forbidden` for `force` without packing.override;
+        no longer has; 403 `code: forbidden` for `force` without fulfillment_orders.administer;
         422 `code: not_a_tote`, `tote_disabled` or `order_closed`.
 
 
@@ -1755920,7 +1755973,8 @@ paths:
 
         - cartons.*.weight (number, optional, > 0, max 99999).
 
-        - cartons.*.weight_unit (optional) — lb, kg, oz or g.
+        - cartons.*.weight_unit (optional) — lb, kg, oz or g. Defaults to the account''s
+        weight unit; a weight left blank is estimated in this unit.
 
         - cartons.*.lines (array, required, min 1) — what is in the carton.
 
@@ -1758348,7 +1758402,7 @@ paths:
 
 
         Authentication: Requires Bearer token. Scope: warehouses:write. Permissions:
-        packing.pack and packing.override.
+        packing.pack and fulfillment_orders.ship.
 
 
         No body.
@@ -1758361,7 +1758415,7 @@ paths:
         Errors: 422 `{message}` when the order has no label printed at the pack station;
         422 `code: not_supported` when the provider cannot redo labels, for example
         Shippo (void the label with the provider and pack the order again); 403 without
-        packing.override.'
+        fulfillment_orders.ship.'
       requestBody:
         content: {}
       parameters:
