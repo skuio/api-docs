@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-18
-description: This release includes 2 additions.
+description: This release includes 10 additions, 3 changes.
 authors: [product-team]
-tags: [added]
+tags: [added, changed]
 date: 2026-12-18
 ---
 
-This release includes 2 additions.
+This release includes 10 additions, 3 changes.
 
 <!-- truncate -->
 
@@ -14,10 +14,38 @@ This release includes 2 additions.
 
 ## Added
 
+### Fulfillment Orders
+- `POST /api/v2/fulfillment-orders/{fulfillmentOrder}/totes` — Add Fulfillment Order Tote
+- `DELETE /api/v2/fulfillment-orders/{fulfillmentOrder}/totes/{warehouseTote}` — Remove Fulfillment Order Tote
+
 ### Onboarding Readiness
 - `GET /api/onboarding/readiness` — Get Onboarding Readiness
 
+### Packing
+- `GET /api/v2/pack/fulfillment-orders/{fulfillmentOrder}/label-files/{index}` — Get Pack Label File
+- `POST /api/v2/pack/fulfillment-orders/{fulfillmentOrder}/redo-label` — Redo Pack Label
+- `POST /api/v2/pack/fulfillment-orders/{fulfillmentOrder}/reprint-label` — Reprint Pack Label
+- `POST /api/v2/pack/sessions/{packSession}/park` — Park Pack Session
+- `POST /api/v2/pack/sessions/{packSession}/send-to-provider` — Send Pack Session Order to Provider
+
+### Pick Lists
+- `POST /api/v2/pick-lists/{pickList}/fulfillment-orders/{fulfillmentOrder}/totes` — Add Pick List Order Tote
+
 ### Sales Invoices
 - `PUT /api/sales-invoices/{salesInvoice}/exchange-rate` — Update Sales Invoice Exchange Rate
+
+## Changed
+
+### Fulfillment Orders
+- `PUT /api/v2/fulfillment-orders/{fulfillmentOrder}/tote` — Assign Fulfillment Order Tote
+  - new response code(s): `409`
+
+### Pick Lists
+- `PUT /api/v2/pick-list-lines/{pickListLine}/pick` — Pick Pick List Line
+  - new response code(s): `409`
+
+### Starshipit
+- `GET /api/starshipit/integration-instances/{integration_instance}/orders/{order}/label` — Download Label (PDF base64)
+  - new response code(s): `409`
 
 _Spec version 1.0.0 → 1.0.0._
