@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-18
-description: This release includes 10 additions, 3 changes.
+description: This release includes 13 additions, 3 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-18
 ---
 
-This release includes 10 additions, 3 changes.
+This release includes 13 additions, 3 changes.
 
 <!-- truncate -->
 
@@ -17,6 +17,9 @@ This release includes 10 additions, 3 changes.
 ### Fulfillment Orders
 - `POST /api/v2/fulfillment-orders/{fulfillmentOrder}/totes` — Add Fulfillment Order Tote
 - `DELETE /api/v2/fulfillment-orders/{fulfillmentOrder}/totes/{warehouseTote}` — Remove Fulfillment Order Tote
+
+### Ledger (Accounting v2)
+- `POST /api/ledger/qbo/customers/currency-copy` — Create QuickBooks Customer in Another Currency
 
 ### Onboarding Readiness
 - `GET /api/onboarding/readiness` — Get Onboarding Readiness
@@ -33,6 +36,10 @@ This release includes 10 additions, 3 changes.
 
 ### Sales Invoices
 - `PUT /api/sales-invoices/{salesInvoice}/exchange-rate` — Update Sales Invoice Exchange Rate
+
+### Sales Orders
+- `DELETE /api/sales-orders/{salesOrder}/hand-set-shipping-method` — Release Sales Order Hand-Set Shipping Method
+- `GET /api/sales-orders/{salesOrder}/hand-set-shipping-method` — Get Sales Order Hand-Set Shipping Method
 
 ## Changed
 
