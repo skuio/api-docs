@@ -609569,7 +609569,50 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `price`, `unit_cost`. Sorting, filtering or choosing columns by a
-        cost field gets `403` with `code: cost_visibility` for those users.'
+        cost field gets `403` with `code: cost_visibility` for those users.
+
+
+        Bundles and kits:
+
+        - `bundle_kind`: `shopify_bundle` (Shopify sells it as its components; never
+        imported), `bundle` or `kit` (linked to a SKU.io bundle or kit, or marked
+        as one), or null for standard.
+
+        - `bundle_kind_source`: `shopify` (Shopify''s own bundle), `product` (the
+        type of the linked SKU.io product), `marked` (the listing''s mark), or null.
+
+        - `bundle_components[]`: the listing''s recipe. Each entry: `shopify_variant_id`,
+        `sku`, `title`, `quantity` (number), `product_id` and `product_sku` (the SKU.io
+        product the component maps to), `shopify_product_id` (the component''s own
+        listing row), `deleted_in_shopify` (the component variant no longer exists
+        in Shopify), `resolved` (the component SKU is a SKU.io product or a listing
+        of this store) and `unit_cost` (the unit cost of the SKU.io product the component
+        maps to; null when unknown or unresolved, and empty for users without See
+        costs and margins).
+
+        - `bundle_components_source`: where the recipe comes from: `shopify` (a Shopify
+        bundle, read from Shopify), `sku_io` (a listing linked to a SKU.io bundle
+        or kit: its saved components), or null when there is none.
+
+        - `bundle_components_read_at`: when a Shopify bundle''s recipe was read from
+        Shopify (null for other sources).
+
+        - `bundle_mark`: `bundle`, `kit` or null, the mark set with Mark Listings
+        as Bundle or Kit; `bundle_marked_by` (`{id, name}` of the user who set it,
+        or null) and `bundle_marked_at` (when).
+
+        - `recipe_problem`: why the last import could not take a marked listing''s
+        recipe (the bundle or kit was created with no components).
+
+        - `mapped_product`: `{id, sku, name}` of the SKU.io product the listing maps
+        to, or null.
+
+        - These bundle fields come on every row even when `included` names other columns
+        only.
+
+        - `filter[bundle_kind]`: `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated
+        for several). `bundle` and `kit` match listings linked to a SKU.io product
+        of that type and unlinked listings marked as that type.'
       parameters:
       - name: page
         in: query
@@ -609802,6 +609845,56 @@ paths:
                               type: string
                             type:
                               type: string
+                        bundle_kind:
+                          type: string
+                        bundle_kind_source:
+                          type: string
+                        bundle_mark:
+                          type: string
+                          nullable: true
+                        bundle_marked_by:
+                          type: string
+                          nullable: true
+                        bundle_marked_at:
+                          type: string
+                          nullable: true
+                        bundle_components:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              shopify_variant_id:
+                                type: string
+                              sku:
+                                type: string
+                              title:
+                                type: string
+                              quantity:
+                                type: number
+                              product_id:
+                                type: integer
+                              product_sku:
+                                type: string
+                              shopify_product_id:
+                                type: integer
+                              deleted_in_shopify:
+                                type: boolean
+                              resolved:
+                                type: boolean
+                              unit_cost:
+                                type: number
+                        bundle_components_source:
+                          type: string
+                        bundle_components_read_at:
+                          type: string
+                        mapped_product:
+                          type: string
+                          nullable: true
+                        requires_components:
+                          type: boolean
+                        recipe_problem:
+                          type: string
+                          nullable: true
                   current_page:
                     type: integer
                   last_page:
@@ -609859,6 +609952,27 @@ paths:
                       barcode: 0123456789012
                       price: '29.99'
                       type: product
+                    bundle_kind: shopify_bundle
+                    bundle_kind_source: shopify
+                    bundle_mark: null
+                    bundle_marked_by: null
+                    bundle_marked_at: null
+                    bundle_components:
+                    - shopify_variant_id: '16795120828534'
+                      sku: NW-S0BI-8UNX
+                      title: Premium Pet Dental Spray
+                      quantity: 1.0
+                      product_id: 412
+                      product_sku: NW-S0BI-8UNX
+                      shopify_product_id: 7
+                      deleted_in_shopify: false
+                      resolved: true
+                      unit_cost: 3.4
+                    bundle_components_source: shopify
+                    bundle_components_read_at: '2026-12-18T17:10:00+00:00'
+                    mapped_product: null
+                    requires_components: true
+                    recipe_problem: null
                   current_page: 1
                   last_page: 5
                   per_page: 10
@@ -610782,7 +610896,9 @@ paths:
         :::
 
 
-        Returns 422 if the product is already mapped.
+        Returns 422 if the product is already mapped, if it is a Shopify bundle, or
+        if SKU.io has not yet read from Shopify whether it is a Shopify bundle and
+        Shopify can''t be reached to check (try again later).
 
 
         Authentication: Requires Bearer token.
@@ -610835,7 +610951,29 @@ paths:
 
 
         Returns 403 when the product belongs to a different integration instance than
-        the one in the URL.'
+        the one in the URL.
+
+
+        Bundles and kits
+
+        A listing marked as a bundle or kit (Mark Listings as Bundle or Kit) is created
+        as one. Send `components` (`[{product_id, quantity}]`, quantity from 0.000001
+        to 1,000,000, at most six decimals (else 422 with code `QuantityTooManyDecimals`);
+        whole numbers for a bundle) to give it its recipe; without them, or with `components:
+        []`, it is created with no components. A recipe with any problem is not used:
+        the bundle or kit is created with no components and the listing''s `recipe_problem`
+        says why.
+
+
+        Returns 422 for a Shopify bundle: Shopify sells it as its components, so it
+        is not imported.
+
+
+        Field mapping parser args (`field_mappings[].parsers[].args`): `args` must
+        be an object shaped for its rule (422 otherwise, also for a plain string):
+        `fr` needs `find` (and an optional `replace`), `tl` / `tr` need `count` (or
+        `num_chars`) greater than 0, `append` needs `field` (or `field_name`) and
+        an optional `separator`.'
       requestBody:
         content:
           application/json:
@@ -610855,6 +610993,15 @@ paths:
                         type: array
                 save_as_default:
                   type: boolean
+                components:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      quantity:
+                        type: integer
               example:
                 field_mappings:
                 - shopify_field: sku
@@ -610873,6 +611020,9 @@ paths:
                     args:
                       num_chars: 1
                 save_as_default: false
+                components:
+                - product_id: 412
+                  quantity: 2
       parameters:
       - name: integrationInstance
         in: path
@@ -610955,9 +611105,9 @@ paths:
                 type: string
                 example: application/json
           content:
-            application/json:
+            text/plain:
               schema:
-                type: object
+                type: string
               examples:
                 example-0:
                   summary: 422 Already Mapped
@@ -610970,6 +611120,22 @@ paths:
                     errors:
                       field_mappings.0.sku_field:
                       - Each field mapping must specify a SKU field.
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Shopify Bundle
+                  value:
+                    error: 'Senior Dog Care Bundle is a Shopify bundle: Shopify sells
+                      it as its components, so SKU.io doesn''t import it. Import its
+                      components instead.'
+                example-1:
+                  summary: 422 Awaiting Verification
+                  value:
+                    error: SKU.io could not check with Shopify whether this listing
+                      is a Shopify bundle yet, so it was left as it is. Try again
+                      in a few minutes.
         '429': *id001
         '401': *id002
         '404': *id003
@@ -612613,7 +612779,58 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `message`.'
+        a list): `message`.
+
+
+        Shopify bundles: `map`, `remap` and `create` never map a Shopify bundle (Shopify
+        sells it as its components), nor a listing whose bundle status SKU.io could
+        not confirm with Shopify. Their results carry `skipped_shopify_bundles` and
+        `awaiting_verification` counts; those listings are also counted in `skipped`.
+        For `create`, `processed` counts the selected listings that ended up linked
+        to a product.
+
+
+        Mapping and Shopify bundles (`map`, `remap`)
+
+        Only variants Shopify has confirmed are not Shopify bundles are mapped or
+        remapped; a bundle, or a variant whose bundle status is not known yet, is
+        counted in `skipped`.
+
+
+        Create when nothing matches (`map` with `options.create_if_no_match`)
+
+        Variants with no matching SKU.io product are created together, once the matching
+        is done, as one import: a bundle or kit whose recipe names another selected
+        variant gets that component, whichever order they were selected in. `mapped_count`
+        and `processed` count the variants that got a product; a variant that got
+        none (no SKU) is counted in `skipped`.
+
+
+        Filter values: a filter given with a value it does not support is refused
+        with 422 (`errors.filters.<name>`), never read as "no restriction". `bundle_kind`
+        takes `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated or a
+        list; every member must be one of them) or `all`; the yes/no filters (`mapped.is`,
+        `importable.is`, `has_sku.is`, `in_orders.is`, `sold_configured.is`) take
+        true/false; `archived` takes `only`, true/false or `all`; `mapping_status`
+        takes `mapped`, `unmapped` or `all`; `sku_status` takes `empty_sku`, `has_sku`
+        or `all`. An empty value means no restriction.
+
+
+        Field mapping parsers: each `options.field_mappings[]` entry may send `parsers`
+        (`[{rule, args}]`, `rule` one of `fr`, `tl`, `tr`, `append`); they are validated
+        (422 on an unknown rule or missing args). An entry that sends no `parsers`
+        keeps the store''s stored parsers for the same source and target, so a create
+        under the stored mapping transforms the SKU the way the preview did.
+
+
+        Parser args: `args` must be an object shaped for its rule (422 otherwise,
+        also for a plain string): `fr` needs `find` (and an optional `replace`), `tl`
+        / `tr` need `count` (or `num_chars`) greater than 0, `append` needs `field`
+        (or `field_name`) and an optional `separator`.
+
+
+        A list filter value with a member that is not text (for example `bundle_kind:
+        [false]`) is refused with 422, never read as fewer values.'
       requestBody:
         content:
           application/json:
@@ -612708,6 +612925,8 @@ paths:
                           as 3 configured SKUs; map it to its base product MYGR8.5X11BK
                           instead.'
                         code: mapped_to_configured_product
+                      skipped_shopify_bundles: 0
+                      awaiting_verification: 0
                     message: 'Bulk map completed. Processed: 3, Failed: 0, Skipped:
                       0'
                 example-1:
@@ -612727,6 +612946,156 @@ paths:
         '422': *id004
       x-required-scope: products:write
       operationId: post-api-shopify-integrationinstance-products-bulk
+  /api/shopify/{integrationInstance}/products/bulk/resolve-selection:
+    post:
+      tags:
+      - Shopify
+      summary: Resolve Bulk Selection
+      description: 'Split an "All matching" selection of Shopify listings into the
+        ids of its unmapped and its mapped listings, read in one pass.
+
+
+        :::info[Required scope: `products:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Use it before running one bulk action on the unmapped listings and another
+        on the mapped ones (for example create the unmapped listings'' products and
+        unmap the mapped ones): send each action with `selection.type: selected` and
+        its own id list, so a listing is acted on once and neither action picks up
+        the other''s results.
+
+
+        Authentication: Requires Bearer token.
+
+
+        Validation:
+
+        - filters: required (present), object of the products grid''s filters, in
+        the same shape as `selection.filters` of Bulk Operation (bare column names,
+        `filter[<name>]` keys, `filter_groups`, `search`, `search_columns`). `{}`
+        means every listing of the store.
+
+        - The filters are checked exactly as the bulk endpoints check them, before
+        anything is read: a malformed advanced-filter tree (`filter_groups`), a legacy
+        filter payload, or a filter value the grid does not support is refused with
+        422 (`errors.filters` / `errors.filters.<name>`). `bundle_kind` takes `shopify_bundle`,
+        `bundle`, `kit`, `standard` (comma-separated or a list; every member must
+        be one of them) or `all`; the yes/no filters (`mapped.is`, `importable.is`,
+        `has_sku.is`, `in_orders.is`, `sold_configured.is`) take true/false; `archived`
+        takes `only`, true/false or `all`; `mapping_status` takes `mapped`, `unmapped`
+        or `all`; `sku_status` takes `empty_sku`, `has_sku` or `all`. A list member
+        that is not text (`[false]`) is refused too.
+
+        - `mapping_status` is validated but otherwise ignored: the split replaces
+        it.
+
+        - Archived listings are left out unless the filters name `archived` or `status`,
+        as in the grid.
+
+
+        Response: `data.unmapped_ids` (listings with no SKU.io mapping) and `data.mapped_ids`
+        (listings mapped to a product, a subscription offering or a revenue line).
+        A listing is in exactly one of them. Changes nothing.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filters:
+                  type: object
+                  properties:
+                    vendor:
+                      type: string
+                    bundle_kind:
+                      type: string
+                    filter_groups:
+                      type: string
+              example:
+                filters:
+                  vendor: Acme Pet Co
+                  bundle_kind: standard,kit
+                  filter_groups: ''
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '1'
+        description: The integration instance ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      unmapped_ids:
+                        type: array
+                        items:
+                          type: integer
+                      mapped_ids:
+                        type: array
+                        items:
+                          type: integer
+                example:
+                  data:
+                    unmapped_ids:
+                    - 1042
+                    - 1043
+                    - 1051
+                    mapped_ids:
+                    - 1044
+                    - 1060
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      filters.bundle_kind:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: 'Unsupported bundle_kind value: kits. Use shopify_bundle,
+                    bundle, kit, standard or all.'
+                  errors:
+                    filters.bundle_kind:
+                    - 'Unsupported bundle_kind value: kits. Use shopify_bundle, bundle,
+                      kit, standard or all.'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: products:write
+      operationId: post-api-shopify-integrationinstance-products-bulk-resolve-selection
   /api/shopify/{integrationInstance}/products/bulk-tracked:
     post:
       tags:
@@ -612773,11 +613142,12 @@ paths:
         never creates a product twice. Cancelling stops between batches and keeps
         the products already created. A `filtered` or `visible` selection is resolved
         from `selection.filters` with the products list''s own filter names; with
-        no filters it covers every unmapped variant on the integration. When it completes,
-        its `results` include `requested` (the number of selected ids, or null for
-        a filtered selection), `eligible_total`, `products_processed`, `products_created`,
-        `skipped_no_sku` (variants whose SKU source is blank) and `runs`, and the
-        job message states what was created and what was skipped.
+        no filters it covers what the products list shows with no filters (every unmapped
+        variant that is not archived). When it completes, its `results` include `requested`
+        (the number of selected ids, or null for a filtered selection), `eligible_total`,
+        `products_processed`, `products_created`, `skipped_no_sku` (variants whose
+        SKU source is blank) and `runs`, and the job message states what was created
+        and what was skipped.
 
 
         Revenue line mapping (`revenue` action)
@@ -612834,8 +613204,57 @@ paths:
 
         **Past orders.** Optional `past_orders_scope` (`all_past` default, `from_date`,
         `future_only`) and `past_orders_from` (Y-m-d, required with `from_date`) choose
-        which waiting past orders are filled in for the listings this request maps.
-        A tracked job carries the choice with it.'
+        which waiting past orders are filled in for the listings this request maps
+        or creates. An invalid combination returns 422. A tracked job carries the
+        choice with it through every batch.
+
+
+        Only product IDs of this integration instance are acted on; if none remain
+        the request returns 422 "No products found for the given selection." `map`
+        and `remap` act only on variants Shopify has confirmed are not Shopify bundles,
+        and `map` with `options.create_if_no_match` creates every unmatched variant
+        together in one import once matching is done; if one batch of that import
+        fails, the rest still run and only that batch''s variants count as `failed`.
+
+
+        Filtered selections (`selection.type` = `filtered`) leave out archived products
+        unless the filters include `status` or `archived`, the same rows the product
+        list shows.
+
+
+        For `create`, the progress results report `products_created` (variants that
+        got a product), split into `products_new` (the number of new SKU.io products
+        created) and `products_linked` (variants linked to a product that already
+        existed, or to one another variant with the same SKU created in this run),
+        plus `skipped_no_sku`, `skipped_shopify_bundles` and `awaiting_verification`;
+        each variant is counted once.
+
+
+        Filter values: a filter given with a value it does not support is refused
+        with 422 (`errors.filters.<name>`), never read as "no restriction". `bundle_kind`
+        takes `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated or a
+        list; every member must be one of them) or `all`; the yes/no filters (`mapped.is`,
+        `importable.is`, `has_sku.is`, `in_orders.is`, `sold_configured.is`) take
+        true/false; `archived` takes `only`, true/false or `all`; `mapping_status`
+        takes `mapped`, `unmapped` or `all`; `sku_status` takes `empty_sku`, `has_sku`
+        or `all`. An empty value means no restriction.
+
+
+        Field mapping parsers: each `options.field_mappings[]` entry may send `parsers`
+        (`[{rule, args}]`, `rule` one of `fr`, `tl`, `tr`, `append`); they are validated
+        (422 on an unknown rule or missing args). An entry that sends no `parsers`
+        keeps the store''s stored parsers for the same source and target, so a create
+        under the stored mapping transforms the SKU the way the preview did.
+
+
+        Parser args: `args` must be an object shaped for its rule (422 otherwise,
+        also for a plain string): `fr` needs `find` (and an optional `replace`), `tl`
+        / `tr` need `count` (or `num_chars`) greater than 0, `append` needs `field`
+        (or `field_name`) and an optional `separator`.
+
+
+        A list filter value with a member that is not text (for example `bundle_kind:
+        [false]`) is refused with 422, never read as fewer values.'
       requestBody:
         content:
           application/json:
@@ -612947,10 +613366,12 @@ paths:
 
 
         Once the job completes, `results` holds the outcome: `processed`, `failed`,
-        `skipped`, `skipped_no_sku`, `skip_reasons`, `completed_at` and `warnings`
-        (a warning object for each listing a `map` or `remap` pointed at a configured
-        product; see Bulk Operation (Tracked)). `results` is null for a job started
-        by another user.
+        `skipped`, `skipped_no_sku`, `skip_reasons`, `completed_at`, `warnings`, and
+        for `map`/`remap` `skipped_shopify_bundles` and `awaiting_verification` (listings
+        left unmapped because they are Shopify bundles, or SKU.io could not confirm
+        with Shopify that they are not) (a warning object for each listing a `map`
+        or `remap` pointed at a configured product; see Bulk Operation (Tracked)).
+        `results` is null for a job started by another user.
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -613063,6 +613484,10 @@ paths:
                                   type: string
                           completed_at:
                             type: string
+                          skipped_shopify_bundles:
+                            type: integer
+                          awaiting_verification:
+                            type: integer
                 example:
                   data:
                     id: 4425
@@ -613107,6 +613532,8 @@ paths:
                           instead.'
                         code: mapped_to_configured_product
                       completed_at: '2024-03-20T14:05:00+00:00'
+                      skipped_shopify_bundles: 0
+                      awaiting_verification: 0
         '429': *id001
         '401': *id002
         '403': *id005
@@ -613522,7 +613949,9 @@ paths:
         Body fields:
 
         - create_all_products (boolean, required): create from every eligible Shopify
-        product on the instance.
+        product on the instance. When `filters` is also sent (even empty), the selection
+        is what the products list shows for those filters, so archived listings are
+        left out unless the filters ask for them.
 
         - ids (array of integers): SKU.io row IDs of specific Shopify products. Required
         when create_all_products is false and no filters are given.
@@ -613539,7 +613968,26 @@ paths:
         Returns 400 when a selected Shopify product has no resolvable SKU.
 
 
-        Requires the `integrations.update` permission.'
+        Requires the `integrations.update` permission.
+
+
+        When the import runs as a tracked job, its results (Get Bulk Progress) also
+        carry `skipped_shopify_bundles`, `awaiting_verification`, and `listings`:
+        for the first 200 listings of the run, what each became: `{shopify_product_id,
+        sku, outcome (created | linked; when several listings share one new SKU, the
+        first is `created` and the rest `linked`), product_id, product_sku, product_type,
+        components_count, recipe_problem}`. `listings_truncated` is true when the
+        run created more than that.
+
+
+        Filter values: a filter given with a value it does not support is refused
+        with 422 (`errors.filters.<name>`), never read as "no restriction". `bundle_kind`
+        takes `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated or a
+        list; every member must be one of them) or `all`; the yes/no filters (`mapped.is`,
+        `importable.is`, `has_sku.is`, `in_orders.is`, `sold_configured.is`) take
+        true/false; `archived` takes `only`, true/false or `all`; `mapping_status`
+        takes `mapped`, `unmapped` or `all`; `sku_status` takes `empty_sku`, `has_sku`
+        or `all`. An empty value means no restriction.'
       requestBody:
         content:
           application/json:
@@ -613657,6 +614105,172 @@ paths:
         '422': *id004
       x-required-scope: products:write
       operationId: post-api-shopify-integrationinstance-products-create-sku-products
+  /api/shopify/{integrationInstance}/products/create-sku-products/preview:
+    post:
+      tags:
+      - Shopify
+      summary: Preview Create SKU Products
+      description: 'Preview what importing these listings would do, without changing
+        anything: which link to an existing product (`link`), which create a new one
+        (`create`), which have no SKU (`missing_sku`), and which are Shopify bundles
+        that an import leaves out (`shopify_bundle`; Shopify sells them as their components).
+        Lists are capped at 200 rows; the counts cover the whole selection.
+
+
+        :::info[Required scope: `products:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body: `ids` (Shopify product row ids) with `create_all_products: false`, or
+        `create_all_products: true` for every unmapped listing. With `create_all_products:
+        true`, `filters` (the same filter names as List Shopify Products, e.g. `{"bundle_kind":
+        "kit"}`) narrows the selection to what the products list shows for them (an
+        empty `filters` object leaves out archived listings); every list, `shopify_bundle`
+        included, covers only the matching listings. A recipe line whose component
+        will itself be imported as a bundle is reported as a problem, since only standard
+        products and kits can be components.
+
+
+        `missing_sku` lists unmapped listings whose SKU, read through the store''s
+        SKU field mapping, is blank (`sku` is null in those rows).
+
+
+        Authentication: Requires Bearer token with the products scope and permission
+        to update integrations.
+
+
+        Filter values: a filter given with a value it does not support is refused
+        with 422 (`errors.filters.<name>`), never read as "no restriction". `bundle_kind`
+        takes `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated or a
+        list; every member must be one of them) or `all`; the yes/no filters (`mapped.is`,
+        `importable.is`, `has_sku.is`, `in_orders.is`, `sold_configured.is`) take
+        true/false; `archived` takes `only`, true/false or `all`; `mapping_status`
+        takes `mapped`, `unmapped` or `all`; `sku_status` takes `empty_sku`, `has_sku`
+        or `all`. An empty value means no restriction.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                create_all_products:
+                  type: boolean
+              example:
+                ids:
+                - 1042
+                - 1043
+                - 1050
+                create_all_products: false
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Shopify integration instance ID
+        example: '1'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      link_count:
+                        type: integer
+                      create_count:
+                        type: integer
+                      missing_sku_count:
+                        type: integer
+                      link:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            listing_id:
+                              type: string
+                            sku:
+                              type: string
+                            title:
+                              type: string
+                      create:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            listing_id:
+                              type: string
+                            sku:
+                              type: string
+                            title:
+                              type: string
+                      missing_sku:
+                        type: array
+                      shopify_bundle_count:
+                        type: integer
+                      shopify_bundle:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            listing_id:
+                              type: string
+                            sku:
+                              type: string
+                            title:
+                              type: string
+                example:
+                  data:
+                    link_count: 1
+                    create_count: 1
+                    missing_sku_count: 0
+                    link:
+                    - id: 1042
+                      listing_id: '45678901234'
+                      sku: SHIRT-BLU-LG
+                      title: Classic Blue Shirt - Large
+                    create:
+                    - id: 1043
+                      listing_id: '45678901235'
+                      sku: SHIRT-BLU-XL
+                      title: Classic Blue Shirt - XL
+                    missing_sku: []
+                    shopify_bundle_count: 1
+                    shopify_bundle:
+                    - id: 1050
+                      listing_id: '45678901299'
+                      sku: SENIOR-CARE
+                      title: Senior Dog Care Bundle
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: products:write
+      operationId: post-api-shopify-integrationinstance-products-create-sku-products-preview
   /api/shopify/{integrationInstance}/products/archive:
     put:
       tags:
@@ -614704,7 +615318,12 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `message`.'
+        a list): `message`.
+
+
+        Rows whose Shopify listing is a Shopify bundle, or whose bundle status SKU.io
+        could not confirm with Shopify, are not mapped: they are counted in `skipped_shopify_bundles`
+        and `awaiting_verification`.'
       requestBody:
         content:
           application/json:
@@ -614793,6 +615412,10 @@ paths:
                               type: string
                             code:
                               type: string
+                      skipped_shopify_bundles:
+                        type: integer
+                      awaiting_verification:
+                        type: integer
                   message:
                     type: string
                 example:
@@ -614823,6 +615446,8 @@ paths:
                         as 3 configured SKUs; map it to its base product MYGR8.5X11BK
                         instead.'
                       code: mapped_to_configured_product
+                    skipped_shopify_bundles: 0
+                    awaiting_verification: 0
                   message: Applied 44 mappings successfully.
         '429': *id001
         '401': *id002
@@ -619634,12 +620259,25 @@ paths:
 
         - process_all (boolean): process every eligible product on the instance.
 
-        - filters (object): server-side selection, e.g. {"unmapped_only": true, "created_after":
-        "2024-01-01"}.
+        - filters (object): server-side selection using the same filter names as List
+        Shopify Products, e.g. {"mapped.is": "false", "bundle_kind": "kit"}. Archived
+        listings are left out unless the filters ask for them.
 
 
         Returns 400 if no strategy is given, if more than 1000 ids are sent, or if
-        no field mappings are configured yet.'
+        no field mappings are configured yet. Returns 422 "Unsupported filters" when
+        a filter name is not one the products list accepts, and 422 "No matching products"
+        when the filters match nothing.
+
+
+        Filter values: a filter given with a value it does not support is refused
+        with 422 (`errors.filters.<name>`), never read as "no restriction". `bundle_kind`
+        takes `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated or a
+        list; every member must be one of them) or `all`; the yes/no filters (`mapped.is`,
+        `importable.is`, `has_sku.is`, `in_orders.is`, `sold_configured.is`) take
+        true/false; `archived` takes `only`, true/false or `all`; `mapping_status`
+        takes `mapped`, `unmapped` or `all`; `sku_status` takes `empty_sku`, `has_sku`
+        or `all`. An empty value means no restriction.'
       requestBody:
         content:
           application/json:
@@ -619765,11 +620403,35 @@ paths:
                       filters:
                         unmapped_only: true
                         created_after: '2024-01-01'
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Unsupported Filters
+                  value:
+                    error: Unsupported filters
+                    message: 'These filters are not supported: created_after. Use
+                      the same filter names as the Shopify products grid: sku, mapped,
+                      bundle_kind, archived.'
+                example-1:
+                  summary: 422 No Matching Products
+                  value:
+                    error: No matching products
+                    message: No Shopify products match these filters, so there is
+                      nothing to map. Check the filters on the products grid first.
         '429': *id001
         '401': *id002
         '403': *id005
         '404': *id003
-        '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-shopify-integrationinstance-map-to-existing-skus
   /api/shopify/{integrationInstance}/create-products-from-mappings:
@@ -619822,7 +620484,38 @@ paths:
         Returns 422 when `filters` names a filter that is not supported (the message
         lists the unknown and the allowed names) or matches no Shopify products. When
         filters are used, the response message and `selection_summary.matching_count`
-        give the number of matching products.'
+        give the number of matching products.
+
+
+        Shopify bundles are never created. Listings marked as a bundle or kit (Mark
+        Listings as Bundle or Kit) are created as one.
+
+
+        `components_by_listing` (optional): `{"<shopify product row id>": [{"product_id":
+        412, "quantity": 1}]}`, the recipe for listings created as a bundle or kit
+        in this call. A listing with no key, or an empty list (`"<id>": []`), is created
+        with no components. Duplicate lines for the same product are added together.
+        A recipe with any problem is not used: the bundle or kit is created with no
+        components and the listing''s `recipe_problem` says why. Each `product_id`
+        must be an existing product and each quantity from 0.000001 to 1,000,000,
+        at most six decimals (422 otherwise; code `QuantityTooManyDecimals` for a
+        seventh decimal).
+
+
+        Filter values: a filter given with a value it does not support is refused
+        with 422 (`errors.filters.<name>`), never read as "no restriction". `bundle_kind`
+        takes `shopify_bundle`, `bundle`, `kit`, `standard` (comma-separated or a
+        list; every member must be one of them) or `all`; the yes/no filters (`mapped.is`,
+        `importable.is`, `has_sku.is`, `in_orders.is`, `sold_configured.is`) take
+        true/false; `archived` takes `only`, true/false or `all`; `mapping_status`
+        takes `mapped`, `unmapped` or `all`; `sku_status` takes `empty_sku`, `has_sku`
+        or `all`. An empty value means no restriction.
+
+
+        Past orders: the past-order fields (`past_orders_scope`, `past_orders_from`,
+        `past_lines`, `past_lines_from`, `past_lines_allow_correction`) are read and
+        validated (422 on an invalid combination) and travel with the tracked job
+        and every continuation.'
       requestBody:
         content:
           application/json:
@@ -619836,10 +620529,26 @@ paths:
                       type: boolean
                     vendor:
                       type: string
+                components_by_listing:
+                  type: object
+                  properties:
+                    '1050':
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          product_id:
+                            type: integer
+                          quantity:
+                            type: integer
               example:
                 filters:
                   mapped.is: false
                   vendor: Acme
+                components_by_listing:
+                  '1050':
+                  - product_id: 412
+                    quantity: 1
       parameters:
       - name: integrationInstance
         in: path
@@ -620066,6 +620775,13 @@ paths:
         :::
 
 
+        Shopify bundles: a row that maps a Shopify bundle (a variant Shopify sells
+        as its components), or a variant Shopify could not yet confirm is not a bundle,
+        is never applied. It is listed in data.skipped as "Line N: &lt;reason>" and
+        counted in data.skipped_shopify_bundles or data.awaiting_verification (both
+        also returned on the 422). Rows that remove a mapping still apply.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -620124,6 +620840,16 @@ paths:
                         type: integer
                       deleted_count:
                         type: integer
+                      skipped_count:
+                        type: integer
+                      skipped:
+                        type: array
+                        items:
+                          type: string
+                      skipped_shopify_bundles:
+                        type: integer
+                      awaiting_verification:
+                        type: integer
                   message:
                     type: string
                 example:
@@ -620134,6 +620860,13 @@ paths:
                     created_count: 10
                     updated_count: 12
                     deleted_count: 3
+                    skipped_count: 1
+                    skipped:
+                    - 'Line 4: This listing is a Shopify bundle: Shopify sells it
+                      as its components, so it is never mapped to a SKU.io product.
+                      Map its components instead.'
+                    skipped_shopify_bundles: 1
+                    awaiting_verification: 0
                   message: Product mappings processed successfully from CSV
         '422':
           description: Unprocessable Entity
@@ -620155,6 +620888,10 @@ paths:
                     type: array
                     items:
                       type: string
+                  skipped_shopify_bundles:
+                    type: integer
+                  awaiting_verification:
+                    type: integer
                 example:
                   error: CSV validation failed
                   message: Please fix the following errors in your CSV file
@@ -620164,6 +620901,8 @@ paths:
                   - 'Line 9: ''097695739629'' matches a product''s barcode, not its
                     SKU. Use the SKU ''97695739629'' in the mapped_sku column, or
                     map these products by barcode via "Auto-map by Barcode match".'
+                  skipped_shopify_bundles: 0
+                  awaiting_verification: 0
         '429': *id001
         '401': *id002
         '403': *id005
@@ -620637,6 +621376,305 @@ paths:
         '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-shopify-integrationinstance-option-mappings-backfill
+  /api/shopify/{integrationInstance}/products/bundle-mark:
+    post:
+      tags:
+      - Shopify
+      summary: Mark Listings as Bundle or Kit
+      description: 'Mark Shopify listings as bundles or kits, or clear their mark.
+        An import then creates a marked listing as that type; its components are chosen
+        when importing.
+
+
+        :::info[Required scope: `products:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Only listings not yet linked to a SKU.io product are marked. Listings already
+        linked keep the type of their SKU.io product (change that product''s type
+        instead) and are counted in `skipped_mapped`; Shopify''s own bundles are left
+        alone and counted in `skipped_shopify_bundles`. Nothing in Shopify (product
+        type, tags, metafields) sets a mark: marks are only set here.
+
+
+        Body fields:
+
+        - `mark` (required, may be null): `bundle`, `kit`, or null to clear the mark.
+
+        - `selection.type` (required): `selected` (the listings in `selection.ids`)
+        or `filtered` (every listing matching `selection.filters`).
+
+        - `selection.ids[]` (integers): listing IDs; required when `selection.type`
+        is `selected`, refused with `filtered`. Every ID must belong to this store.
+
+        - `selection.filters` (object): the same filters List Products accepts (for
+        example `{"search": "GIFT", "mapped": "false"}`), required when `selection.type`
+        is `filtered` (send `{}` for every listing), refused with `selected`. A filter
+        that takes one value (`mapping_status`, `archived`, the `*.is` filters, flat
+        or in `filter_groups`) is refused when given as a list or a comma-separated
+        value.
+
+
+        Response: `mark`, `marked` (listings set or cleared), `skipped_mapped`, `skipped_mapped_product_ids`
+        (the SKU.io products of the skipped listings) and `skipped_shopify_bundles`.
+
+
+        Returns 422 when the mark is not bundle, kit or null, when no listing of this
+        store matches the selection, or when a filter is unknown.
+
+
+        Authentication: Requires Bearer token with the products scope and permission
+        to update integrations.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mark:
+                  type: string
+                selection:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                    ids:
+                      type: array
+                      items:
+                        type: integer
+              example:
+                mark: kit
+                selection:
+                  type: selected
+                  ids:
+                  - 101
+                  - 102
+                  - 103
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Shopify integration instance ID
+        example: '1'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      mark:
+                        type: string
+                      marked:
+                        type: integer
+                      skipped_mapped:
+                        type: integer
+                      skipped_mapped_product_ids:
+                        type: array
+                        items:
+                          type: integer
+                      skipped_shopify_bundles:
+                        type: integer
+                example:
+                  data:
+                    mark: kit
+                    marked: 2
+                    skipped_mapped: 1
+                    skipped_mapped_product_ids:
+                    - 412
+                    skipped_shopify_bundles: 0
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      mark:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Mark a listing as a bundle or a kit.
+                  errors:
+                    mark:
+                    - Mark a listing as a bundle or a kit.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: products:write
+      operationId: post-api-shopify-integrationinstance-products-bundle-mark
+  /api/shopify/{integrationInstance}/bundle-components/status:
+    get:
+      tags:
+      - Shopify
+      summary: Get Bundle Recipe Read Status
+      description: 'Where the read of Shopify''s own bundle recipes stands for the
+        store. SKU.io reads them after each product sync; a failed or throttled read
+        leaves the previous recipes in place and is tried again on the next sync.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `status`: `idle` (never read), `queued`, `ok` or `failed`.
+
+        - `last_read_at`: when the last read finished.
+
+        - `last_error`: why the last read failed, or null.
+
+        - `shopify_bundles`: how many of the store''s live listings are Shopify bundles.
+
+
+        Authentication: Requires Bearer token with the integrations scope.'
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Shopify integration instance ID
+        example: '1'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                      last_read_at:
+                        type: string
+                      last_error:
+                        type: string
+                        nullable: true
+                      shopify_bundles:
+                        type: integer
+                example:
+                  data:
+                    status: ok
+                    last_read_at: '2026-12-18T17:10:00+00:00'
+                    last_error: null
+                    shopify_bundles: 2
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:read
+      operationId: get-api-shopify-integrationinstance-bundle-components-status
+  /api/shopify/{integrationInstance}/bundle-components/refresh:
+    post:
+      tags:
+      - Shopify
+      summary: Refresh Bundle Recipes
+      description: 'Queue a fresh read of the store''s Shopify bundle recipes now
+        (one read at a time per store). Returns 202 with the status, then poll Get
+        Bundle Recipe Read Status.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token with the integrations scope and permission
+        to update integrations.'
+      requestBody:
+        content: {}
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Shopify integration instance ID
+        example: '1'
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                      last_read_at:
+                        type: string
+                      last_error:
+                        type: string
+                        nullable: true
+                      shopify_bundles:
+                        type: integer
+                  message:
+                    type: string
+                example:
+                  data:
+                    status: queued
+                    last_read_at: '2026-12-18T17:10:00+00:00'
+                    last_error: null
+                    shopify_bundles: 2
+                  message: Reading bundle recipes from Shopify. This takes a minute
+                    or two.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: integrations:write
+      operationId: post-api-shopify-integrationinstance-bundle-components-refresh
   /api/shopify/{integrationInstance}/locations:
     get:
       tags:
@@ -1134261,7 +1135299,11 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token.'
+        Authentication: Requires Bearer token.
+
+
+        `filter[product_id]`: Returns only the product with this ID (a bundle or kit),
+        for example to open one product directly.'
       parameters:
       - name: page
         in: query
@@ -1134339,8 +1135381,8 @@ paths:
       tags:
       - Products
       summary: Auto-Detect Bundle Candidates
-      description: 'Auto-detect standard products that may be bundles/kits based on
-        naming patterns.
+      description: 'List standard products that look like an unconfigured bundle or
+        kit, most certain first (high, then medium; then SKU).
 
 
         :::info[Required scope: `products:read`]
@@ -1134354,16 +1135396,41 @@ paths:
         Authentication: Requires Bearer token.
 
 
-        Returns products with detected_pattern, suggested_type, confidence, has_inventory_movements,
-        and components_count (number of components already configured on the product
-        — used by the conversion queue to know whether component configuration is
-        required before converting to bundle/kit).'
+        Signals:
+
+        - `multipack_sku` (high): the SKU ends in `X<n>`, `-X<n>`, `-<n>PK` or `-<n>PACK`
+        (n of 2 or more) and an unarchived product exists with the rest of the SKU,
+        or that plus `X1` / `-X1`. Suggested recipe: n of that product.
+
+        - `keyword` / `pattern` (high or medium): the name or SKU reads as a bundle
+        ("bundle", "kit", "3-pack", "12ct").
+
+
+        Each row: `confidence`, `signals[]` (`{kind, label}`), `suggested_type` (bundle
+        or kit), `suggested_components[]` (`{product_id, sku, name, quantity}`; empty
+        when no recipe is known), `detected_pattern`, `has_inventory_movements` and
+        `components_count`. Shopify''s own bundles never appear: they have no SKU.io
+        product.
+
+
+        `filter[mode]=all` lists every product, with the same fields (null when nothing
+        matched).
+
+
+        `recipe_problem` (string or null): a multi-pack guess whose base product can''t
+        be a component (a bundle, or a product whose lifecycle status blocks component
+        use) is not suggested either: `suggested_components` is empty and `recipe_problem`
+        says why.
+
+
+        `filter[product_id]`: Returns only the product with this ID. With `filter[mode]=all`
+        the product is returned even when it is a standard product.'
       parameters:
       - name: filter[confidence]
         in: query
         schema:
           type: string
-        description: 'Confidence filter: all, high, medium, low'
+        description: 'Confidence filter: all (default), high, medium'
         example: high
       - name: filter[mode]
         in: query
@@ -1134397,8 +1135464,6 @@ paths:
               schema:
                 type: object
                 properties:
-                  current_page:
-                    type: integer
                   data:
                     type: array
                     items:
@@ -1134417,33 +1135482,79 @@ paths:
                           nullable: true
                         detected_pattern:
                           type: string
+                          nullable: true
                         suggested_type:
                           type: string
                         confidence:
                           type: string
+                        signals:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              kind:
+                                type: string
+                              label:
+                                type: string
+                        suggested_components:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              product_id:
+                                type: integer
+                              sku:
+                                type: string
+                              name:
+                                type: string
+                              quantity:
+                                type: integer
                         has_inventory_movements:
                           type: boolean
                         components_count:
                           type: integer
-                  total:
+                        recipe_problem:
+                          type: string
+                          nullable: true
+                  current_page:
+                    type: integer
+                  last_page:
                     type: integer
                   per_page:
                     type: integer
+                  total:
+                    type: integer
+                  from:
+                    type: integer
+                  to:
+                    type: integer
                 example:
-                  current_page: 1
                   data:
-                  - id: 100
-                    sku: BUNDLE-KIT-001
-                    name: Widget Bundle Kit
+                  - id: 88
+                    sku: PAK-MULTI-X3
+                    name: 25-in-1 Multivitamin Chews - 3 Tubs
                     type: standard
                     image_url: null
-                    detected_pattern: bundle_suffix
+                    detected_pattern: null
                     suggested_type: bundle
                     confidence: high
+                    signals:
+                    - kind: multipack_sku
+                      label: SKU = PAK-MULTI-X1 + "-X3"
+                    suggested_components:
+                    - product_id: 85
+                      sku: PAK-MULTI-X1
+                      name: 25-in-1 Multivitamin Chews - 1 Tub
+                      quantity: 3
                     has_inventory_movements: false
                     components_count: 0
-                  total: 8
+                    recipe_problem: null
+                  current_page: 1
+                  last_page: 1
                   per_page: 20
+                  total: 2
+                  from: 1
+                  to: 2
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1134480,12 +1135591,18 @@ paths:
         \ or `kit` when the source product has zero components AND no `components`\
         \ were provided in the request (you must add components before promoting it).\n\
         - Provided `components` failed validation (invalid component type, self/circular\
-        \ reference) — the validation message is returned as the skip reason.\n\n\
-        The response payload includes `data.converted_count` for successful conversions\
-        \ and `data.skipped[]` for entries that were skipped, each with `id`, `sku`,\
-        \ and a human-readable `reason`.\n\nProducts converted to a bundle have their\
-        \ open single-item order lines split into the components. A product whose\
-        \ open lines already hold a reservation, a fulfillment or a stock movement\
+        \ reference, or a component whose lifecycle status blocks new component use)\
+        \ — the validation message is returned as the skip reason.\n- The batch itself\
+        \ would make a loop: the item's components would contain itself through other\
+        \ items of the batch or saved kits (reason `Its components would contain itself:\
+        \ A → B → A.`), or a component is, or becomes in this batch, a bundle (reason\
+        \ `X is a bundle after this conversion, and a bundle can't be a component.`).\n\
+        \nDuplicate component lines for the same product are added together into one\
+        \ component.\n\nThe response payload includes `data.converted_count` for successful\
+        \ conversions and `data.skipped[]` for entries that were skipped, each with\
+        \ `id`, `sku`, and a human-readable `reason`.\n\nProducts converted to a bundle\
+        \ have their open single-item order lines split into the components. A product\
+        \ whose open lines already hold a reservation, a fulfillment or a stock movement\
         \ is not converted: it is returned in `skipped` with a reason naming the orders,\
         \ and the rest of the batch still converts.\n\n**Requires permission:** `products.update`"
       requestBody:

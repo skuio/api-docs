@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-19
-description: This release includes 6 additions, 14 changes.
+description: This release includes 11 additions, 14 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-19
 ---
 
-This release includes 6 additions, 14 changes.
+This release includes 11 additions, 14 changes.
 
 <!-- truncate -->
 
@@ -30,6 +30,11 @@ This release includes 6 additions, 14 changes.
 - `GET /api/v2/check-templates/repair_inspection/equal-matches` — List Equally Matching Repair Inspection Templates
 
 ### Shopify
+- `POST /api/shopify/{integrationInstance}/bundle-components/refresh` — Refresh Bundle Recipes
+- `GET /api/shopify/{integrationInstance}/bundle-components/status` — Get Bundle Recipe Read Status
+- `POST /api/shopify/{integrationInstance}/products/bulk/resolve-selection` — Resolve Bulk Selection
+- `POST /api/shopify/{integrationInstance}/products/bundle-mark` — Mark Listings as Bundle or Kit
+- `POST /api/shopify/{integrationInstance}/products/create-sku-products/preview` — Preview Create SKU Products
 - `GET /api/shopify/{integrationInstance}/products/{product}/raw-order-lines` — Get Order Lines for Shopify Product
 
 ## Changed
