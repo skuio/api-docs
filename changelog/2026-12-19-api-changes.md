@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-19
-description: This release includes 5 additions, 14 changes.
+description: This release includes 6 additions, 14 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-19
 ---
 
-This release includes 5 additions, 14 changes.
+This release includes 6 additions, 14 changes.
 
 <!-- truncate -->
 
@@ -16,6 +16,9 @@ This release includes 5 additions, 14 changes.
 
 ### Checks
 - `GET /api/v2/quality/checks/runs/ad-hoc-warehouse` — Get Ad-hoc Check Warehouse
+
+### Customers
+- `GET /api/v2/customers/export/download` — Download Customer File
 
 ### Fulfillment Orders
 - `GET /api/v2/check-templates/sales_fulfillment/equal-matches` — List Equally Matching Delivery Checklists

@@ -111127,8 +111127,15 @@ paths:
         channels return an UnsupportedChannel error.
 
 
-        Returns 404 when the channel order is not linked to a sales order (there is
-        nothing to update).'
+        The `order` path parameter is the channel order record ID: the `sales_channel_order_id`
+        of the SKU sales order you want to refresh. Passing a SKU sales order ID returns
+        404; when that sales order is linked to an order on this integration instance,
+        the error names the ID to use instead.
+
+
+        Returns 404 when no channel order with that ID exists on this integration
+        instance, or when the channel order is not linked to a sales order (there
+        is nothing to update).'
       requestBody:
         content: {}
       parameters:
@@ -111142,10 +111149,11 @@ paths:
       - name: order
         in: path
         schema:
-          type: string
+          type: integer
         required: true
-        description: Order ID
-        example: order_abc
+        description: Channel order record ID (the sales order's sales_channel_order_id),
+          not the SKU sales order ID
+        example: '4821'
       responses:
         '200':
           description: OK
@@ -111179,20 +111187,25 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  status:
-                    type: string
-                  message:
-                    type: string
-                  errors:
-                    type: array
-                    items:
-                      type: string
-                example:
-                  status: failure
-                  message: Order could not be synched with sales channel.
-                  errors:
-                  - No SKU sales order is linked to this Shopify order.
+              examples:
+                example-0:
+                  summary: 404 No Linked Sales Order
+                  value:
+                    status: failure
+                    message: Order could not be synched with sales channel.
+                    errors:
+                    - No SKU sales order is linked to this Shopify order.
+                example-1:
+                  summary: 404 Sales Order ID Passed
+                  value:
+                    status: failure
+                    message: Order could not be synched with sales channel.
+                    errors:
+                    - 'No Shopify order record 501 on integration instance 12. This
+                      endpoint takes the Shopify order record id (the sales order''s
+                      sales_channel_order_id), not the SKU sales order id. Sales order
+                      SO-2024-1001 (id 501) is linked to Shopify order record 4821:
+                      use 4821.'
         '429': *id001
         '401': *id002
         '403': *id005
@@ -123011,6 +123024,14 @@ paths:
         :::
 
 
+        Large exports: up to 5,000 matching customers the file downloads directly.
+        Above that (any scope but `current_page`) the export runs as a background
+        job and the response is 202 with `tracked_job_id`, `tracked_job_log_id` and
+        `message`; when the job finishes its results carry `record_count` and a link
+        to **Download Customer File**. Background XLSX files above 15,000 customers
+        are written as CSV.
+
+
         Privacy: customers originating from Amazon are redacted - the row keeps its
         serial number but every other column is blank.
 
@@ -123164,17 +123185,19 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  tracked_job_id:
-                    type: integer
-                  tracked_job_log_id:
-                    type: integer
-                  message:
-                    type: string
-                example:
-                  tracked_job_id: 8812
-                  tracked_job_log_id: 8812
-                  message: Export started — it will appear in your jobs tray.
+              examples:
+                example-0:
+                  summary: 202 Export Queued
+                  value:
+                    tracked_job_id: 48213
+                    tracked_job_log_id: 48213
+                    message: Export started — it will appear in your jobs tray.
+                example-1:
+                  summary: 202 Mailing File Queued
+                  value:
+                    tracked_job_id: 8812
+                    tracked_job_log_id: 8812
+                    message: Export started — it will appear in your jobs tray.
         '403':
           description: Forbidden
           headers:
@@ -239348,6 +239371,107 @@ paths:
         '401': *id002
       x-required-scope: customers:read
       operationId: get-api-v2-customers-export-mailing-download
+  /api/v2/customers/export/download:
+    get:
+      tags:
+      - Customers
+      summary: Download Customer File
+      description: 'Download a customer file that a background customer export (`GET
+        /api/v2/customers/export` with more than 5,000 matching customers) has written.
+        Use the link in the finished job''s results.
+
+
+        :::info[Required scope: `customers:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.
+
+
+        Only the user who started the export (or an account admin) can download the
+        file; any other request, or an unknown or expired file name, returns 404.
+        The response is a CSV (`text/csv`) or XLSX file download with the same columns
+        as **Export Customers**.
+
+
+        Permission: needs the customers.export role permission; without it the request
+        answers 403.'
+      parameters:
+      - name: file
+        in: query
+        schema:
+          type: string
+        description: Required. File name from the finished export job's download link.
+        example: customers-2026-12-14-101500-k3p9qa.csv
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: text/csv; charset=UTF-8
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: 'Sr No.,id,name,company,email,sales_channel_origin_name,integration_instance_name,created_at,updated_at,phone
+
+                  1,101,Jane Rivera,Rivera Trading,jane@riveratrading.example,Online
+                  Store,,2026-03-02 09:14:00,2026-11-30 16:02:11,+1-555-0142'
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  error:
+                    type: string
+                  required_permissions:
+                    type: array
+                    items:
+                      type: string
+                example:
+                  message: 'Your user account is missing the required permission:
+                    customers.export. This is a role permission, not a token scope
+                    — the token itself is valid.'
+                  error: insufficient_permission
+                  required_permissions:
+                  - customers.export
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Export file not found. Only the person who started an export
+                    (or an account admin) can download it — start the export again
+                    to get your own copy.
+        '429': *id001
+        '401': *id002
+      x-required-scope: customers:read
+      operationId: get-api-v2-customers-export-download
   /api/customers/{customer}/archive:
     put:
       tags:
@@ -353619,7 +353743,8 @@ paths:
         **Two people on one questionnaire.** An answer someone saved after its `base_updated_at`
         is not overwritten: it is listed in the top-level `skipped` array (`run_id`,
         `fulfillment_order_id` (the fulfillment order of a delivery check, else null),
-        `item_id`, `subject_line_id`, `label`, `server_updated_at`, `value`, `numeric_value`,
+        `item_id`, `subject_line_id`, `label`, `check_type` (the question''s type,
+        such as `yes_no` or `pass_fail`), `server_updated_at`, `value`, `numeric_value`,
         `is_na`, `comment`, `document_ids` (the answer''s photos), `document_count`
         (the length of `document_ids`), `reading_id` (the device reading the answer
         used, else null), `fifo_layer_id` (the lot a lot question was answered with,
@@ -353858,14 +353983,15 @@ paths:
         with 409 `code: qa_run_answers_changed` and nothing is submitted; `changed`
         lists those answers as they are now (`run_id`, `fulfillment_order_id` (the
         fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known)). Read the run
-        again, review them, and submit with the new `answers_seen_at`. Without the
-        field the run is submitted as it stands.'
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known)). Read the run again, review
+        them, and submit with the new `answers_seen_at`. Without the field the run
+        is submitted as it stands.'
       requestBody:
         content:
           application/json:
@@ -354084,6 +354210,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         server_updated_at:
                           type: string
                         value:
@@ -354130,6 +354258,7 @@ paths:
                     subject_line_id: null
                     label: How much is the ingredient worth compared with cheaper
                       look-alikes?
+                    check_type: select
                     server_updated_at: '2026-12-18T15:06:52+00:00'
                     value: Some premium
                     numeric_value: null
@@ -369817,6 +369946,19 @@ paths:
         and `ledger_difference` are null.
 
 
+        Large accounts: on an account with a large inventory history the open position
+        and ledger tie-out are computed in the background and kept for up to ten minutes
+        (a new or changed purchase invoice or receipt, or a change to the report''s
+        settings, starts a new computation). The first time, `open_position_pending`
+        is `true` and `invoiced_not_received`, `received_not_invoiced`, `open_position`,
+        `settled_without_matching`, `ledger_balance` and `ledger_difference` are null;
+        call again after a few seconds. While a newer computation runs, the previous
+        figures are returned with `open_position_pending` still `true`, and `open_position_computed_at`
+        (ISO 8601, UTC) says when they were computed; it is null when the figures
+        are computed during the request. Every other field is returned as usual. `open_position_pending`
+        is `false` when the figures included are current.
+
+
         `adjustments` includes purchase-price true-ups: when a supplier invoice is
         priced differently from the receipt it covers, the resulting inventory revaluation''s
         posting to the clearing account is counted here, so a purchase order that
@@ -369867,6 +370009,11 @@ paths:
                         type: number
                       ledger_difference:
                         type: number
+                      open_position_pending:
+                        type: boolean
+                      open_position_computed_at:
+                        type: string
+                        nullable: true
                 example:
                   data:
                     as_of_date: '2026-06-30'
@@ -369879,6 +370026,8 @@ paths:
                     - 207 Accrued Purchases
                     ledger_balance: 24899.5
                     ledger_difference: 300.0
+                    open_position_pending: false
+                    open_position_computed_at: null
         '403':
           description: Forbidden
           headers:
@@ -436292,9 +436441,17 @@ paths:
         - lines (required, array, 1–500): product_id (required, distinct), supplier_product_id
         (optional), daily_average (required, ≥ 0), deseasonalized_daily_average (optional
         — when present, month demand follows the product''s monthly seasonal pattern),
-        leadtime (required, days), leadtime_source (optional), min_stock_level (optional),
-        min_stock_level_ignored (optional), recommended_quantity (optional), arrival_date
-        (optional, Y-m-d)
+        seasonal_monthly_indices (optional, object keyed by month "1"–"12", each ≥
+        0 — the forecast line''s own monthly seasonal indices; send them with deseasonalized_daily_average
+        so the projection uses the same pattern the forecast used and returns faster;
+        when omitted the pattern is worked out from the product''s last 12 months
+        of sales), seasonal_reason (optional, string up to 1000 characters — the forecast
+        line''s note on where the seasonal pattern came from, shown in the row''s
+        seasonality note), leadtime (required, days), leadtime_source (optional),
+        min_stock_level (optional), min_stock_level_ignored (optional), recommended_quantity
+        (optional), arrival_date (optional, Y-m-d), dated_events (optional, up to
+        100: start_date and end_date in Y-m-d, extra_daily_units — extra demand per
+        day between those dates)
 
 
         Each month cell returns starting, demand, arrivals and ending units (ending
@@ -436338,6 +436495,35 @@ paths:
                       daily_average:
                         type: number
                       deseasonalized_daily_average:
+                        type: number
+                      seasonal_monthly_indices:
+                        type: object
+                        properties:
+                          '1':
+                            type: number
+                          '2':
+                            type: number
+                          '3':
+                            type: number
+                          '4':
+                            type: number
+                          '5':
+                            type: number
+                          '6':
+                            type: number
+                          '7':
+                            type: number
+                          '8':
+                            type: number
+                          '9':
+                            type: number
+                          '10':
+                            type: number
+                          '11':
+                            type: number
+                          '12':
+                            type: number
+                      seasonal_reason:
                         type: string
                         nullable: true
                       leadtime:
@@ -436353,6 +436539,17 @@ paths:
                       arrival_date:
                         type: string
                         nullable: true
+                      dated_events:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            start_date:
+                              type: string
+                            end_date:
+                              type: string
+                            extra_daily_units:
+                              type: integer
               example:
                 months: 6
                 warehouse_id: null
@@ -436363,13 +436560,31 @@ paths:
                 - product_id: 12
                   supplier_product_id: 88
                   daily_average: 21.3
-                  deseasonalized_daily_average: null
+                  deseasonalized_daily_average: 17.75
+                  seasonal_monthly_indices:
+                    '1': 0.82
+                    '2': 0.78
+                    '3': 0.91
+                    '4': 0.97
+                    '5': 1.04
+                    '6': 1.12
+                    '7': 1.18
+                    '8': 1.15
+                    '9': 1.06
+                    '10': 0.98
+                    '11': 0.95
+                    '12': 1.04
+                  seasonal_reason: null
                   leadtime: 45
                   leadtime_source: supplier
                   min_stock_level: 150
                   min_stock_level_ignored: false
                   recommended_quantity: 1800
                   arrival_date: null
+                  dated_events:
+                  - start_date: '2027-02-10'
+                    end_date: '2027-02-14'
+                    extra_daily_units: 12
       parameters: []
       responses:
         '200':
@@ -933907,8 +934122,9 @@ paths:
         \ nothing recorded, `changed` `[]` (or the answered answers of a check submitted\
         \ since). Each `changed` row is the answer as it is now (`run_id`, `fulfillment_order_id`\
         \ (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,\
-        \ `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,\
-        \ `document_ids` (the answer's photos), `document_count` (the length of `document_ids`),\
+        \ `label`, `check_type` (the question's type, such as `yes_no` or `pass_fail`),\
+        \ `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`\
+        \ (the answer's photos), `document_count` (the length of `document_ids`),\
         \ `reading_id` (the device reading the answer used, else null), `fifo_layer_id`\
         \ (the lot a lot question was answered with, else null), `override_reason`\
         \ and `override_note` (why a typed value differs from the device reading;\
@@ -934474,6 +934690,7 @@ paths:
                       item_id: 3302
                       subject_line_id: 77810
                       label: Carton label matches the routing guide
+                      check_type: yes_no
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: 'no'
                       numeric_value: null
@@ -1233679,8 +1233896,9 @@ paths:
         \ the `updated_at` of the copy it edits. Anything saved after that time is\
         \ kept as it is and listed in the top-level `skipped` array (`run_id`, `fulfillment_order_id`\
         \ (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,\
-        \ `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,\
-        \ `document_ids` (the answer's photos), `document_count` (the length of `document_ids`),\
+        \ `label`, `check_type` (the question's type, such as `yes_no` or `pass_fail`),\
+        \ `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`\
+        \ (the answer's photos), `document_count` (the length of `document_ids`),\
         \ `reading_id` (the device reading the answer used, else null), `fifo_layer_id`\
         \ (the lot a lot question was answered with, else null), `override_reason`\
         \ and `override_note` (why a typed value differs from the device reading;\
@@ -1234884,12 +1235102,12 @@ paths:
         or cleared it and signed it again), nothing is cleared and the request answers
         409 `{message, code: qa_run_answers_changed, changed}`: `changed` holds one
         row, the sign-off as it is now (`run_id`, `fulfillment_order_id`, `item_id`,
-        `subject_line_id`, `label`, `row`, `field_key`, `field_label`, `server_updated_at`
-        (null when the entry is gone), `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` and `updated_by`). This is checked first, so it answers before
-        the 404 `qa_entry_not_signed` of a sign-off that is not signed. A value that
-        is not a date answers 422. Leave it out to clear whatever signature the field
-        holds.
+        `subject_line_id`, `label`, `check_type`, `row`, `field_key`, `field_label`,
+        `server_updated_at` (null when the entry is gone), `value`, `numeric_value`,
+        `is_na`, `comment`, `document_ids` and `updated_by`). This is checked first,
+        so it answers before the 404 `qa_entry_not_signed` of a sign-off that is not
+        signed. A value that is not a date answers 422. Leave it out to clear whatever
+        signature the field holds.
 
 
         **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
@@ -1235229,6 +1235447,8 @@ paths:
                           type: integer
                         label:
                           type: string
+                        check_type:
+                          type: string
                         row:
                           type: integer
                         field_key:
@@ -1235267,6 +1235487,7 @@ paths:
                     item_id: 412
                     subject_line_id: 48213
                     label: Fill weight worksheet
+                    check_type: worksheet
                     row: 0
                     field_key: 01JF00000000000000000000W6
                     field_label: Performed by
@@ -1235710,7 +1235931,8 @@ paths:
         someone saved an answer after that read, the submit is refused with 409 `code:
         qa_run_answers_changed` and nothing is submitted; `changed` lists those answers
         as they are now (`run_id`, `fulfillment_order_id` (the fulfillment order of
-        a delivery check, else null), `item_id`, `subject_line_id`, `label`, `server_updated_at`,
+        a delivery check, else null), `item_id`, `subject_line_id`, `label`, `check_type`
+        (the question''s type, such as `yes_no` or `pass_fail`), `server_updated_at`,
         `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer''s
         photos), `document_count` (the length of `document_ids`), `reading_id` (the
         device reading the answer used, else null), `fifo_layer_id` (the lot a lot
@@ -1236336,6 +1236558,7 @@ paths:
                       item_id: 905
                       subject_line_id: 20514
                       label: Glaze coverage
+                      check_type: pass_fail
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: fail
                       numeric_value: null
@@ -1369541,15 +1369764,16 @@ paths:
         is refused with 409 `code: qa_run_answers_changed`, nothing is saved and the
         step stays open; `changed` lists those answers (`run_id`, `fulfillment_order_id`
         (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known)). Read the check
-        again and complete again. The version is checked even when `checks.answers`
-        is empty (an override, or a Complete after keeping someone else''s answers):
-        when the step''s newest completion check is no longer the one `checks.latest_run_id`
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known)). Read the check again and
+        complete again. The version is checked even when `checks.answers` is empty
+        (an override, or a Complete after keeping someone else''s answers): when the
+        step''s newest completion check is no longer the one `checks.latest_run_id`
         names, 409 `step_checks_changed`; when an answer of it changed since, 409
         `qa_run_answers_changed`. Either refusal comes before any override is recorded.
         With answers, the version is checked against the run `checks.latest_run_id`
@@ -1369787,6 +1370011,7 @@ paths:
                       item_id: 906
                       subject_line_id: null
                       label: Fill weight (g)
+                      check_type: numeric
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: null
                       numeric_value: 248.9
@@ -1377245,15 +1377470,16 @@ paths:
         is refused with 409 `code: qa_run_answers_changed`, nothing is saved and the
         step stays open; `changed` lists those answers (`run_id`, `fulfillment_order_id`
         (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known)). Read the check
-        again and complete again. The version is checked even when `checks.answers`
-        is empty (an override, or a Complete after keeping someone else''s answers):
-        when the step''s newest completion check is no longer the one `checks.latest_run_id`
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known)). Read the check again and
+        complete again. The version is checked even when `checks.answers` is empty
+        (an override, or a Complete after keeping someone else''s answers): when the
+        step''s newest completion check is no longer the one `checks.latest_run_id`
         names, 409 `step_checks_changed`; when an answer of it changed since, 409
         `qa_run_answers_changed`. Either refusal comes before any override is recorded.
         With answers, the version is checked against the run `checks.latest_run_id`
@@ -1378158,6 +1378384,7 @@ paths:
                       item_id: 906
                       subject_line_id: null
                       label: Fill weight (g)
+                      check_type: numeric
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: null
                       numeric_value: 248.9
@@ -1378702,18 +1378929,19 @@ paths:
         too (ISO 8601: the answer''s `updated_at` you edited from): an answer someone
         saved after it is not overwritten and is listed in `skipped` (`run_id`, `fulfillment_order_id`
         (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known); an entry adds
-        `row`, `field_key` and `field_label`, and has `document_ids` but none of `document_count`,
-        `reading_id`, `fifo_layer_id`, `override_reason` and `override_note`). `skipped`
-        is empty when nothing was kept. A worksheet or spreadsheet answer''s `comment`
-        changes only when the key is sent (null clears it; a row without the key keeps
-        it); a comment change sent with a `base_updated_at` older than the answer''s
-        `updated_at` is not saved and is listed in `skipped` without `row` or `field_key`.
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known); an entry adds `row`, `field_key`
+        and `field_label`, and has `document_ids` but none of `document_count`, `reading_id`,
+        `fifo_layer_id`, `override_reason` and `override_note`). `skipped` is empty
+        when nothing was kept. A worksheet or spreadsheet answer''s `comment` changes
+        only when the key is sent (null clears it; a row without the key keeps it);
+        a comment change sent with a `base_updated_at` older than the answer''s `updated_at`
+        is not saved and is listed in `skipped` without `row` or `field_key`.
 
 
         404 `qa_run_not_work_step` for a run that is not a work step check.
@@ -1379207,14 +1379435,15 @@ paths:
         with 409 `code: qa_run_answers_changed` and nothing is submitted; `changed`
         lists those answers as they are now (`run_id`, `fulfillment_order_id` (the
         fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known)). Read the run
-        again, review them, and submit with the new `answers_seen_at`. Without the
-        field the run is submitted as it stands.'
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known)). Read the run again, review
+        them, and submit with the new `answers_seen_at`. Without the field the run
+        is submitted as it stands.'
       requestBody:
         content:
           application/json:
@@ -1379646,6 +1379875,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         server_updated_at:
                           type: string
                         value:
@@ -1379692,6 +1379923,7 @@ paths:
                     item_id: 913
                     subject_line_id: null
                     label: Lid seal intact
+                    check_type: yes_no
                     server_updated_at: '2026-12-18T15:06:52+00:00'
                     value: 'no'
                     numeric_value: null
@@ -1381322,12 +1381554,12 @@ paths:
         or cleared it and signed it again), nothing is cleared and the request answers
         409 `{message, code: qa_run_answers_changed, changed}`: `changed` holds one
         row, the sign-off as it is now (`run_id`, `fulfillment_order_id`, `item_id`,
-        `subject_line_id`, `label`, `row`, `field_key`, `field_label`, `server_updated_at`
-        (null when the entry is gone), `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` and `updated_by`). This is checked first, so it answers before
-        the 404 `qa_entry_not_signed` of a sign-off that is not signed. A value that
-        is not a date answers 422. Leave it out to clear whatever signature the field
-        holds.'
+        `subject_line_id`, `label`, `check_type`, `row`, `field_key`, `field_label`,
+        `server_updated_at` (null when the entry is gone), `value`, `numeric_value`,
+        `is_na`, `comment`, `document_ids` and `updated_by`). This is checked first,
+        so it answers before the 404 `qa_entry_not_signed` of a sign-off that is not
+        signed. A value that is not a date answers 422. Leave it out to clear whatever
+        signature the field holds.'
       parameters:
       - name: run
         in: path
@@ -1381659,6 +1381891,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         row:
                           type: integer
                         field_key:
@@ -1381697,6 +1381931,7 @@ paths:
                     item_id: 412
                     subject_line_id: null
                     label: Fill weight worksheet
+                    check_type: worksheet
                     row: 0
                     field_key: 01JF00000000000000000000W6
                     field_label: Performed by
@@ -1417016,8 +1417251,9 @@ paths:
         \ nothing recorded, `changed` `[]` (or the answered answers of a check submitted\
         \ since). Each `changed` row is the answer as it is now (`run_id`, `fulfillment_order_id`\
         \ (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,\
-        \ `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,\
-        \ `document_ids` (the answer's photos), `document_count` (the length of `document_ids`),\
+        \ `label`, `check_type` (the question's type, such as `yes_no` or `pass_fail`),\
+        \ `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`\
+        \ (the answer's photos), `document_count` (the length of `document_ids`),\
         \ `reading_id` (the device reading the answer used, else null), `fifo_layer_id`\
         \ (the lot a lot question was answered with, else null), `override_reason`\
         \ and `override_note` (why a typed value differs from the device reading;\
@@ -1417298,6 +1417534,7 @@ paths:
                       item_id: 3302
                       subject_line_id: 77810
                       label: Carton label matches the routing guide
+                      check_type: yes_no
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: 'no'
                       numeric_value: null
@@ -1530565,7 +1530802,8 @@ paths:
         \ or an answer of this save is skipped (see `base_updated_at`): 409 `code:\
         \ qa_run_answers_changed`, nothing is recorded, and `changed` lists those\
         \ answers (`run_id`, `fulfillment_order_id` (the fulfillment order of a delivery\
-        \ check, else null), `item_id`, `subject_line_id`, `label`, `server_updated_at`,\
+        \ check, else null), `item_id`, `subject_line_id`, `label`, `check_type` (the\
+        \ question's type, such as `yes_no` or `pass_fail`), `server_updated_at`,\
         \ `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer's\
         \ photos), `document_count` (the length of `document_ids`), `reading_id` (the\
         \ device reading the answer used, else null), `fifo_layer_id` (the lot a lot\
@@ -1530654,7 +1530892,8 @@ paths:
         \ may carry `base_updated_at`, the `updated_at` of the copy it edits. Anything\
         \ saved after that time is kept as it is and listed in the top-level `skipped`\
         \ array (`run_id`, `fulfillment_order_id` (the fulfillment order of a delivery\
-        \ check, else null), `item_id`, `subject_line_id`, `label`, `server_updated_at`,\
+        \ check, else null), `item_id`, `subject_line_id`, `label`, `check_type` (the\
+        \ question's type, such as `yes_no` or `pass_fail`), `server_updated_at`,\
         \ `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer's\
         \ photos), `document_count` (the length of `document_ids`), `reading_id` (the\
         \ device reading the answer used, else null), `fifo_layer_id` (the lot a lot\
@@ -1531668,6 +1531907,7 @@ paths:
                       item_id: 905
                       subject_line_id: null
                       label: Clasp opens and closes
+                      check_type: pass_fail
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: fail
                       numeric_value: null
@@ -1531695,6 +1531935,7 @@ paths:
                       item_id: 905
                       subject_line_id: null
                       label: Clasp opens and closes
+                      check_type: pass_fail
                       server_updated_at: '2026-12-18T15:07:30+00:00'
                       value: fail
                       numeric_value: null
@@ -1532898,6 +1533139,7 @@ paths:
                       item_id: 912
                       subject_line_id: null
                       label: Hinge torque check
+                      check_type: pass_fail
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: null
                       numeric_value: null
@@ -1533003,7 +1533245,7 @@ paths:
         after that time (a colleague cleared it, or cleared it and signed it again),
         nothing is cleared and the request answers 409 `{message, code: qa_run_answers_changed,
         changed}`: `changed` holds one row, the sign-off as it is now (`run_id`, `fulfillment_order_id`,
-        `item_id`, `subject_line_id`, `label`, `row`, `field_key`, `field_label`,
+        `item_id`, `subject_line_id`, `label`, `check_type`, `row`, `field_key`, `field_label`,
         `server_updated_at` (null when the entry is gone), `value`, `numeric_value`,
         `is_na`, `comment`, `document_ids` and `updated_by`). This is checked first,
         so it answers before the 404 `qa_entry_not_signed` of a sign-off that is not
@@ -1534027,6 +1534269,7 @@ paths:
                       item_id: 912
                       subject_line_id: null
                       label: Hinge torque check
+                      check_type: pass_fail
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: null
                       numeric_value: null
@@ -1534053,6 +1534296,7 @@ paths:
                       item_id: 412
                       subject_line_id: 3127
                       label: Fill weight worksheet
+                      check_type: worksheet
                       row: 0
                       field_key: 01JF00000000000000000000W6
                       field_label: Performed by
@@ -1535174,6 +1535418,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         server_updated_at:
                           type: string
                         value:
@@ -1535219,6 +1535465,7 @@ paths:
                     item_id: 912
                     subject_line_id: null
                     label: Hinge torque check
+                    check_type: pass_fail
                     server_updated_at: '2026-12-18T15:06:52+00:00'
                     value: null
                     numeric_value: null
@@ -1703241,19 +1703488,20 @@ paths:
         \ the answered answers of a check submitted since). Each `changed` row is\
         \ the answer as it is now (`run_id`, `fulfillment_order_id` (the fulfillment\
         \ order of a delivery check, else null), `item_id`, `subject_line_id`, `label`,\
-        \ `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`\
-        \ (the answer's photos), `document_count` (the length of `document_ids`),\
-        \ `reading_id` (the device reading the answer used, else null), `fifo_layer_id`\
-        \ (the lot a lot question was answered with, else null), `override_reason`\
-        \ and `override_note` (why a typed value differs from the device reading;\
-        \ null when not set) and `updated_by` (`id`, `name`; null when not known)):\
-        \ read the check again and send again.\n\n**Delivery checks.** When a checklist\
-        \ that blocks shipping applies to the order and has no passing answer, the\
-        \ pickup returns 422 with `code: delivery_check_required` and nothing is collected.\
-        \ Answer it in `inspection`, or release it with Release Fulfillment Order\
-        \ Delivery Check.\n\n**Required permission:** `fulfillment_orders.ship` (Fulfillment\
-        \ Orders → Ship) and `fulfillment_orders.index` (Fulfillment Orders → View).\
-        \ A token also needs its `orders` scope; the owner needs these role permissions."
+        \ `check_type` (the question's type, such as `yes_no` or `pass_fail`), `server_updated_at`,\
+        \ `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer's\
+        \ photos), `document_count` (the length of `document_ids`), `reading_id` (the\
+        \ device reading the answer used, else null), `fifo_layer_id` (the lot a lot\
+        \ question was answered with, else null), `override_reason` and `override_note`\
+        \ (why a typed value differs from the device reading; null when not set) and\
+        \ `updated_by` (`id`, `name`; null when not known)): read the check again\
+        \ and send again.\n\n**Delivery checks.** When a checklist that blocks shipping\
+        \ applies to the order and has no passing answer, the pickup returns 422 with\
+        \ `code: delivery_check_required` and nothing is collected. Answer it in `inspection`,\
+        \ or release it with Release Fulfillment Order Delivery Check.\n\n**Required\
+        \ permission:** `fulfillment_orders.ship` (Fulfillment Orders → Ship) and\
+        \ `fulfillment_orders.index` (Fulfillment Orders → View). A token also needs\
+        \ its `orders` scope; the owner needs these role permissions."
       requestBody:
         content:
           application/json:
@@ -1703451,6 +1703699,8 @@ paths:
                           type: integer
                         label:
                           type: string
+                        check_type:
+                          type: string
                         server_updated_at:
                           type: string
                         value:
@@ -1703495,6 +1703745,7 @@ paths:
                     item_id: 3302
                     subject_line_id: 77810
                     label: Carton label matches the routing guide
+                    check_type: yes_no
                     server_updated_at: '2026-12-18T15:06:52+00:00'
                     value: 'no'
                     numeric_value: null
@@ -1708215,44 +1708466,45 @@ paths:
         \ the answered answers of a check submitted since). Each `changed` row is\
         \ the answer as it is now (`run_id`, `fulfillment_order_id` (the fulfillment\
         \ order of a delivery check, else null), `item_id`, `subject_line_id`, `label`,\
-        \ `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`\
-        \ (the answer's photos), `document_count` (the length of `document_ids`),\
-        \ `reading_id` (the device reading the answer used, else null), `fifo_layer_id`\
-        \ (the lot a lot question was answered with, else null), `override_reason`\
-        \ and `override_note` (why a typed value differs from the device reading;\
-        \ null when not set) and `updated_by` (`id`, `name`; null when not known)):\
-        \ read the check again and send again.\n\nReturns `data` (the label batch\
-        \ item, as Get Label Batch Item: `status`, `quoted`, `purchased` with tracking\
-        \ numbers, cost and `benefits`, `marketplace_label`, failure fields) and a\
-        \ `message`. 200 when the label is bought, and also when it already was (repeating\
-        \ the call never buys twice). 422 with the same `data` and the reason when\
-        \ it was not bought (`status` no_rate or failed; get rates again). Print the\
-        \ label with Download Label Batch Item Label and void it with Void Label Batch\
-        \ Labels, using `shipping_label_batch_id` and the item `id`.\n\nAlso 422 (with\
-        \ `errors.item_id`) when `item_id` is not this order's row from Get Fulfillment\
-        \ Order Label Rates, or its label was voided (get rates again), and for missing\
-        \ or invalid fields.\n\nRequires the `orders` write scope and the `fulfillment_orders.index`\
-        \ and `fulfillment_orders.ship` permissions.\n\n**Order holds.** The hold\
-        \ is checked again right before the purchase, so an order put on hold after\
-        \ its rates were read is not bought: 422 with `data.status` failed, `data.failure_code`\
-        \ on_hold and the hold in `failure_reason`. A purchase already sent to the\
-        \ carrier is finished and its shipment recorded.\n\n**Delivery checks.** The\
-        \ answers are recorded before anything is bought. Only a shipment from your\
-        \ own warehouse is checked. On a checklist with `enforcement: block` any failed\
-        \ answer refuses the purchase, and a failed answer to a question with the\
-        \ `block_shipment` failure action refuses under either enforcement: 422 with\
-        \ `code: delivery_check_required` and a `delivery_check` block (`fulfillment_order_id`,\
-        \ `template_id`, `state`, `run_id`), and nothing is bought or written. A `block`\
-        \ checklist the order still owes stops the purchase the same way an order\
-        \ hold does (see Order holds); answer it here or release it first.\n\n**Merged\
-        \ shipments.** When this fulfillment order is merged with others into one\
-        \ shipment, the delivery checks of every open order merged into it are answered\
-        \ and gated in the same request, all or nothing (Preview Inspections returns\
-        \ them grouped by `fulfillment_order_id`). Each answer may carry `fulfillment_order_id`:\
-        \ the order it answers, this one when left out. Naming an order outside the\
-        \ shipment is a 422; a check of any merged order that still stops the shipment\
-        \ refuses it, naming that order in `delivery_check.fulfillment_order_id`.\n\
-        \n**Costs and margins:** For users whose role lacks the **See costs and margins**\
+        \ `check_type` (the question's type, such as `yes_no` or `pass_fail`), `server_updated_at`,\
+        \ `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer's\
+        \ photos), `document_count` (the length of `document_ids`), `reading_id` (the\
+        \ device reading the answer used, else null), `fifo_layer_id` (the lot a lot\
+        \ question was answered with, else null), `override_reason` and `override_note`\
+        \ (why a typed value differs from the device reading; null when not set) and\
+        \ `updated_by` (`id`, `name`; null when not known)): read the check again\
+        \ and send again.\n\nReturns `data` (the label batch item, as Get Label Batch\
+        \ Item: `status`, `quoted`, `purchased` with tracking numbers, cost and `benefits`,\
+        \ `marketplace_label`, failure fields) and a `message`. 200 when the label\
+        \ is bought, and also when it already was (repeating the call never buys twice).\
+        \ 422 with the same `data` and the reason when it was not bought (`status`\
+        \ no_rate or failed; get rates again). Print the label with Download Label\
+        \ Batch Item Label and void it with Void Label Batch Labels, using `shipping_label_batch_id`\
+        \ and the item `id`.\n\nAlso 422 (with `errors.item_id`) when `item_id` is\
+        \ not this order's row from Get Fulfillment Order Label Rates, or its label\
+        \ was voided (get rates again), and for missing or invalid fields.\n\nRequires\
+        \ the `orders` write scope and the `fulfillment_orders.index` and `fulfillment_orders.ship`\
+        \ permissions.\n\n**Order holds.** The hold is checked again right before\
+        \ the purchase, so an order put on hold after its rates were read is not bought:\
+        \ 422 with `data.status` failed, `data.failure_code` on_hold and the hold\
+        \ in `failure_reason`. A purchase already sent to the carrier is finished\
+        \ and its shipment recorded.\n\n**Delivery checks.** The answers are recorded\
+        \ before anything is bought. Only a shipment from your own warehouse is checked.\
+        \ On a checklist with `enforcement: block` any failed answer refuses the purchase,\
+        \ and a failed answer to a question with the `block_shipment` failure action\
+        \ refuses under either enforcement: 422 with `code: delivery_check_required`\
+        \ and a `delivery_check` block (`fulfillment_order_id`, `template_id`, `state`,\
+        \ `run_id`), and nothing is bought or written. A `block` checklist the order\
+        \ still owes stops the purchase the same way an order hold does (see Order\
+        \ holds); answer it here or release it first.\n\n**Merged shipments.** When\
+        \ this fulfillment order is merged with others into one shipment, the delivery\
+        \ checks of every open order merged into it are answered and gated in the\
+        \ same request, all or nothing (Preview Inspections returns them grouped by\
+        \ `fulfillment_order_id`). Each answer may carry `fulfillment_order_id`: the\
+        \ order it answers, this one when left out. Naming an order outside the shipment\
+        \ is a 422; a check of any merged order that still stops the shipment refuses\
+        \ it, naming that order in `delivery_check.fulfillment_order_id`.\n\n**Costs\
+        \ and margins:** For users whose role lacks the **See costs and margins**\
         \ permission (`costs.view`), these fields come back empty (`null`, or `[]`\
         \ for a list): `cost`."
       requestBody:
@@ -1708676,6 +1708928,8 @@ paths:
                           type: integer
                         label:
                           type: string
+                        check_type:
+                          type: string
                         server_updated_at:
                           type: string
                         value:
@@ -1708720,6 +1708974,7 @@ paths:
                     item_id: 3302
                     subject_line_id: 77810
                     label: Carton label matches the routing guide
+                    check_type: yes_no
                     server_updated_at: '2026-12-18T15:06:52+00:00'
                     value: 'no'
                     numeric_value: null
@@ -1760272,8 +1760527,9 @@ paths:
         \ nothing recorded, `changed` `[]` (or the answered answers of a check submitted\
         \ since). Each `changed` row is the answer as it is now (`run_id`, `fulfillment_order_id`\
         \ (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,\
-        \ `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,\
-        \ `document_ids` (the answer's photos), `document_count` (the length of `document_ids`),\
+        \ `label`, `check_type` (the question's type, such as `yes_no` or `pass_fail`),\
+        \ `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`\
+        \ (the answer's photos), `document_count` (the length of `document_ids`),\
         \ `reading_id` (the device reading the answer used, else null), `fifo_layer_id`\
         \ (the lot a lot question was answered with, else null), `override_reason`\
         \ and `override_note` (why a typed value differs from the device reading;\
@@ -1761251,6 +1761507,7 @@ paths:
                       item_id: 3302
                       subject_line_id: 77810
                       label: Carton label matches the routing guide
+                      check_type: yes_no
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: 'no'
                       numeric_value: null
@@ -1851633,25 +1851890,26 @@ paths:
         the `updated_at` of the copy it edits. Anything saved after that time is kept
         as it is and listed in the top-level `skipped` array (`run_id`, `fulfillment_order_id`
         (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known): the answer
-        as the server now holds it and who saved it; for an entry also `row`, `field_key`
-        and `field_label`, with `document_ids` but without `document_count`, `reading_id`,
-        `fifo_layer_id`, `override_reason` or `override_note`); the rest of the request
-        is saved. `skipped` is empty when nothing was kept. Send the time back exactly
-        as received (entry times carry microseconds). A null `base_updated_at` on
-        an entry says the cell was empty, so a value saved there since is kept too;
-        leave the key out and the last save wins. `is_na` on a worksheet or spreadsheet
-        answer changes only when it is sent; a refused change of it is listed in `skipped`
-        without `row` or `field_key`. Its `comment` works the same way: a `comment`
-        key sets it (null clears it) and a row without the key keeps it; a comment
-        change sent with a `base_updated_at` older than the answer''s `updated_at`
-        is not saved and is listed in `skipped` the same way (once, when its `is_na`
-        change was refused too).
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known): the answer as the server
+        now holds it and who saved it; for an entry also `row`, `field_key` and `field_label`,
+        with `document_ids` but without `document_count`, `reading_id`, `fifo_layer_id`,
+        `override_reason` or `override_note`); the rest of the request is saved. `skipped`
+        is empty when nothing was kept. Send the time back exactly as received (entry
+        times carry microseconds). A null `base_updated_at` on an entry says the cell
+        was empty, so a value saved there since is kept too; leave the key out and
+        the last save wins. `is_na` on a worksheet or spreadsheet answer changes only
+        when it is sent; a refused change of it is listed in `skipped` without `row`
+        or `field_key`. Its `comment` works the same way: a `comment` key sets it
+        (null clears it) and a row without the key keeps it; a comment change sent
+        with a `base_updated_at` older than the answer''s `updated_at` is not saved
+        and is listed in `skipped` the same way (once, when its `is_na` change was
+        refused too).
 
 
         An entry''s `fifo_layer_id` is accepted only on a lot field and its `document_ids`
@@ -1852616,12 +1852874,12 @@ paths:
         or cleared it and signed it again), nothing is cleared and the request answers
         409 `{message, code: qa_run_answers_changed, changed}`: `changed` holds one
         row, the sign-off as it is now (`run_id`, `fulfillment_order_id`, `item_id`,
-        `subject_line_id`, `label`, `row`, `field_key`, `field_label`, `server_updated_at`
-        (null when the entry is gone), `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` and `updated_by`). This is checked first, so it answers before
-        the 404 `qa_entry_not_signed` of a sign-off that is not signed. A value that
-        is not a date answers 422. Leave it out to clear whatever signature the field
-        holds.'
+        `subject_line_id`, `label`, `check_type`, `row`, `field_key`, `field_label`,
+        `server_updated_at` (null when the entry is gone), `value`, `numeric_value`,
+        `is_na`, `comment`, `document_ids` and `updated_by`). This is checked first,
+        so it answers before the 404 `qa_entry_not_signed` of a sign-off that is not
+        signed. A value that is not a date answers 422. Leave it out to clear whatever
+        signature the field holds.'
       parameters:
       - name: run
         in: path
@@ -1852953,6 +1853211,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         row:
                           type: integer
                         field_key:
@@ -1852991,6 +1853251,7 @@ paths:
                     item_id: 412
                     subject_line_id: null
                     label: Fill weight worksheet
+                    check_type: worksheet
                     row: 0
                     field_key: 01JF00000000000000000000W6
                     field_label: Performed by
@@ -1853415,10 +1853676,11 @@ paths:
         409 `code: qa_run_answers_changed` and nothing is submitted; `changed` lists
         those answers as they are now (`run_id`, `fulfillment_order_id` (the fulfillment
         order of a delivery check, else null), `item_id`, `subject_line_id`, `label`,
-        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
-        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
-        (the device reading the answer used, else null), `fifo_layer_id` (the lot
-        a lot question was answered with, else null), `override_reason` and `override_note`
+        `check_type` (the question''s type, such as `yes_no` or `pass_fail`), `server_updated_at`,
+        `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer''s
+        photos), `document_count` (the length of `document_ids`), `reading_id` (the
+        device reading the answer used, else null), `fifo_layer_id` (the lot a lot
+        question was answered with, else null), `override_reason` and `override_note`
         (why a typed value differs from the device reading; null when not set) and
         `updated_by` (`id`, `name`; null when not known)). Read the run again, review
         them, and submit with the new `answers_seen_at`. Without the field the run
@@ -1853873,6 +1854135,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         server_updated_at:
                           type: string
                         value:
@@ -1853917,6 +1854181,7 @@ paths:
                     item_id: 212
                     subject_line_id: null
                     label: Calibration records are current
+                    check_type: yes_no
                     server_updated_at: '2026-12-18T15:06:52+00:00'
                     value: 'no'
                     numeric_value: null
@@ -1860856,25 +1861121,26 @@ paths:
         the `updated_at` of the copy it edits. Anything saved after that time is kept
         as it is and listed in the top-level `skipped` array (`run_id`, `fulfillment_order_id`
         (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known): the answer
-        as the server now holds it and who saved it; for an entry also `row`, `field_key`
-        and `field_label`, with `document_ids` but without `document_count`, `reading_id`,
-        `fifo_layer_id`, `override_reason` or `override_note`); the rest of the request
-        is saved. `skipped` is empty when nothing was kept. Send the time back exactly
-        as received (entry times carry microseconds). A null `base_updated_at` on
-        an entry says the cell was empty, so a value saved there since is kept too;
-        leave the key out and the last save wins. `is_na` on a worksheet or spreadsheet
-        answer changes only when it is sent; a refused change of it is listed in `skipped`
-        without `row` or `field_key`. Its `comment` works the same way: a `comment`
-        key sets it (null clears it) and a row without the key keeps it; a comment
-        change sent with a `base_updated_at` older than the answer''s `updated_at`
-        is not saved and is listed in `skipped` the same way (once, when its `is_na`
-        change was refused too).
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known): the answer as the server
+        now holds it and who saved it; for an entry also `row`, `field_key` and `field_label`,
+        with `document_ids` but without `document_count`, `reading_id`, `fifo_layer_id`,
+        `override_reason` or `override_note`); the rest of the request is saved. `skipped`
+        is empty when nothing was kept. Send the time back exactly as received (entry
+        times carry microseconds). A null `base_updated_at` on an entry says the cell
+        was empty, so a value saved there since is kept too; leave the key out and
+        the last save wins. `is_na` on a worksheet or spreadsheet answer changes only
+        when it is sent; a refused change of it is listed in `skipped` without `row`
+        or `field_key`. Its `comment` works the same way: a `comment` key sets it
+        (null clears it) and a row without the key keeps it; a comment change sent
+        with a `base_updated_at` older than the answer''s `updated_at` is not saved
+        and is listed in `skipped` the same way (once, when its `is_na` change was
+        refused too).
 
 
         An entry''s `fifo_layer_id` is accepted only on a lot field and its `document_ids`
@@ -1861973,12 +1862239,12 @@ paths:
         or cleared it and signed it again), nothing is cleared and the request answers
         409 `{message, code: qa_run_answers_changed, changed}`: `changed` holds one
         row, the sign-off as it is now (`run_id`, `fulfillment_order_id`, `item_id`,
-        `subject_line_id`, `label`, `row`, `field_key`, `field_label`, `server_updated_at`
-        (null when the entry is gone), `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` and `updated_by`). This is checked first, so it answers before
-        the 404 `qa_entry_not_signed` of a sign-off that is not signed. A value that
-        is not a date answers 422. Leave it out to clear whatever signature the field
-        holds.
+        `subject_line_id`, `label`, `check_type`, `row`, `field_key`, `field_label`,
+        `server_updated_at` (null when the entry is gone), `value`, `numeric_value`,
+        `is_na`, `comment`, `document_ids` and `updated_by`). This is checked first,
+        so it answers before the 404 `qa_entry_not_signed` of a sign-off that is not
+        signed. A value that is not a date answers 422. Leave it out to clear whatever
+        signature the field holds.
 
 
         **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
@@ -1862320,6 +1862586,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         row:
                           type: integer
                         field_key:
@@ -1862358,6 +1862626,7 @@ paths:
                     item_id: 412
                     subject_line_id: null
                     label: Fill weight worksheet
+                    check_type: worksheet
                     row: 0
                     field_key: 01JF00000000000000000000W6
                     field_label: Performed by
@@ -1862822,7 +1863091,8 @@ paths:
         saved an answer after that read, the submit is refused with 409 `code: qa_run_answers_changed`
         and nothing is submitted; `changed` lists those answers as they are now (`run_id`,
         `fulfillment_order_id` (the fulfillment order of a delivery check, else null),
-        `item_id`, `subject_line_id`, `label`, `server_updated_at`, `value`, `numeric_value`,
+        `item_id`, `subject_line_id`, `label`, `check_type` (the question''s type,
+        such as `yes_no` or `pass_fail`), `server_updated_at`, `value`, `numeric_value`,
         `is_na`, `comment`, `document_ids` (the answer''s photos), `document_count`
         (the length of `document_ids`), `reading_id` (the device reading the answer
         used, else null), `fifo_layer_id` (the lot a lot question was answered with,
@@ -1863277,6 +1863547,7 @@ paths:
                       item_id: 40
                       subject_line_id: null
                       label: Flume exit ATP (RLU)
+                      check_type: numeric
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: null
                       numeric_value: 142
@@ -1866098,6 +1866369,7 @@ paths:
                       item_id: 44
                       subject_line_id: null
                       label: Drain cover condition photo
+                      check_type: photo
                       server_updated_at: '2026-12-18T15:09:27+00:00'
                       value: null
                       numeric_value: null
@@ -1866817,6 +1867089,7 @@ paths:
                       item_id: 44
                       subject_line_id: null
                       label: Drain cover condition photo
+                      check_type: photo
                       server_updated_at: '2026-12-18T15:09:27+00:00'
                       value: null
                       numeric_value: null
@@ -1870547,18 +1870820,19 @@ paths:
         device edited. When someone saved that question on the server after it, the
         answer is left alone and listed in `skipped_answers` (`run_id`, `fulfillment_order_id`
         (the fulfillment order of a delivery check, else null), `item_id`, `subject_line_id`,
-        `label`, `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` (the answer''s photos), `document_count` (the length of `document_ids`),
-        `reading_id` (the device reading the answer used, else null), `fifo_layer_id`
-        (the lot a lot question was answered with, else null), `override_reason` and
-        `override_note` (why a typed value differs from the device reading; null when
-        not set) and `updated_by` (`id`, `name`; null when not known): the answer
-        as the server now holds it and who saved it) beside `data`; the other answers
-        are saved. Answers without `base_updated_at` are saved as always. On a worksheet
-        or spreadsheet answer, `comment` changes only when the key is sent (null clears
-        it); a comment change sent with an older `base_updated_at` is left alone and
-        listed in `skipped_answers` too. Every response carries `skipped_answers`
-        (empty when nothing was skipped), and each result carries its `updated_at`.
+        `label`, `check_type` (the question''s type, such as `yes_no` or `pass_fail`),
+        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
+        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
+        (the device reading the answer used, else null), `fifo_layer_id` (the lot
+        a lot question was answered with, else null), `override_reason` and `override_note`
+        (why a typed value differs from the device reading; null when not set) and
+        `updated_by` (`id`, `name`; null when not known): the answer as the server
+        now holds it and who saved it) beside `data`; the other answers are saved.
+        Answers without `base_updated_at` are saved as always. On a worksheet or spreadsheet
+        answer, `comment` changes only when the key is sent (null clears it); a comment
+        change sent with an older `base_updated_at` is left alone and listed in `skipped_answers`
+        too. Every response carries `skipped_answers` (empty when nothing was skipped),
+        and each result carries its `updated_at`.
 
 
         Worksheet and spreadsheet questions take `entries` instead of `value`: a list
@@ -1871626,12 +1871900,12 @@ paths:
         or cleared it and signed it again), nothing is cleared and the request answers
         409 `{message, code: qa_run_answers_changed, changed}`: `changed` holds one
         row, the sign-off as it is now (`run_id`, `fulfillment_order_id`, `item_id`,
-        `subject_line_id`, `label`, `row`, `field_key`, `field_label`, `server_updated_at`
-        (null when the entry is gone), `value`, `numeric_value`, `is_na`, `comment`,
-        `document_ids` and `updated_by`). This is checked first, so it answers before
-        the 404 `qa_entry_not_signed` of a sign-off that is not signed. A value that
-        is not a date answers 422. Leave it out to clear whatever signature the field
-        holds.
+        `subject_line_id`, `label`, `check_type`, `row`, `field_key`, `field_label`,
+        `server_updated_at` (null when the entry is gone), `value`, `numeric_value`,
+        `is_na`, `comment`, `document_ids` and `updated_by`). This is checked first,
+        so it answers before the 404 `qa_entry_not_signed` of a sign-off that is not
+        signed. A value that is not a date answers 422. Leave it out to clear whatever
+        signature the field holds.
 
 
         **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
@@ -1871973,6 +1872247,8 @@ paths:
                           nullable: true
                         label:
                           type: string
+                        check_type:
+                          type: string
                         row:
                           type: integer
                         field_key:
@@ -1872011,6 +1872287,7 @@ paths:
                     item_id: 412
                     subject_line_id: null
                     label: Fill weight worksheet
+                    check_type: worksheet
                     row: 0
                     field_key: 01JF00000000000000000000W6
                     field_label: Performed by
@@ -1872466,10 +1872743,11 @@ paths:
         409 `code: qa_run_answers_changed` and nothing is submitted; `changed` lists
         those answers as they are now (`run_id`, `fulfillment_order_id` (the fulfillment
         order of a delivery check, else null), `item_id`, `subject_line_id`, `label`,
-        `server_updated_at`, `value`, `numeric_value`, `is_na`, `comment`, `document_ids`
-        (the answer''s photos), `document_count` (the length of `document_ids`), `reading_id`
-        (the device reading the answer used, else null), `fifo_layer_id` (the lot
-        a lot question was answered with, else null), `override_reason` and `override_note`
+        `check_type` (the question''s type, such as `yes_no` or `pass_fail`), `server_updated_at`,
+        `value`, `numeric_value`, `is_na`, `comment`, `document_ids` (the answer''s
+        photos), `document_count` (the length of `document_ids`), `reading_id` (the
+        device reading the answer used, else null), `fifo_layer_id` (the lot a lot
+        question was answered with, else null), `override_reason` and `override_note`
         (why a typed value differs from the device reading; null when not set) and
         `updated_by` (`id`, `name`; null when not known)). Read the run again, review
         them, and submit with the new `answers_seen_at`. Without the field the run
@@ -1872921,6 +1873199,7 @@ paths:
                       item_id: 40
                       subject_line_id: null
                       label: Flume exit ATP (RLU)
+                      check_type: numeric
                       server_updated_at: '2026-12-18T15:06:52+00:00'
                       value: null
                       numeric_value: 142
