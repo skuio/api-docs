@@ -120399,7 +120399,12 @@ paths:
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `avg_cost`, `cost_history`, `cost_version`, `pending_cost_changes`,
         `total_cost`, `unit_cost`. Sorting, filtering or choosing columns by a cost
-        field gets `403` with `code: cost_visibility` for those users.'
+        field gets `403` with `code: cost_visibility` for those users.
+
+
+        `review_status.kept_quantity`: while the lot waits for its COA, the units
+        a person quarantined; they stay held when the lot is released without a COA
+        (null when nobody holds a part).'
       parameters:
       - name: fifoLayer
         in: path
@@ -120595,6 +120600,13 @@ paths:
                             type: integer
                           reviewed_at:
                             type: string
+                          quarantine_origin:
+                            type: string
+                          awaiting_coa:
+                            type: boolean
+                          kept_quantity:
+                            type: string
+                            nullable: true
                 example:
                   data:
                     id: 42
@@ -120699,6 +120711,9 @@ paths:
                       notes: COA result out of specification.
                       inventory_hold_id: 1
                       reviewed_at: '2026-08-19T21:54:43.000000Z'
+                      quarantine_origin: coa
+                      awaiting_coa: false
+                      kept_quantity: null
         '429': *id001
         '401': *id002
         '403': *id005
@@ -610730,6 +610745,19 @@ paths:
         The data is not persisted — it reflects the live Shopify state.
 
 
+        If Shopify answers 404 (the product was deleted in Shopify), the response
+        is still 200: `data.product` is null and `unavailable_reason` says so.
+
+
+        **Orphaned products:** a product SKU.io created from order lines (an orphan,
+        `sync_source` `order_line_item`) has no Shopify product id of its own. For
+        one of these the Shopify product id that its order lines recorded is requested
+        instead, and `source` says so: `is_stub`, `shopify_product_id` (the id requested,
+        or null), `from_order_lines` and a plain-language `note`. When no order line
+        recorded a product, nothing is requested from Shopify, the product is null
+        and `unavailable_reason` explains why.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -610764,51 +610792,41 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                      title:
-                        type: string
-                      status:
-                        type: string
-                      vendor:
-                        type: string
-                      product_type:
-                        type: string
-                      variants:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            id:
-                              type: integer
-                            title:
-                              type: string
-                            sku:
-                              type: string
-                            price:
-                              type: string
-                            barcode:
-                              type: string
-                            inventory_item_id:
-                              type: integer
-                example:
-                  data:
-                    id: 8123456789
-                    title: Classic Blue Shirt
-                    status: active
-                    vendor: Acme Clothing
-                    product_type: Apparel
-                    variants:
-                    - id: 45678901234
-                      title: Large
-                      sku: SHIRT-BLU-LG
-                      price: '29.99'
-                      barcode: 0123456789012
-                      inventory_item_id: 98765432
+              examples:
+                example-0:
+                  summary: 200 OK
+                  value:
+                    data:
+                      product:
+                        id: 8123456789
+                        title: Classic Blue Shirt
+                        status: active
+                        vendor: Acme Clothing
+                        product_type: Apparel
+                        variants:
+                        - id: 45678901234
+                          title: Large
+                          sku: SHIRT-BLU-LG
+                          price: '29.99'
+                          barcode: 0123456789012
+                          inventory_item_id: 98765432
+                    source:
+                      is_stub: false
+                      shopify_product_id: '8123456789'
+                      from_order_lines: false
+                      note: null
+                example-1:
+                  summary: 200 OK (deleted in Shopify)
+                  value:
+                    data:
+                      product: null
+                    source:
+                      is_stub: false
+                      shopify_product_id: '8123456789'
+                      from_order_lines: false
+                      note: null
+                    unavailable_reason: 'Shopify has no product 8123456789 (HTTP 404):
+                      it was deleted in Shopify.'
         '429': *id001
         '401': *id002
         '403': *id005
@@ -610836,6 +610854,15 @@ paths:
         If Shopify can''t return the product — deleted, or the app is missing the
         required access scope — the response includes an `unavailable_reason` string
         and the product node is null.
+
+
+        **Orphaned products:** a product SKU.io created from order lines (an orphan,
+        `sync_source` `order_line_item`) has no Shopify product id of its own. For
+        one of these the Shopify product id that its order lines recorded is requested
+        instead, and `source` says so: `is_stub`, `shopify_product_id` (the id requested,
+        or null), `from_order_lines` and a plain-language `note`. When no order line
+        recorded a product, nothing is requested from Shopify, the product is null
+        and `unavailable_reason` explains why.
 
 
         Authentication: Requires Bearer token.
@@ -610898,6 +610925,11 @@ paths:
                         requestedQueryCost: 12
                         actualQueryCost: 8
                     errors: null
+                    source:
+                      is_stub: false
+                      shopify_product_id: '8123456789'
+                      from_order_lines: false
+                      note: null
                 example-1:
                   summary: 200 OK (product unavailable)
                   value:
@@ -610908,12 +610940,171 @@ paths:
                     unavailable_reason: Shopify returned no data for this product.
                       It may have been deleted on Shopify, or the app is missing the
                       access scope required to read it.
+                    source:
+                      is_stub: false
+                      shopify_product_id: '8123456789'
+                      from_order_lines: false
+                      note: null
+                example-2:
+                  summary: 200 OK (orphaned product, no product recorded)
+                  value:
+                    data:
+                      product: null
+                    extensions: {}
+                    errors: []
+                    source:
+                      is_stub: true
+                      shopify_product_id: null
+                      from_order_lines: false
+                      note: SKU.io made this product from order lines, and none of
+                        them recorded which Shopify product variant 45678901234 belongs
+                        to, so there is no Shopify product to load. Load the raw data
+                        of one of its orders to see the line as Shopify sent it.
+                    unavailable_reason: SKU.io made this product from order lines,
+                      and none of them recorded which Shopify product variant 45678901234
+                      belongs to, so there is no Shopify product to load. Load the
+                      raw data of one of its orders to see the line as Shopify sent
+                      it.
         '429': *id001
         '401': *id002
         '403': *id005
         '404': *id003
       x-required-scope: products:read
       operationId: get-api-shopify-integrationinstance-products-product-raw-graphql
+  /api/shopify/{integrationInstance}/products/{product}/raw-order-lines:
+    get:
+      tags:
+      - Shopify
+      summary: Get Order Lines for Shopify Product
+      description: 'Get the Shopify order lines behind a product, for working out
+        why a product is orphaned.
+
+
+        :::info[Required scope: `products:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `data.saved` lists up to 10 order lines for the product''s variant, newest
+        order first, each with its order (`id`, `name`, `legacy_resource_id`, `shopify_created_at`)
+        and the line as SKU.io saved it. `data.live` is the newest of those lines
+        exactly as the Shopify REST API returns it inside its order today (`line_item`),
+        or null when the product has no orders. When Shopify won''t return the order
+        (deleted, or older than 60 days without the `read_all_orders` scope) or no
+        longer has the line, `line_item` is null and `unavailable_reason` explains
+        why; the saved lines are still returned.
+
+
+        Makes one live call to Shopify. Nothing is persisted.
+
+
+        Authentication: Requires Bearer token.'
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '1'
+        description: The integration instance ID.
+      - name: product
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '1042'
+        description: The product ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 OK
+                  value:
+                    data:
+                      saved:
+                      - order:
+                          id: 48211
+                          name: '#1002'
+                          legacy_resource_id: 5550002
+                          shopify_created_at: '2026-12-17T18:04:11+00:00'
+                        line:
+                          id: 991204
+                          integration_instance_id: 3
+                          shopify_order_id: 48211
+                          legacy_resource_id: 13600112
+                          variant_id: 45678901234
+                          product_id: 8123456789
+                          sku: DOG-CHEWS-S1
+                          name: Dog Chews - Small
+                          price: 12.99
+                          quantity: 2
+                          requires_shipping: true
+                          gift_card: false
+                      live:
+                        order_id: 48211
+                        order_name: '#1002'
+                        line_item:
+                          id: 13600112
+                          variant_id: 45678901234
+                          product_id: 8123456789
+                          product_exists: false
+                          sku: DOG-CHEWS-S1
+                          title: Dog Chews
+                          variant_title: Small
+                          quantity: 2
+                          price: '12.99'
+                        unavailable_reason: null
+                example-1:
+                  summary: 200 OK (order not available from Shopify)
+                  value:
+                    data:
+                      saved:
+                      - order:
+                          id: 48211
+                          name: '#1002'
+                          legacy_resource_id: 5550002
+                          shopify_created_at: '2026-12-17T18:04:11+00:00'
+                        line:
+                          id: 991204
+                          integration_instance_id: 3
+                          shopify_order_id: 48211
+                          legacy_resource_id: 13600112
+                          variant_id: 45678901234
+                          product_id: 8123456789
+                          sku: DOG-CHEWS-S1
+                          name: Dog Chews - Small
+                          price: 12.99
+                          quantity: 2
+                          requires_shipping: true
+                          gift_card: false
+                      live:
+                        order_id: 48211
+                        order_name: '#1002'
+                        line_item: null
+                        unavailable_reason: Shopify only returns orders from the last
+                          60 days to apps without the "read_all_orders" access scope.
+                          This order is 90 days old, so Shopify returned no data.
+                          Add the scope to the Shopify app and reconnect the integration
+                          to view older orders.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: products:read
+      operationId: get-api-shopify-integrationinstance-products-product-raw-order-lines
   /api/shopify/{integrationInstance}/products/{product}/orders:
     get:
       tags:
@@ -1212039,7 +1212230,12 @@ paths:
         `lot`: for a hold that carries or carried a lot''s quarantine (its Awaiting
         COA hold, an out-of-spec quarantine or a person''s), `{fifo_layer_id, batch_number,
         awaiting_coa, deleted}`, kept after the hold is released; `deleted` is true
-        when that lot has since been deleted. null otherwise.'
+        when that lot has since been deleted. null otherwise.
+
+
+        `lot.kept_quantity`: on a lot''s Awaiting COA hold, the units a person quarantined;
+        they stay held when the lot is released without a COA (null when nobody holds
+        a part).'
       parameters:
       - name: reservation
         in: path
@@ -1212146,6 +1212342,7 @@ paths:
                         fifo_layer_id: 20514
                         batch_number: MO88-20261211
                         awaiting_coa: false
+                        kept_quantity: null
                         deleted: false
         '429': *id001
         '401': *id002
@@ -1212223,7 +1212420,13 @@ paths:
         shrinks by what the transfer takes, the units are counted in `consumed_quantity`,
         and a hold used up is released with the reason "Used by transfer &lt;number>".
         Response fields: `reserved_for_warehouse_id` and `reserved_for_warehouse`
-        (`{id, name}`, or null).'
+        (`{id, name}`, or null).
+
+
+        **Lot quarantines:** lowering `quantity` on a hold that quarantines a lot
+        keeps the lot quarantined for the new quantity only. Units that later come
+        back to the lot (a voided shipment, a returned order) are not added back to
+        the quarantine; raise the quantity again to hold them.'
       requestBody:
         content:
           application/json:
@@ -1212442,7 +1212645,14 @@ paths:
         on sale without the inspection: it must be released whole (a partial quantity
         returns 422), the reason is required, and it needs the `inventory.manage_quality`
         permission (403 otherwise). The inspection itself still waits to be answered;
-        its lot shows `hold_state: released_manually`.'
+        its lot shows `hold_state: released_manually`.
+
+
+        **Lot quarantines:** a partial release of a hold that quarantines a lot keeps
+        the lot quarantined for what is left on the hold. Units that later come back
+        to the lot (a voided shipment, a returned order) are not added back to the
+        quarantine. Releasing an `awaiting_coa` hold on a lot where someone had also
+        quarantined part of it keeps that part quarantined.'
       requestBody:
         content:
           application/json:
@@ -1231247,7 +1231457,16 @@ paths:
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `held_quantity`, `score_percent`. Sorting, filtering or choosing
         columns by a cost field gets `403` with `code: cost_visibility` for those
-        users.'
+        users.
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1231623,7 +1231842,17 @@ paths:
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `held_quantity`, `max_value`, `quantity`, `weight`. Sorting, filtering
         or choosing columns by a cost field gets `403` with `code: cost_visibility`
-        for those users.'
+        for those users.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the check''s kind to read it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1232233,7 +1232462,16 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token (`inventory` scope).'
+        Authentication: Requires Bearer token (`inventory` scope).
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1232289,7 +1232527,16 @@ paths:
         to, Submitted by, Started, Completed, Incident (ID).
 
 
-        Authentication: Requires Bearer token (`inventory` scope).'
+        Authentication: Requires Bearer token (`inventory` scope).
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1232369,7 +1232616,16 @@ paths:
         its products, categories and conditions, `published_at`, `updated_at`, `items_count`,
         `runs_count`), plus `targets_summary` (e.g. "3 products, 1 category"; null
         when it applies to every product) and `conditions_summary` (its warehouse,
-        supplier, return reason and grade conditions in words; null when it has none).'
+        supplier, return reason and grade conditions in words; null when it has none).
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1232628,7 +1232884,14 @@ paths:
         \ Sales Order, Buy Fulfillment Order Label or Complete Pack Session.\n\n**Costs\
         \ and margins:** For users whose role lacks the **See costs and margins**\
         \ permission (`costs.view`), these fields come back empty (`null`, or `[]`\
-        \ for a list): `weight`."
+        \ for a list): `weight`.\n\n**Scope of the check's kind.** Besides this endpoint's\
+        \ own scope, an API token needs the `:read` scope of the kind of check it\
+        \ previews, or the request is refused with 403 `insufficient_scope` and `required_scope`\
+        \ names the scope to add. Kinds and their scopes: receiving and transfer checks\
+        \ `inventory`; work step, production output and subcontract checks `manufacturing`;\
+        \ 3PL receipt checks `purchase-orders`; return checks `returns`; customer\
+        \ delivery checks `orders`; repair inspections `repairs`; threat assessments\
+        \ `food-safety`; every other check `quality`."
       requestBody:
         content:
           application/json:
@@ -1233029,7 +1233292,14 @@ paths:
         \ saved.\n\n**Costs and margins:** For users whose role lacks the **See costs\
         \ and margins** permission (`costs.view`), these fields come back empty (`null`,\
         \ or `[]` for a list): `held_quantity`, `max_value`, `quantity`, `score_awarded`,\
-        \ `weight`."
+        \ `weight`.\n\n**Scope of the check's kind.** Besides this endpoint's own\
+        \ scope, an API token needs the `:write` scope of the check's kind to change\
+        \ it, or the request is refused with 403 `insufficient_scope` and `required_scope`\
+        \ names the scope to add. Kinds and their scopes: receiving and transfer checks\
+        \ `inventory`; work step, production output and subcontract checks `manufacturing`;\
+        \ 3PL receipt checks `purchase-orders`; return checks `returns`; customer\
+        \ delivery checks `orders`; repair inspections `repairs`; threat assessments\
+        \ `food-safety`; every other check `quality`."
       requestBody:
         content:
           application/json:
@@ -1233724,7 +1233994,17 @@ paths:
         (one message for an unknown email or a wrong password), `esign_signer_not_accepted`
         (`signer_email` sent where it does not apply), `esign_signer_sso_required`
         or `esign_signer_two_factor` (they must sign with badge and PIN), and 429
-        `esign_throttled` after repeated wrong tries.'
+        `esign_throttled` after repeated wrong tries.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1234105,7 +1234385,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1234397,7 +1234687,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           multipart/form-data:
@@ -1234740,7 +1235040,17 @@ paths:
         **Customer deliveries:** returns 409 with `code: delivery_check_superseded`
         when the checklist or the order''s lines changed after the inspection was
         started and the order has not shipped yet. Start the order''s check again
-        and answer the current checklist.'
+        and answer the current checklist.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content: {}
       parameters:
@@ -1235393,7 +1235703,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `held_quantity`, `max_value`, `weight`.'
+        a list): `held_quantity`, `max_value`, `weight`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content: {}
       parameters:
@@ -1235976,7 +1236296,16 @@ paths:
         - `file` (file, required): JPEG, PNG, WebP, HEIC or HEIF, max 15 MB
 
 
-        Returns **201** with `document_id` and `file_name`.'
+        Returns **201** with `document_id` and `file_name`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of at least one kind of check it may answer,
+        or the upload is refused with 403. Kinds and their scopes: receiving and transfer
+        checks `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           multipart/form-data:
@@ -1236079,7 +1236408,16 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token (`inventory` scope).'
+        Authentication: Requires Bearer token (`inventory` scope).
+
+
+        **Scope of the check''s kind.** A photo is read by whoever uploaded it, or
+        by a token with the `:read` scope of the kind of a check that uses it; otherwise
+        the request gets 404. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: document
         in: path
@@ -1236164,7 +1236502,17 @@ paths:
         to unassign
 
 
-        Response: `data.updated`, the number of inspections assigned.'
+        Response: `data.updated`, the number of inspections assigned.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1662904,7 +1663252,15 @@ paths:
 
 
         Requires the `inventory:read` scope and the `inventory.index` permission (403
-        without it). Works whether or not the Quality features are switched on.'
+        without it). Works whether or not the Quality features are switched on.
+
+
+        **Scope of the check''s kind.** The counts cover only the kinds of check the
+        caller may read: an API token''s scopes leave the other kinds out. Kinds and
+        their scopes: receiving and transfer checks `inventory`; work step, production
+        output and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.'
       parameters: []
       responses:
         '200':
@@ -1670874,7 +1671230,16 @@ paths:
         decided on the desk), `receiving_inspection_id` (the inspection holding that
         line), `reason_codes` (the reasons naming that line), and for a decided line
         `resolved_by_user_id`, `resolved_at` and `note`. It is null for a check''s
-        sync.'
+        sync.
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1671182,7 +1671547,16 @@ paths:
         decided on the desk), `receiving_inspection_id` (the inspection holding that
         line), `reason_codes` (the reasons naming that line), and for a decided line
         `resolved_by_user_id`, `resolved_at` and `note`. It is null for a check''s
-        sync.'
+        sync.
+
+
+        **Scope of the check''s kind.** An API token without the `:read` scope of
+        the sync''s kind of check gets 404, as for a sync that does not exist, so
+        ids cannot be probed. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: sync
         in: path
@@ -1671508,7 +1671882,16 @@ paths:
 
         **Access:** `inventory.manage_quality` or `quality.checks.verify`. Only syncs
         of delivery inspections are reachable here; this works whether or not the
-        Quality group is on.'
+        Quality group is on.
+
+
+        **Scope of the check''s kind.** An API token without the `:read` scope of
+        the sync''s kind of check gets 404, as for a sync that does not exist, so
+        ids cannot be probed. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: sync
         in: path
@@ -1671610,7 +1671993,17 @@ paths:
         decided on the desk), `receiving_inspection_id` (the inspection holding that
         line), `reason_codes` (the reasons naming that line), and for a decided line
         `resolved_by_user_id`, `resolved_at` and `note`. It is null for a check''s
-        sync.'
+        sync.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1832570,7 +1832963,16 @@ paths:
         Returns 404 when the record type has no signatures (not a signable record
         type), the record does not exist, or the record''s module is turned off; 403
         when the caller may not see the record. Returns 403 with `code: feature_disabled`
-        while Quality, or the Food safety overview module, is turned off for the account.'
+        while Quality, or the Food safety overview module, is turned off for the account.
+
+
+        **Scope of the check''s kind.** For a check run, or a sign-off on one of its
+        answers, an API token needs the `:read` scope of the run''s kind of check,
+        or the request is refused with 403 `insufficient_scope`. Kinds and their scopes:
+        receiving and transfer checks `inventory`; work step, production output and
+        subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.'
       parameters:
       - name: signable_type
         in: query
@@ -1834223,7 +1834625,15 @@ paths:
         :::
 
 
-        Requires a Bearer token with the quality scope.'
+        Requires a Bearer token with the quality scope.
+
+
+        **Scope of the check''s kind.** The list leaves out the kinds of check an
+        API token has no read scope for, instead of refusing the request. Kinds and
+        their scopes: receiving and transfer checks `inventory`; work step, production
+        output and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.'
       parameters: []
       responses:
         '200':
@@ -1852710,7 +1853120,15 @@ paths:
 
 
         Template responses carry `is_core` (true for a receiving or repair inspection
-        template) and each section''s `scope` (`line`, `delivery` or null).'
+        template) and each section''s `scope` (`line`, `delivery` or null).
+
+
+        **Scope of the check''s kind.** The list leaves out the kinds of check an
+        API token has no read scope for, instead of refusing the request. Kinds and
+        their scopes: receiving and transfer checks `inventory`; work step, production
+        output and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.'
       parameters: []
       responses:
         '200':
@@ -1852990,7 +1853408,17 @@ paths:
         A value of the wrong type (a fraction for a row count, text for a yes/no,
         an unknown `mode`, `pass_mode` or column `kind`) is refused the same way,
         never replaced by a default. The food defense assessment does not take these
-        types.'
+        types.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the template''s kind of check (for a new
+        template, the `context` it names), or the request is refused with 403 `insufficient_scope`
+        and `required_scope` names the scope to add. Kinds and their scopes: receiving
+        and transfer checks `inventory`; work step, production output and subcontract
+        checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks
+        `returns`; customer delivery checks `orders`; repair inspections `repairs`;
+        threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1853514,7 +1853942,17 @@ paths:
         26): send back the key a question already has to keep its identity; a question
         sent without one takes the key of the previous version''s question with the
         same label and check type, else a new key. A key sent twice, or not a valid
-        ulid, gets a new key. A new template (or a copy) gets new keys for every question.'
+        ulid, gets a new key. A new template (or a copy) gets new keys for every question.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the template''s kind of check, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: template
         in: path
@@ -1853890,7 +1854328,17 @@ paths:
         A value of the wrong type (a fraction for a row count, text for a yes/no,
         an unknown `mode`, `pass_mode` or column `kind`) is refused the same way,
         never replaced by a default. The food defense assessment does not take these
-        types.'
+        types.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the template''s kind of check (for a new
+        template, the `context` it names), or the request is refused with 403 `insufficient_scope`
+        and `required_scope` names the scope to add. Kinds and their scopes: receiving
+        and transfer checks `inventory`; work step, production output and subcontract
+        checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks
+        `returns`; customer delivery checks `orders`; repair inspections `repairs`;
+        threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1854496,7 +1854944,17 @@ paths:
 
 
         Template responses carry `is_core` (true for a receiving or repair inspection
-        template) and each section''s `scope` (`line`, `delivery` or null).'
+        template) and each section''s `scope` (`line`, `delivery` or null).
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the template''s kind of check, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: template
         in: path
@@ -1854780,7 +1855238,17 @@ paths:
 
 
         Template responses carry `is_core` (true for a receiving or repair inspection
-        template) and each section''s `scope` (`line`, `delivery` or null).'
+        template) and each section''s `scope` (`line`, `delivery` or null).
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the template''s kind of check (for a new
+        template, the `context` it names), or the request is refused with 403 `insufficient_scope`
+        and `required_scope` names the scope to add. Kinds and their scopes: receiving
+        and transfer checks `inventory`; work step, production output and subcontract
+        checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks
+        `returns`; customer delivery checks `orders`; repair inspections `repairs`;
+        threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content: {}
       parameters:
@@ -1855064,7 +1855532,17 @@ paths:
 
 
         Template responses carry `is_core` (true for a receiving or repair inspection
-        template) and each section''s `scope` (`line`, `delivery` or null).'
+        template) and each section''s `scope` (`line`, `delivery` or null).
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the template''s kind of check (for a new
+        template, the `context` it names), or the request is refused with 403 `insufficient_scope`
+        and `required_scope` names the scope to add. Kinds and their scopes: receiving
+        and transfer checks `inventory`; work step, production output and subcontract
+        checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks
+        `returns`; customer delivery checks `orders`; repair inspections `repairs`;
+        threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content: {}
       parameters:
@@ -1855328,7 +1855806,17 @@ paths:
 
 
         Template responses carry `is_core` (true for a receiving or repair inspection
-        template) and each section''s `scope` (`line`, `delivery` or null).'
+        template) and each section''s `scope` (`line`, `delivery` or null).
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the template''s kind of check (for a new
+        template, the `context` it names), or the request is refused with 403 `insufficient_scope`
+        and `required_scope` names the scope to add. Kinds and their scopes: receiving
+        and transfer checks `inventory`; work step, production output and subcontract
+        checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks
+        `returns`; customer delivery checks `orders`; repair inspections `repairs`;
+        threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content: {}
       parameters:
@@ -1855646,7 +1856134,16 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `score_percent`. Sorting, filtering or choosing columns by a cost
-        field gets `403` with `code: cost_visibility` for those users.'
+        field gets `403` with `code: cost_visibility` for those users.
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1855935,7 +1856432,17 @@ paths:
         only: a `client_uuid` already used by a run of another template or due check
         answers 409 `qa_client_uuid_taken`) and `device_label` (at most 120 characters,
         e.g. the scanner''s name). Run responses carry `client_uuid`, `captured_offline`
-        and `device_label`.'
+        and `device_label`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the kind of check the template or due check
+        belongs to, or the request is refused with 403 `insufficient_scope` and `required_scope`
+        names the scope to add. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1856433,7 +1856940,17 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `score_percent`. Sorting, filtering or choosing columns by a cost
-        field gets `403` with `code: cost_visibility` for those users.'
+        field gets `403` with `code: cost_visibility` for those users.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the check''s kind to read it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1857061,7 +1857578,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1857650,7 +1858177,17 @@ paths:
         (one message for an unknown email or a wrong password), `esign_signer_not_accepted`
         (`signer_email` sent where it does not apply), `esign_signer_sso_required`
         or `esign_signer_two_factor` (they must sign with badge and PIN), and 429
-        `esign_throttled` after repeated wrong tries.'
+        `esign_throttled` after repeated wrong tries.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1858031,7 +1858568,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1858325,7 +1858872,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           multipart/form-data:
@@ -1858680,7 +1859237,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1859166,7 +1859733,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1859662,7 +1860239,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1860131,7 +1860718,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content: {}
       parameters:
@@ -1860566,7 +1861163,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1861142,7 +1861749,16 @@ paths:
 
 
         Runs of a context whose owner limits who reads them (an internal audit, a
-        receiving or repair inspection) are left out for a user it turns away.'
+        receiving or repair inspection) are left out for a user it turns away.
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1861210,7 +1861826,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the check''s kind to read it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1861278,7 +1861904,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           multipart/form-data:
@@ -1861811,7 +1862447,17 @@ paths:
 
         **Errors:** 404 `qa_photo_missing` when the question has no photo, or `document_id`
         is not one of its photos; 403 `feature_disabled` while Quality, or its Checks
-        module, is off.'
+        module, is off.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the check''s kind to read it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1861928,7 +1862574,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: document_id
         in: query
@@ -1862445,8 +1863101,10 @@ paths:
         \ for Quality checks, pre-shipment inspections and internal audits, `purchase-orders:write`\
         \ for receiving, `repairs:write` for repairs, `food-safety:write` for vulnerability\
         \ assessments. A checklist answered while receiving or shipping a transfer,\
-        \ or receiving a return, needs `warehouses:write` or `returns:write`, unless\
-        \ the person may also view that operation.\n\nBody fields:\n- `items` (array,\
+        \ or receiving a return, needs `warehouses:write` or `returns:write`; one\
+        \ answered later on the Inspections page, by a person who may also view that\
+        \ operation, needs the `:write` scope of its kind instead (`inventory` for\
+        \ a transfer, `returns` for a return).\n\nBody fields:\n- `items` (array,\
         \ required, 1–500): one entry per answer slot\n  - `key` (string, required,\
         \ max 120, distinct): your own id for the slot, echoed back (for example `902:line-14`,\
         \ a question on a line)\n  - `item_id` (integer, required): the question (check\
@@ -1862479,7 +1863137,20 @@ paths:
         \ or `not_bound` (the question is not filled from a device).\n\nErrors: 403\
         \ `forbidden` when the person (or the token's scopes) may not answer one of\
         \ the questions' checks, the module they belong to is off, or an outside auditor's\
-        \ access does not cover it; 422 for a body that breaks the rules above."
+        \ access does not cover it; 422 for a body that breaks the rules above.\n\n\
+        **Scope of the check's kind.** Besides this endpoint's own scope, an API token\
+        \ needs, for every question sent, the `:write` scope of the endpoints that\
+        \ save its kind of answer. Quality checks, receiving, repairs and threat assessments:\
+        \ the scopes named above. An operation's checklist: its operation's scope\
+        \ when it is answered in the operation (transfers `warehouses`, returns `returns`,\
+        \ work step, production output and subcontract checks `manufacturing`, 3PL\
+        \ receipts `purchase-orders`, customer deliveries `orders`), otherwise `inventory:write`\
+        \ with the `:write` scope of the check's kind below. Otherwise the whole request\
+        \ is refused with 403 and `code: forbidden`. Kinds and their scopes: receiving\
+        \ and transfer checks `inventory`; work step, production output and subcontract\
+        \ checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks\
+        \ `returns`; customer delivery checks `orders`; repair inspections `repairs`;\
+        \ threat assessments `food-safety`; every other check `quality`."
       requestBody:
         content:
           application/json:
@@ -1862729,7 +1863400,16 @@ paths:
         Errors: 404 `not_found` when the answer does not exist or the person may not
         read its check. For a check of a Quality module, an outside auditor gets 404
         unless their open access covers that module. Receiving and repair checks follow
-        the person''s own inventory and repair permissions.'
+        the person''s own inventory and repair permissions.
+
+
+        **Scope of the check''s kind.** An API token without the `:read` scope of
+        the answer''s kind of check gets 404, as for an answer that does not exist.
+        Kinds and their scopes: receiving and transfer checks `inventory`; work step,
+        production output and subcontract checks `manufacturing`; 3PL receipt checks
+        `purchase-orders`; return checks `returns`; customer delivery checks `orders`;
+        repair inspections `repairs`; threat assessments `food-safety`; every other
+        check `quality`.'
       parameters:
       - name: result
         in: path
@@ -1865068,7 +1865748,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the kind of check the template or due check
+        belongs to, or the request is refused with 403 `insufficient_scope` and `required_scope`
+        names the scope to add. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1865497,7 +1866187,7 @@ paths:
       tags:
       - Checks
       summary: Get Floor Check Run
-      description: 'Get a run started at this warehouse. Requires the `quality:write`
+      description: 'Get a run started at this warehouse. Requires the `quality:read`
         scope and the `floor.use` and `quality.checks.perform` permissions.
 
 
@@ -1865521,7 +1866211,17 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `score_percent`. Sorting, filtering or choosing columns by a cost
-        field gets `403` with `code: cost_visibility` for those users.'
+        field gets `403` with `code: cost_visibility` for those users.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:read` scope of the check''s kind to read it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1866080,7 +1866780,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1866633,7 +1867343,17 @@ paths:
         (one message for an unknown email or a wrong password), `esign_signer_not_accepted`
         (`signer_email` sent where it does not apply), `esign_signer_sso_required`
         or `esign_signer_two_factor` (they must sign with badge and PIN), and 429
-        `esign_throttled` after repeated wrong tries.'
+        `esign_throttled` after repeated wrong tries.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1867015,7 +1867735,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: run
         in: path
@@ -1867310,7 +1868040,17 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           multipart/form-data:
@@ -1867654,7 +1868394,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1868112,7 +1868862,17 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `score_percent`.'
+        a list): `score_percent`.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1868570,7 +1869330,17 @@ paths:
         food defense assessment''s questionnaire) is changed only through that module:
         this route answers 403 `qa_run_owned_elsewhere` for it. Template responses
         carry `runs_owned_elsewhere` (true for such templates); a template of that
-        type takes only the question types its owner can answer (422 on `sections.*.items.*.check_type`).'
+        type takes only the question types its owner can answer (422 on `sections.*.items.*.check_type`).
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           multipart/form-data:
@@ -1869331,7 +1870101,18 @@ paths:
         An answer to a question filled from a device that comes without `sensor_reading_id`
         is recorded as typed offline (`manual_offline`), with the nearest reading
         kept for reference; it is never refused. A question that requires a device
-        reading answered offline sends the sync to review with reason `capture_required_offline`.'
+        reading answered offline sends the sync to review with reason `capture_required_offline`.
+
+
+        **Scope of the check''s kind.** An API token records only checks of a kind
+        it holds the `:write` scope for: a sync of any other kind is stored refused
+        (`not_permitted`, reason code `insufficient_scope` with the `required_scope`)
+        and nothing is applied. A resend of a stored sync of such a kind is refused
+        with 403 `insufficient_scope`. Kinds and their scopes: receiving and transfer
+        checks `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1869634,7 +1870415,16 @@ paths:
         `submit` and `completed_at` in the response repeat what the stored send carried.
         One check can be sent more than once under the same `client_uuid` (held for
         a sign-off, then continued), so treat a result as yours only when both match
-        the send you are asking about; otherwise send it again.'
+        the send you are asking about; otherwise send it again.
+
+
+        **Scope of the check''s kind.** An API token without the `:read` scope of
+        the sync''s kind of check is told nothing (404), as for a sync it did not
+        send. Kinds and their scopes: receiving and transfer checks `inventory`; work
+        step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: clientUuid
         in: path
@@ -1869786,7 +1870576,16 @@ paths:
         decided on the desk), `receiving_inspection_id` (the inspection holding that
         line), `reason_codes` (the reasons naming that line), and for a decided line
         `resolved_by_user_id`, `resolved_at` and `note`. It is null for a check''s
-        sync.'
+        sync.
+
+
+        **Scope of the check''s kind.** A list leaves out the kinds of check an API
+        token has no read scope for, instead of refusing the request. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.
+        Signed-in sessions are not limited.'
       parameters: []
       responses:
         '200':
@@ -1870089,7 +1870888,16 @@ paths:
         decided on the desk), `receiving_inspection_id` (the inspection holding that
         line), `reason_codes` (the reasons naming that line), and for a decided line
         `resolved_by_user_id`, `resolved_at` and `note`. It is null for a check''s
-        sync.'
+        sync.
+
+
+        **Scope of the check''s kind.** An API token without the `:read` scope of
+        the sync''s kind of check gets 404, as for a sync that does not exist, so
+        ids cannot be probed. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: sync
         in: path
@@ -1870429,7 +1871237,16 @@ paths:
         only).
 
 
-        **Errors:** 404 when the document is not one of the sync''s photos.'
+        **Errors:** 404 when the document is not one of the sync''s photos.
+
+
+        **Scope of the check''s kind.** An API token without the `:read` scope of
+        the sync''s kind of check gets 404, as for a sync that does not exist, so
+        ids cannot be probed. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       parameters:
       - name: sync
         in: path
@@ -1870536,7 +1871353,17 @@ paths:
         decided on the desk), `receiving_inspection_id` (the inspection holding that
         line), `reason_codes` (the reasons naming that line), and for a decided line
         `resolved_by_user_id`, `resolved_at` and `note`. It is null for a check''s
-        sync.'
+        sync.
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of the check''s kind to change it, or the request
+        is refused with 403 `insufficient_scope` and `required_scope` names the scope
+        to add. Kinds and their scopes: receiving and transfer checks `inventory`;
+        work step, production output and subcontract checks `manufacturing`; 3PL receipt
+        checks `purchase-orders`; return checks `returns`; customer delivery checks
+        `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1870874,7 +1871701,17 @@ paths:
 
         **Access:** `quality.checks.verify`, or `inventory.manage_quality` for delivery
         inspections (a person with only the latter sees and resolves receiving syncs
-        only).'
+        only).
+
+
+        **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
+        token needs the `:write` scope of each sync''s kind of check to resolve it;
+        a sync it may not change is listed under `failed` with the scope to add, and
+        the others go through. Kinds and their scopes: receiving and transfer checks
+        `inventory`; work step, production output and subcontract checks `manufacturing`;
+        3PL receipt checks `purchase-orders`; return checks `returns`; customer delivery
+        checks `orders`; repair inspections `repairs`; threat assessments `food-safety`;
+        every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1898935,7 +1899772,16 @@ paths:
 
         Returns 403 with `code: feature_disabled` while Quality, or its Temperature
         monitoring module, is turned off for the account (it is off unless an admin
-        turns it on in Settings › Features).'
+        turns it on in Settings › Features).
+
+
+        **Scope of the check''s kind.** An API token is shown only the questions of
+        the kinds of check it may read (the `:read` scope of each kind); the others
+        are left out of the list and the counts. Kinds and their scopes: receiving
+        and transfer checks `inventory`; work step, production output and subcontract
+        checks `manufacturing`; 3PL receipt checks `purchase-orders`; return checks
+        `returns`; customer delivery checks `orders`; repair inspections `repairs`;
+        threat assessments `food-safety`; every other check `quality`.'
       parameters:
       - name: device
         in: path
@@ -1903849,7 +1904695,16 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `signals_total`.'
+        a list): `signals_total`.
+
+
+        **Scope of the check''s kind.** An API token needs the `:read` scope of the
+        kind of check the source question belongs to, or the request is refused with
+        403 `insufficient_scope` and `required_scope` names the scope to add. Kinds
+        and their scopes: receiving and transfer checks `inventory`; work step, production
+        output and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content:
           application/json:
@@ -1905369,7 +1906224,16 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `from`, `lcl`, `observed_out_of_spec_pct`, `signals_total`, `sparkline`,
-        `to`.'
+        `to`.
+
+
+        **Scope of the check''s kind.** An API token needs the `:read` scope of the
+        kind of check the characteristic''s source question (and any new one) belongs
+        to, or the request is refused with 403 `insufficient_scope`. Kinds and their
+        scopes: receiving and transfer checks `inventory`; work step, production output
+        and subcontract checks `manufacturing`; 3PL receipt checks `purchase-orders`;
+        return checks `returns`; customer delivery checks `orders`; repair inspections
+        `repairs`; threat assessments `food-safety`; every other check `quality`.'
       requestBody:
         content:
           application/json:
