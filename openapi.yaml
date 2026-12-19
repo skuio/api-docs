@@ -481526,6 +481526,13 @@ paths:
 
         Flow:
 
+        0. If the `state` was issued by another allow-listed SKU.io environment (its
+        origin prefix, before `~`, names a different host), the request is redirected
+        (302) to that environment''s `/amazon/callback` with the query string unchanged,
+        and nothing else happens here. Seller Central accepts one registered redirect
+        URL per app, so this is how a connection started elsewhere completes where
+        it began.
+
         1. Validates the presence of `spapi_oauth_code` and `state` query params (400
         if missing).
 
@@ -611532,6 +611539,14 @@ paths:
         variant_id narrows the returned result to a specific variant.
 
 
+        Placeholder products (status orphaned, created from an order for a product
+        that was not downloaded) carry the variant id as their product_id. When variant_id
+        names such a placeholder, Shopify is first asked which product the variant
+        belongs to, and that product is downloaded, replacing the placeholder. If
+        Shopify no longer has the variant, nothing is downloaded: the placeholder
+        is marked removed_from_shopify and returned with a message saying so.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -620547,7 +620562,24 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `total_locations`. Sorting, filtering or choosing columns by a cost
-        field gets `403` with `code: cost_visibility` for those users.'
+        field gets `403` with `code: cost_visibility` for those users.
+
+
+        Each location carries is_amazon_mcf: true when Amazon''s Multi-Channel Fulfillment
+        app manages it. Amazon''s app adds one Shopify location per Amazon fulfillment
+        country, and orders assigned to it ship from that country''s FBA stock, so
+        it maps to the Amazon FBA warehouse of the location''s country (country_code).
+        When exactly one active FBA warehouse has that country, SKU.io maps an unmapped
+        MCF location to it automatically on the next location refresh. An MCF location
+        is never auto-mapped to one of the store''s own warehouses.
+
+
+        `amazon_mcf_detected` is true when SKU.io found Amazon MCF shipments posted
+        at the location (their tracking numbers match the connected Amazon account''s
+        MCF packages). Such a location counts as Amazon MCF even without the app''s
+        handle. Orders Shopify assigns to an Amazon MCF location are never dispatched
+        by SKU.io: Amazon ships them, and SKU.io records the shipment from the Amazon
+        account.'
       parameters:
       - name: integrationInstance
         in: path
@@ -620594,6 +620626,10 @@ paths:
                           type: string
                           nullable: true
                         is_fulfillment_service:
+                          type: boolean
+                        is_amazon_mcf:
+                          type: boolean
+                        amazon_mcf_detected:
                           type: boolean
                         warehouse_type:
                           type: string
@@ -620651,6 +620687,8 @@ paths:
                     no_warehouse_needed: false
                     partner_kind: null
                     is_fulfillment_service: false
+                    is_amazon_mcf: false
+                    amazon_mcf_detected: false
                     warehouse_type: direct
                     unrecorded_shipments: 0
                     address1: 500 Industrial Way
@@ -620673,6 +620711,8 @@ paths:
                     no_warehouse_needed: false
                     partner_kind: null
                     is_fulfillment_service: false
+                    is_amazon_mcf: false
+                    amazon_mcf_detected: false
                     warehouse_type: null
                     unrecorded_shipments: 3
                     address1: 12 Market St
@@ -620695,6 +620735,8 @@ paths:
                     no_warehouse_needed: true
                     partner_kind: null
                     is_fulfillment_service: false
+                    is_amazon_mcf: false
+                    amazon_mcf_detected: false
                     warehouse_type: null
                     unrecorded_shipments: 0
                     address1: 1685 Chestnut Street
@@ -620717,6 +620759,8 @@ paths:
                     no_warehouse_needed: false
                     partner_kind: collective
                     is_fulfillment_service: true
+                    is_amazon_mcf: false
+                    amazon_mcf_detected: false
                     warehouse_type: supplier
                     unrecorded_shipments: 0
                     address1: null
@@ -620730,10 +620774,34 @@ paths:
                     phone: null
                     shopify_created_at: '2026-06-02T14:00:00+00:00'
                     shopify_updated_at: '2026-06-02T14:00:00+00:00'
+                  - shopify_location_id: 68137877692
+                    name: Amazon MCF
+                    is_active: true
+                    is_pos: false
+                    warehouse_id: 6
+                    warehouse_name: FBA US (Amazon)
+                    no_warehouse_needed: false
+                    partner_kind: null
+                    is_fulfillment_service: true
+                    is_amazon_mcf: true
+                    amazon_mcf_detected: false
+                    warehouse_type: amazon_fba
+                    unrecorded_shipments: 0
+                    address1: null
+                    address2: null
+                    city: null
+                    province: null
+                    province_code: null
+                    country: United States
+                    country_code: US
+                    zip: null
+                    phone: null
+                    shopify_created_at: '2026-01-05T17:00:00+00:00'
+                    shopify_updated_at: '2026-01-05T17:00:00+00:00'
                   meta:
-                    total_locations: 4
-                    active_count: 4
-                    mapped_count: 2
+                    total_locations: 5
+                    active_count: 5
+                    mapped_count: 3
                     unmapped_count: 1
                     not_needed_count: 1
                     inactive_count: 0
@@ -1359258,7 +1359326,14 @@ paths:
 
         `operation_actuals`: each step appears once (422 `operation_actuals.{n}.mo_operation_id`
         otherwise). A done or skipped step is never reopened by a status sent with
-        it: send `status` only to change it.'
+        it: send `status` only to change it.
+
+
+        `operation_actuals.*.actual_time_minutes` takes a plain number of minutes
+        (`12` or `12.5`, sent as a number or as text). Text such as `12abc`, `1e3`,
+        `+5`, `-5` or `1,5` is refused with 422 on `operation_actuals.{n}.actual_time_minutes`
+        ("Enter minutes as a plain number, like 12 or 12.5."), and nothing is recorded.
+        At most 100000 minutes.'
       requestBody:
         content:
           application/json:
@@ -1856435,6 +1856510,12 @@ paths:
         and `device_label`.
 
 
+        A `warehouse_id` that is archived, or does not exist, is refused with 422
+        on `warehouse_id` ("That warehouse is archived or does not exist."). To show
+        the warehouse this route would take before starting, see Get Ad-hoc Check
+        Warehouse.
+
+
         **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
         token needs the `:write` scope of the kind of check the template or due check
         belongs to, or the request is refused with 403 `insufficient_scope` and `required_scope`
@@ -1856877,6 +1856958,124 @@ paths:
         '422': *id004
       x-required-scope: quality:write
       operationId: post-api-v2-quality-checks-runs
+  /api/v2/quality/checks/runs/ad-hoc-warehouse:
+    get:
+      tags:
+      - Checks
+      summary: Get Ad-hoc Check Warehouse
+      description: 'Get the warehouse Start Check Run would take for a check of this
+        template started with no due check, no `warehouse_id` and nothing else to
+        place it (no subject, manufacturing order, step or lot). Use it to prefill
+        a warehouse choice before starting. Requires the `quality:write` scope and
+        the `quality.checks.perform` permission.
+
+
+        :::info[Required scope: `quality:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Query: `template_id` (required), `work_center_id` (optional).
+
+
+        Response `data`:
+
+        - `warehouse_id`: the warehouse Start would take, or null when it would take
+        none.
+
+        - `source`: `line` (the only active warehouse of the line, or of the line''s
+        open manufacturing orders), `tenant` (the account''s only active warehouse,
+        when no line is sent) or null.
+
+        - `station_questions`: true when the template has a question read from a device
+        at the station, for any kind of check. Only then can a warehouse be taken;
+        when none is, that question''s station devices are offered only once a warehouse
+        is picked.
+
+
+        No warehouse is taken for a template with no station question, a check of
+        any kind other than a plain Quality check (`custom`), a template with a question
+        that blocks the line when it fails, or a line whose orders run in several
+        warehouses.
+
+
+        Returns 422 when `template_id` is missing or unknown, or `work_center_id`
+        is unknown.'
+      parameters:
+      - name: template_id
+        in: query
+        schema:
+          type: integer
+        description: Required. The template the check would be started from (an existing
+          template id).
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: Line's warehouse
+                  value:
+                    data:
+                      warehouse_id: 1
+                      source: line
+                      station_questions: true
+                example-1:
+                  summary: No warehouse taken
+                  value:
+                    data:
+                      warehouse_id: null
+                      source: null
+                      station_questions: false
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      template_id:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                example:
+                  message: That template does not exist.
+                  errors:
+                    template_id:
+                    - message: That template does not exist.
+                      code: exists
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: quality:read
+      operationId: get-api-v2-quality-checks-runs-ad-hoc-warehouse
   /api/v2/quality/checks/runs/{run}:
     get:
       tags:
@@ -1857579,6 +1857778,13 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `score_percent`.
+
+
+        A worksheet or spreadsheet answer never takes a device reading: sending `sensor_reading_id`
+        or `override_reason` with one is refused with 422 `code: qa_sensor_not_bindable`
+        (on `answers.{n}.sensor_reading_id` or `answers.{n}.override_reason`), and
+        nothing in the request is saved. Capture a device reading as its own number
+        question next to the worksheet.
 
 
         **Scope of the check''s kind.** Besides this endpoint''s own scope, an API
