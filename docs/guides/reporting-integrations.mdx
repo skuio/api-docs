@@ -1,0 +1,156 @@
+---
+id: reporting-integrations
+title: Building a Reporting Integration
+sidebar_label: Reporting & BI Integrations
+slug: /guides/reporting-integrations
+---
+
+# Building a reporting integration with SKU.io
+
+For connector vendors (SyncHub, Easy Insight, Skyvia, Peliqan…) and merchants wiring Power BI or Excel straight to their own SKU.io data. It covers authentication, the incremental-sync contract every list endpoint shares, the entity catalog, rate limits, deletions, and a Power BI quickstart.
+
+Machine-readable spec: [`reporting-api.json`](/openapi/reporting-api.json) (OpenAPI 3.1, the endpoints below only). The full API is in the [API reference](/docs/api/introduction).
+
+---
+
+## Base URL and authentication {#base-url-and-authentication}
+
+- **Base URL is the merchant's own domain**: `https://{tenant}.sku.io` (for example `https://acme.sku.io`). Never use a pod host name: accounts can move between pods, and the domain moves with them, so a connector configured with the domain never needs reconfiguring.
+- **Auth is a Bearer token**, no request signing. Every request sends `Authorization: Bearer <token>` and `Accept: application/json`. Both kinds of token work:
+  - **Personal Access Token (PAT).** The merchant creates one at *Settings → Developer → Personal Access Tokens* (`/v2/settings/developer/personal-access-tokens`), ticks only the read scopes the connector needs (see [Entity catalog](#entity-catalog)), and pastes it into the connector. It can be set to never expire, limited to IP addresses, given its own requests-per-minute cap, and revoked at any time.
+  - **OAuth 2.0 (authorization code)** for vendors who would rather not ask merchants to paste a token: register an app at *Settings → Developer → OAuth Applications*; the access token is used exactly like a PAT.
+- A token missing an endpoint's scope gets `403` with `{"message": "Token is missing the required scope: products:read"}`. A revoked or expired token gets `401`.
+
+## The incremental-sync contract {#incremental-sync}
+
+Every endpoint in the [entity catalog](#entity-catalog) accepts the same four parameters and behaves the same way. There are no per-endpoint variations.
+
+| Parameter | Meaning |
+|-----------|---------|
+| `filter[updated_since]` | ISO-8601 instant. Returns records whose `updated_at` is **at or after** it. `2026-07-17T00:00:00Z`, `2026-07-17T02:00:00+02:00` (converted to UTC) and `2026-07-17` (midnight UTC) are all accepted. Anything else (`yesterday`, a Unix timestamp, `2026-13-01`) returns `422`; it is never silently ignored. |
+| `cursor` | Switches the endpoint to keyset pagination ordered by `(updated_at, id)`. Send it **empty** for the first page, then the previous page's `meta.next_cursor`, until `next_cursor` is `null`. Cannot be combined with `page` (`422`). |
+| `per_page` | 1–200 in cursor mode, default 50. Out of range returns `422`. |
+| `include_deleted` | `1`/`true` adds soft-deleted records with `deleted_at` set. Requires `filter[updated_since]` (`422` otherwise). See [Deletions](#deletions) for which entities soft-delete. |
+
+Without `cursor`, every endpoint keeps the page-based pagination existing integrations use (`page`, `per_page`, `total`, `last_page`…): nothing changes for them.
+
+### Cursor-mode response
+
+```json
+{
+  "data": [
+    { "id": 1042, "sku": "TSHIRT-BLK-M", "updated_at": "2026-07-17T02:31:07.000000Z" }
+  ],
+  "meta": {
+    "next_cursor": "eyJ1cGRhdGVkX2F0IjoiMjAyNi0wNy0xNyAwMjozMTowNyIsImlkIjoxMDQyLCJfcG9pbnRzVG9OZXh0SXRlbXMiOnRydWV9",
+    "per_page": 200
+  }
+}
+```
+
+Records keep the exact shape the endpoint returns in page mode; only the envelope differs. Treat the cursor as opaque.
+
+### The sync loop
+
+```text
+checkpoint = stored value, or none for the first (full) sync
+since      = checkpoint - 1 minute            # overlap: clock skew + transactions committing late
+cursor     = ""                               # first page
+repeat:
+    GET /api/v2/products?filter[updated_since]={since}&cursor={cursor}&per_page=200
+    upsert every row by id
+    newest = max(newest, row.updated_at)
+    cursor = meta.next_cursor
+until cursor is null
+checkpoint = newest
+```
+
+```bash
+curl -s "https://acme.sku.io/api/v2/products?filter%5Bupdated_since%5D=2026-07-17T00:00:00Z&cursor=&per_page=200" \
+  -H "Authorization: Bearer $SKU_TOKEN" -H "Accept: application/json"
+```
+
+URL-encode the `+` of a UTC offset (`%2B02:00`): an unencoded `+` arrives as a space. (The API tolerates that and still reads the offset, but don't rely on it.)
+
+### Delivery guarantees
+
+- **At least once.** Rows are ordered by `(updated_at, id)` and the cursor remembers both, so many rows sharing one `updated_at` second are never skipped or duplicated within a sweep. A row **updated during a sweep** moves to the end of the order and is delivered again on a later page. Always upsert by `id`.
+- **Re-poll with a one-minute overlap** (`checkpoint - 1 minute`). Writes that commit slightly after their `updated_at` was stamped are then never missed; the overlap only re-delivers a few rows you upsert anyway.
+- **Mass re-syncs are normal.** A data repair or bulk edit in SKU.io can touch `updated_at` on many rows at once; the next poll then returns all of them. That is correct behavior, not an incident.
+
+## Entity catalog {#entity-catalog}
+
+Ask merchants for only the scopes your connector reads.
+
+| Entity | Endpoint | Scope | Notes |
+|--------|----------|-------|-------|
+| Products | `GET /api/v2/products` | `products:read` | Includes inventory roll-ups. |
+| Listings | `GET /api/v2/listings` | `products:read` | Product ↔ sales-channel listings. |
+| Customers | `GET /api/v2/customers` | `customers:read` | |
+| Suppliers | `GET /api/v2/suppliers` | `suppliers:read` | |
+| Sales orders | `GET /api/sales-orders/list` | `orders:read` | Archived orders are excluded unless `filter[archived]=all` is sent (see the note below). |
+| Sales order lines (financials) | `GET /api/v2/financials/sales-order-lines` | `reports:read` | Revenue, COGS and margin per line. The merchant's plan must include Reports. |
+| Fulfillments | `GET /api/v2/sales-order-fulfillments` | `orders:read` | |
+| Returns (RMAs) | `GET /api/rmas` | `returns:read` | |
+| Purchase orders | `GET /api/purchase-orders/list` | `purchase-orders:read` | Archived POs are excluded unless `filter[archived]=all` is sent. |
+| Inventory levels (on hand) | `GET /api/v2/inventory/levels` | `inventory:read` | One row per product per warehouse: on hand, available, allocated, on hold, in transit, stock value. |
+| Inventory movements | `GET /api/v2/inventory-movements` | `inventory:read` | The stock ledger. |
+| Inventory allocations | `GET /api/v2/inventory-allocations` | `inventory:read` | |
+| Warehouses | `GET /api/v2/warehouses` | `warehouses:read` | |
+| Warehouse transfers | `GET /api/v2/warehouse-transfers` | `warehouses:read` | Archived transfers are excluded unless `filter[archived]=all` is sent. |
+
+**Archived records.** Sales orders, purchase orders and warehouse transfers hide archived records by default, as the app does. A full-history connector sends `filter[archived]=all` on these three (`only` returns just the archived ones). Archiving a record updates its `updated_at`, so the delta poll picks it up.
+
+## Rate limits {#rate-limits}
+
+- Each developer token (PAT or OAuth) has its **own bucket: 1,000 requests per minute** by default, so one busy connector cannot starve another token. All of a user's developer tokens together are capped at **3,000 per minute**, so creating more tokens does not multiply the allowance.
+- A merchant can set a **lower per-token cap** on a PAT; it applies on top.
+- `GET /api/v2/products` has its own ceiling of **300 requests per minute** (it is the most expensive list).
+- Every response carries `X-RateLimit-Limit` and `X-RateLimit-Remaining`. Every `429` carries `Retry-After` (seconds): wait that long and retry the same request. Never branch on the 429 body.
+
+**First-sync planning.** At 200 rows per page, one sequential request stream syncs roughly 6,000–12,000 rows per minute depending on the entity (products and order financials are the slowest pages). A merchant with 1 million inventory movements should expect a first sync of 1.5–3 hours on one stream; incremental polls afterwards take seconds. Two or three parallel streams (one per entity) stay well inside the limits.
+
+## Deletions {#deletions}
+
+| Entity | What a delete does | How a connector sees it |
+|--------|--------------------|-------------------------|
+| Warehouse transfers that are Amazon FBA inbound placeholders | Soft delete: `deleted_at` and `updated_at` are set | Poll with `include_deleted=1`; the row comes back with `deleted_at` set. |
+| Every other entity in the [entity catalog](#entity-catalog) (and other warehouse transfers) | Permanent delete | Not visible in the list. Sales orders more often get **cancelled** (`sales_order.cancelled` webhook, and the status change is a normal update) than deleted. For the rest, run a periodic **id reconciliation**: page the endpoint without `updated_since`, collect ids, and remove local rows that are gone. Daily is enough for reporting. |
+
+`include_deleted` is accepted on every endpoint so connectors can send one query shape everywhere; on entities that never soft-delete it simply returns nothing extra.
+
+## Webhooks (optional push) {#webhooks}
+
+Connectors that can receive webhooks can poll less often and react to changes in near real time. Subscribe at *Settings → Developer → Webhooks* or `POST /api/webhook-subscriptions` (scope `webhooks:manage`). Useful events: `product.created`, `product.updated`, `customer.created`, `customer.updated`, `sales_order.created`, `sales_order.updated`, `sales_order.shipped`, `sales_order.cancelled`, `fulfillment.shipped`, `purchase_order.created`, `purchase_order.approved`, `purchase_order.received`, `inventory.adjusted`, `inventory.level_changed`. Treat an event as a hint to run the delta poll for that entity, not as the record itself: polling stays the source of truth.
+
+## Versioning and deprecation {#versioning}
+
+- Adding fields to a response, or new optional parameters, is not a breaking change: ignore fields you don't know.
+- Removing or renaming a field or parameter, or changing the sync contract in [the sync contract](#incremental-sync), is a breaking change: it is announced in the [API changelog](/changelog) and its breaking-changes feed before it ships, and a retiring endpoint answers with `Deprecation` and `Sunset` headers until it is removed (see [Staying notified](/docs/guides/staying-notified)).
+- `/api` and `/api/v2` are **not** versions of each other (see [API Conventions](/docs/guides/api-conventions)); use the exact paths in the [entity catalog](#entity-catalog).
+
+## Power BI quickstart {#power-bi-quickstart}
+
+Microsoft's certified-connector program is closed to new submissions, so merchants connect with Power Query's **Web** source and the template below.
+
+1. In SKU.io, create a Personal Access Token with the read scopes for the tables you want (for example `products:read`, `orders:read`, `inventory:read`, `reports:read`). Pick an expiry that covers your refresh schedule; when the token expires, Power BI refreshes fail until you paste a new one. Copy it.
+2. In Power BI Desktop: *Home → Transform data → Manage parameters → New parameter*:
+   - `BaseUrl` (Text): `https://your-company.sku.io`
+   - `ApiToken` (Text): the token
+3. *New Source → Blank Query → Advanced Editor*, paste [`SkuIo.pq`](/downloads/SkuIo.pq), name the query `SkuIo`.
+4. Add one blank query per table, for example:
+   - `Products` = `SkuIo("api/v2/products", null)`
+   - `Sales Order Lines` = `SkuIo("api/v2/financials/sales-order-lines", null)`
+   - `Inventory Levels` = `SkuIo("api/v2/inventory/levels", null)`
+   - `Inventory Movements` = `SkuIo("api/v2/inventory-movements", null)`
+   Expand the record columns you need, set the types, *Close & Apply*.
+5. When Power BI asks how to connect to `BaseUrl`, choose **Anonymous** (the token travels in the header). In the Power BI service, set the same credential on the dataset and tick *Skip test connection*.
+6. **Use a scheduled full refresh for every table.** No SKU.io table is append-only: orders and products change all the time, and inventory movements change too, when a cost revaluation re-prices an earlier sale or a receipt is corrected. Roughly 1 in 100 movements changes a day or more after it was created, some after more than 30 days. Power BI's incremental refresh partitions on the filter column, so a row whose `updated_at` moves on is loaded into the new partition while the partition that held it keeps the old copy, and the table double-counts it.
+   If a movements table is too large to reload in full, incremental refresh (Pro/Premium) can still work with three safeguards:
+   - create `RangeStart`/`RangeEnd` (Date/Time) parameters, call `SkuIo("api/v2/inventory-movements", RangeStart)` and filter the result to `updated_at < RangeEnd`;
+   - set the refresh window to at least 90 days;
+   - in the model, keep one row per `id`, the one with the latest `updated_at`, and run a full refresh monthly to drop superseded copies.
+
+Anyone with the `.pbix` file can read the token from its parameters: share it only with people who could see that data anyway, and revoke the token in SKU.io if the file leaks.
+
+**Excel** uses the same Power Query engine: *Data → Get Data → From Other Sources → Blank Query*, then steps 2–4.
