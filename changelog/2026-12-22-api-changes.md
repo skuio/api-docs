@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-22
-description: This release includes 2 additions.
+description: This release includes 31 additions.
 authors: [product-team]
 tags: [added]
 date: 2026-12-22
 ---
 
-This release includes 2 additions.
+This release includes 31 additions.
 
 <!-- truncate -->
 
@@ -14,10 +14,49 @@ This release includes 2 additions.
 
 ## Added
 
+### Adjustments & Transfers
+- `POST /api/v2/floor/adjust/adjustments` — Create Scanned Inventory Adjustment
+- `GET /api/v2/floor/adjust/products/{product}` — Get Product for Scanned Adjustment
+- `GET /api/v2/floor/send/destinations` — List Scan-Out Destinations
+- `GET /api/v2/floor/send/transfers` — List Transfers to Scan Out
+- `POST /api/v2/floor/send/transfers` — Create Transfer to Scan Out
+- `GET /api/v2/floor/send/transfers/{transfer}` — Get Transfer to Scan Out
+- `POST /api/v2/floor/send/transfers/{transfer}/lines` — Add Product to Transfer to Scan Out
+- `POST /api/v2/floor/send/transfers/{transfer}/preview-impact` — Preview Scanned Transfer Shipment Impact
+- `POST /api/v2/floor/send/transfers/{transfer}/ship` — Ship Scanned Transfer
+
+### Inventory Intelligence
+- `POST /api/inventory-forecasting/runs/{runId}/pallet-comparison` — Compare Pallets for a Supplier Order
+- `POST /api/inventory-forecasting/runs/{runId}/storage-check` — Check Plan Storage
+- `GET /api/inventory-forecasting/stock-levels/{product}` — Get Product Stock Levels
+- `PUT /api/inventory-forecasting/stock-levels/{product}` — Update Product Stock Levels
+
 ### PayPal
 - `POST /api/paypal/integrations/{id}/transactions/rematch` — Match PayPal Transactions to Orders
 
 ### Pick Lists
 - `POST /api/v2/pick-lists/{pickList}/trolley` — Assign Trolley To Pick List
+
+### Products
+- `GET /api/v2/products/{product}/case-barcodes` — List Product Case Barcodes
+- `POST /api/v2/products/{product}/case-barcodes` — Create Product Case Barcode
+- `DELETE /api/v2/products/{product}/case-barcodes/{caseBarcode}` — Delete Product Case Barcode
+- `PUT /api/v2/products/{product}/case-barcodes/{caseBarcode}` — Update Product Case Barcode
+
+### Purchase Orders
+- `GET /api/purchase-orders/{purchaseOrder}/storage-check` — Check Purchase Order Storage
+- `GET /api/v2/receiving/purchase-orders/{purchaseOrder}` — Get Purchase Order for Receiving
+
+### Warehouses
+- `GET /api/products/{product}/storage-type` — Get Product Storage Type
+- `PUT /api/products/{product}/storage-type` — Update Product Storage Type
+- `GET /api/storage-types` — List Storage Types
+- `POST /api/storage-types` — Create Storage Type
+- `DELETE /api/storage-types/{storageType}` — Delete Storage Type
+- `PUT /api/storage-types/{storageType}` — Update Storage Type
+- `PUT /api/storage-types/{storageType}/products` — Assign Products to Storage Type
+- `GET /api/v2/warehouses/transfer-partners` — List Transfer Partner Warehouses
+- `GET /api/warehouses/{warehouse}/storage-limits` — Get Warehouse Storage Limits
+- `PUT /api/warehouses/{warehouse}/storage-limits` — Update Warehouse Storage Limits
 
 _Spec version 1.0.0 → 1.0.0._
