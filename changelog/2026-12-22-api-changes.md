@@ -1,16 +1,28 @@
 ---
 title: API changes — 2026-12-22
-description: This release includes 31 additions.
+description: This release includes 40 additions, 1 change. 1 breaking change — action required.
 authors: [product-team]
-tags: [added]
+tags: [added, changed, breaking]
 date: 2026-12-22
 ---
 
-This release includes 31 additions.
+This release includes 40 additions, 1 change. 1 breaking change — action required.
+
+:::danger Breaking changes — action required
+This release removes endpoints or tightens request requirements. Review the **Breaking changes** section below before upgrading your integration.
+:::
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
+
+## ⚠️ Breaking changes
+
+### Incompatible changes
+
+#### Adjustments & Transfers
+- **Changed** `GET /api/v2/warehouse-transfers/{warehouseTransfer}/browse-products` — Browse Products
+  - removed parameter(s): `in_stock_only`, `limit`, `query`
 
 ## Added
 
@@ -30,6 +42,19 @@ This release includes 31 additions.
 - `POST /api/inventory-forecasting/runs/{runId}/storage-check` — Check Plan Storage
 - `GET /api/inventory-forecasting/stock-levels/{product}` — Get Product Stock Levels
 - `PUT /api/inventory-forecasting/stock-levels/{product}` — Update Product Stock Levels
+
+### Ledger (Accounting v2)
+- `GET /api/ledger/true-up-corrections` — List Corrections
+- `POST /api/ledger/true-up-corrections/apply` — Apply Corrections
+- `POST /api/ledger/true-up-corrections/compare` — Compare Corrections
+- `POST /api/ledger/true-up-corrections/keep` — Leave As Posted
+- `GET /api/ledger/true-up-corrections/summary` — Get Correction Summary
+
+### Packing
+- `GET /api/v2/pack/print-jobs/{printerJob}` — Get Print Job
+- `POST /api/v2/pack/print-jobs/{printerJob}/cancel` — Cancel Print Job
+- `GET /api/v2/pack/printers` — List Pack Printers
+- `POST /api/v2/pack/printers/{warehousePrinter}/jobs` — Print Document
 
 ### PayPal
 - `POST /api/paypal/integrations/{id}/transactions/rematch` — Match PayPal Transactions to Orders
