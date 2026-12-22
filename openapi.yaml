@@ -1007643,11 +1007643,13 @@ paths:
         **Authentication:** Requires Bearer token.
 
 
-        **match_status values:** `matched` (linked to a payment SKU.io recorded, or
-        a refund of one), `recovered` (a pay-link payment whose notification was missed;
-        the import recorded the payment), `unmatched` (a completed payment no SKU.io
-        pay link references), `pending` (e.g. an eCheck still clearing), `denied`,
-        `disputed` (chargeback), `not_applicable` (transfers, holds, currency conversions).
+        **match_status values:** `matched` (a payment SKU.io recorded, a refund it
+        recorded, or a payment of exactly one sales channel order), `recovered` (a
+        pay-link payment whose notification was missed; the import recorded the payment),
+        `unmatched` (a completed payment that names no SKU.io pay link and no single
+        sales channel order, or a refund SKU.io has not recorded), `pending` (e.g.
+        an eCheck still clearing), `denied`, `disputed` (chargeback), `not_applicable`
+        (transfers, holds, currency conversions).
 
 
         **type values:** payment, refund, chargeback, transfer, fee, hold, currency_conversion,
@@ -1007685,7 +1007687,16 @@ paths:
         Each row carries `event_label`, a friendly name for its PayPal event code
         (`event_code`), e.g. "Refund" for T1107 or "Fee reversal" for T1108. `match_status`
         can also be `reviewed` (an unmatched transaction staff marked reviewed; see
-        Mark PayPal Transaction Reviewed), with `reviewed_at`.'
+        Mark PayPal Transaction Reviewed), with `reviewed_at`.
+
+
+        **Linked order:** `sales_order_id`, `link_id`, `link_reference` and `link_route`
+        name the sales order the transaction belongs to: the order its pay link collects
+        for, or the one sales channel order named by its PayPal invoice ID or custom
+        field (for example `WC-10482` for WooCommerce order 10482). Refunds, reversals,
+        disputes, fees and dispute holds carry the order of the payment they refer
+        to. The fields are null when no order, or more than one, fits. Search also
+        finds a transaction by its linked order number.'
       parameters:
       - name: id
         in: path
@@ -1007768,6 +1007779,12 @@ paths:
                         reviewed_at:
                           type: string
                           nullable: true
+                        sales_order_id:
+                          type: integer
+                        link_type_label:
+                          type: string
+                        link_id:
+                          type: integer
                   first_page_url:
                     type: string
                   from:
@@ -1007819,6 +1007836,9 @@ paths:
                     created_at: '2026-10-05T02:03:11.000000Z'
                     event_label: Payment
                     reviewed_at: null
+                    sales_order_id: 10482
+                    link_type_label: Sales Order
+                    link_id: 10482
                   - id: 5822
                     transaction_id: 5WQ90021GH3344556
                     event_code: T0006
@@ -1007844,6 +1007864,9 @@ paths:
                     created_at: '2026-10-05T02:03:11.000000Z'
                     event_label: Payment
                     reviewed_at: null
+                    sales_order_id: null
+                    link_type_label: null
+                    link_id: null
                   first_page_url: https://acme.sku.io/api/paypal/integrations/12/transactions?page=1
                   from: 1
                   last_page: 21
@@ -1008183,6 +1008206,108 @@ paths:
         '403': *id005
       x-required-scope: accounting:write
       operationId: post-api-paypal-integrations-id-transactions-import
+  /api/paypal/integrations/{id}/transactions/rematch:
+    post:
+      tags:
+      - PayPal
+      summary: Match PayPal Transactions to Orders
+      description: 'Queues a background run that looks again for the sales order of
+        every imported PayPal transaction that has none, for example after importing
+        older sales channel orders. A payment is linked when its PayPal invoice ID
+        or custom field names exactly one sales channel order; refunds, reversals,
+        disputes, fees and dispute holds follow the payment they refer to.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        It only links: no payment, fee, refund or credit is recorded. It reads transactions
+        already imported, so it also works for a disconnected account.
+
+
+        **Authentication:** Requires Bearer token with the integrations sync permission.
+        Rate limited to 10 requests per minute.
+
+
+        Returns `202` with the `tracked_job_log_id` of the queued job, or `409` when
+        a run for this account is already queued or running.'
+      requestBody:
+        content: {}
+      parameters:
+      - name: id
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: PayPal integration instance ID
+        example: '12'
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
+                example:
+                  message: Order matching queued.
+                  data:
+                    tracked_job_log_id: 90212
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: PayPal integration not found.
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: SKU.io is already matching orders for this account.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: accounting:write
+      operationId: post-api-paypal-integrations-id-transactions-rematch
   /api/paypal/integrations/{id}/transactions/{transactionId}/review:
     post:
       tags:
@@ -1008303,6 +1008428,15 @@ paths:
                         nullable: true
                       created_at:
                         type: string
+                      sales_order_id:
+                        type: string
+                        nullable: true
+                      link_type_label:
+                        type: string
+                        nullable: true
+                      link_id:
+                        type: string
+                        nullable: true
                 example:
                   message: Marked as reviewed.
                   data:
@@ -1008331,6 +1008465,9 @@ paths:
                     link_reference: null
                     link_route: null
                     created_at: '2026-10-03T02:04:40.000000Z'
+                    sales_order_id: null
+                    link_type_label: null
+                    link_id: null
         '404':
           description: Not Found
           headers:
@@ -1008484,6 +1008621,15 @@ paths:
                         nullable: true
                       created_at:
                         type: string
+                      sales_order_id:
+                        type: string
+                        nullable: true
+                      link_type_label:
+                        type: string
+                        nullable: true
+                      link_id:
+                        type: string
+                        nullable: true
                 example:
                   message: Moved back to unmatched.
                   data:
@@ -1008512,6 +1008658,9 @@ paths:
                     link_reference: null
                     link_route: null
                     created_at: '2026-10-03T02:04:40.000000Z'
+                    sales_order_id: null
+                    link_type_label: null
+                    link_id: null
         '422':
           description: Unprocessable Entity
           headers:
@@ -1126769,10 +1126918,10 @@ paths:
       - Products
       summary: Delete Product Video
       description: 'Delete a product video and its stored file. A video used by an
-        open TikTok post (draft, needs approval, scheduled, queued, uploading or processing)
-        cannot be deleted: the response is 409 listing those posts. A video that only
-        finished posts reference is archived instead (outcome archived) so the posts
-        keep it.
+        open social post (one that is not finished) cannot be deleted: the response
+        is 409 listing those posts, each with its channel (for example tiktok). A
+        video that only finished posts reference is archived instead (outcome archived)
+        so the posts keep it.
 
 
         :::info[Required scope: `products:write`]
@@ -1126822,8 +1126971,7 @@ paths:
                 example-1:
                   summary: 200 Archived
                   value:
-                    message: Video removed. It stays on the TikTok posts that used
-                      it.
+                    message: Video removed. It stays on the posts that used it.
                     data:
                       id: 88
                       outcome: archived
@@ -1126849,6 +1126997,7 @@ paths:
                     - id: 41
                       status: scheduled
                       scheduled_at: '2026-11-01 10:00:00'
+                      channel: tiktok
                 example-1:
                   summary: 409 Busy
                   value:
@@ -2110304,6 +2110453,7 @@ paths:
       summary: List WooCommerce Payout Lines
       description: 'Lists every payout line across the Square, Stripe and WooPayments
         payouts of your WooCommerce stores (narrow with `filter[integration_instance_ids]`),
+        together with the imported PayPal transactions linked to those stores'' orders,
         newest first.
 
 
@@ -2110332,9 +2110482,16 @@ paths:
         `store_order_id` / `order_number` identify the store order the line pays.
         `source_id` is the processor''s charge, payment or refund ID, `source_type`
         the kind of processor record the line was read from (stripe_balance_transaction,
-        square_payout_entry or woopayments_transaction), and `payment_reference` the
-        payment intent ID where the processor has one. `fee_details` breaks the fee
-        down.
+        square_payout_entry, woopayments_transaction or paypal_transaction), and `payment_reference`
+        the payment intent ID where the processor has one. `fee_details` breaks the
+        fee down.
+
+
+        PayPal has no payouts: a PayPal row has `payout` null and `source` paypal_transaction,
+        `currency` is the transaction''s own, and `paypal_integration_instance_id`
+        names the PayPal connection it was imported through. These rows are for reading
+        only and never post to accounting. `id` is unique only within a `source` (payout_line
+        or paypal_transaction); use `row_key` to identify a row in this list.
 
 
         To read one payout''s lines, set `filter[woocommerce_payout_id]` and page
@@ -2110455,6 +2110612,13 @@ paths:
                               type: string
                             accounting_status:
                               type: string
+                        source:
+                          type: string
+                        row_key:
+                          type: string
+                        paypal_integration_instance_id:
+                          type: string
+                          nullable: true
                   first_page_url:
                     type: string
                   from:
@@ -2110531,6 +2110695,41 @@ paths:
                       arrival_date: '2026-11-18'
                       status: paid
                       accounting_status: posted
+                    source: payout_line
+                    row_key: payout_line-301
+                    paypal_integration_instance_id: null
+                  - id: 5821
+                    external_id: 8MC58591AB1234567
+                    type: payment
+                    provider: paypal
+                    category: charge
+                    category_label: Charge
+                    source_id: 8MC58591AB1234567
+                    source_type: paypal_transaction
+                    store_order_id: '10456'
+                    order_number: '10456'
+                    payment_reference: null
+                    payment_method_type: paypal
+                    payment_method_label: PayPal
+                    sales_order_id: 1841
+                    sales_order_number: EX14999
+                    woocommerce_order_id: 600
+                    order_owner: woocommerce
+                    order_channel_label: null
+                    matched: true
+                    gross: '100.00'
+                    fee: '3.98'
+                    net: '96.02'
+                    fee_details: []
+                    line_created_at: '2026-11-14T15:20:00Z'
+                    available_on: null
+                    description: Payment
+                    integration_instance_id: 7
+                    currency: USD
+                    payout: null
+                    source: paypal_transaction
+                    row_key: paypal_transaction-5821
+                    paypal_integration_instance_id: 12
                   first_page_url: https://example.sku.io/api/woo-commerce/payout-lines?page=1
                   from: 1
                   last_page: 1
@@ -2110549,8 +2110748,8 @@ paths:
                   path: https://example.sku.io/api/woo-commerce/payout-lines
                   per_page: 10
                   prev_page_url: null
-                  to: 1
-                  total: 1
+                  to: 2
+                  total: 2
         '422':
           description: Unprocessable Entity
           headers:
