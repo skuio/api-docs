@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 56 additions, 13 changes.
+description: This release includes 66 additions, 15 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 56 additions, 13 changes.
+This release includes 66 additions, 15 changes.
 
 <!-- truncate -->
 
@@ -15,6 +15,15 @@ This release includes 56 additions, 13 changes.
 ## Added
 
 ### Adjustments & Transfers
+- `GET /api/inventory-adjustment-reasons` — List Inventory Adjustment Reasons
+- `POST /api/inventory-adjustment-reasons` — Create Inventory Adjustment Reason
+- `DELETE /api/inventory-adjustment-reasons/{inventoryAdjustmentReason}` — Delete Inventory Adjustment Reason
+- `GET /api/inventory-adjustment-reasons/{inventoryAdjustmentReason}` — Get Inventory Adjustment Reason
+- `PUT /api/inventory-adjustment-reasons/{inventoryAdjustmentReason}` — Update Inventory Adjustment Reason
+- `PUT /api/inventory-adjustment-reasons/{inventoryAdjustmentReason}/archive` — Archive Inventory Adjustment Reason
+- `GET /api/inventory-adjustment-reasons/{inventoryAdjustmentReason}/is-deletable` — Check Inventory Adjustment Reason Deletable
+- `PUT /api/inventory-adjustment-reasons/{inventoryAdjustmentReason}/unarchive` — Unarchive Inventory Adjustment Reason
+- `GET /api/inventory-adjustments/resolve-offset-account` — Preview Inventory Adjustment Posting Account
 - `GET /api/warehouse-transfers/{warehouseTransfer}/management-costs` — List Warehouse Transfer Management Costs
 - `POST /api/warehouse-transfers/{warehouseTransfer}/management-costs` — Create Warehouse Transfer Management Cost
 - `POST /api/warehouse-transfers/{warehouseTransfer}/management-costs/preview` — Preview Warehouse Transfer Management Cost
@@ -93,6 +102,9 @@ This release includes 56 additions, 13 changes.
 - `GET /api/settle/vendors` — List Settle Vendors
 - `PUT /api/settle/vendors/{vendor}/supplier` — Match Settle Vendor To Supplier
 
+### Setup & Readiness
+- `GET /api/integration-permissions` — List Integration Permissions
+
 ### Team
 - `GET /api/supplier-portal/users/roles` — List Portal Roles
 
@@ -103,6 +115,13 @@ This release includes 56 additions, 13 changes.
   - new response code(s): `422`
 - `GET /api/v2/warehouse-transfers` — List Warehouse Transfers
   - new response code(s): `422`
+- `DELETE /api/warehouses/transfers/{transfer}/shipments/{shipment}` — Delete Warehouse Transfer Shipment
+  - new response code(s): `422`
+  - removed response code(s): `500`
+
+### Amazon
+- `GET /api/amazon/unified/fifo-inventory-valuation/max-date` — Get Max Report Date
+  - new response code(s): `200`
 
 ### Customers
 - `GET /api/v2/customers` — List Customers
