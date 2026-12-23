@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 39 additions.
+description: This release includes 45 additions, 13 changes.
 authors: [product-team]
-tags: [added]
+tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 39 additions.
+This release includes 45 additions, 13 changes.
 
 <!-- truncate -->
 
@@ -49,9 +49,19 @@ This release includes 39 additions.
 - `POST /api/management-cost-rates/{managementCostRate}/archive` — Archive Management Cost Rate
 - `POST /api/management-cost-rates/{managementCostRate}/unarchive` — Unarchive Management Cost Rate
 
+### Inventory
+- `GET /api/v2/inventory/levels` — List Inventory Levels
+
 ### Ledger (Accounting v2)
 - `POST /api/ledger/reconciliation/import-document` — Import Provider Invoice as Sales Order
 - `GET /api/ledger/reconciliation/import-preview` — Preview Provider Invoice Import
+
+### Manufacturing Orders
+- `POST /api/manufacturing/manufacturing-orders/{manufacturingOrder}/component-lines` — Add Part to Manufacturing Order
+- `DELETE /api/manufacturing/mo-component-lines/{id}` — Remove Part from Manufacturing Order
+- `PATCH /api/manufacturing/mo-component-lines/{id}` — Update Manufacturing Order Component Line
+- `POST /api/manufacturing/mo-component-lines/{moComponentLine}/not-used` — Mark Manufacturing Order Part Not Used
+- `POST /api/manufacturing/mo-component-lines/{moComponentLine}/swap` — Swap Manufacturing Order Part
 
 ### Purchase Orders
 - `GET /api/purchase-order-lines/{purchase_order_line}/short-close-events` — List PO Line Short-Closes
@@ -70,5 +80,57 @@ This release includes 39 additions.
 
 ### Team
 - `GET /api/supplier-portal/users/roles` — List Portal Roles
+
+## Changed
+
+### Adjustments & Transfers
+- `GET /api/v2/inventory-allocations` — List Allocations
+  - new response code(s): `422`
+- `GET /api/v2/warehouse-transfers` — List Warehouse Transfers
+  - new response code(s): `422`
+
+### Customers
+- `GET /api/v2/customers` — List Customers
+  - new response code(s): `422`
+
+### Financials
+- `GET /api/v2/financials/sales-order-lines` — Sales Order Line Financials
+  - new response code(s): `422`
+
+### Fulfillments
+- `GET /api/v2/sales-order-fulfillments` — List Fulfillments
+  - new response code(s): `422`
+
+### Inventory Movements
+- `GET /api/v2/inventory-movements` — List Inventory Movements
+  - new response code(s): `422`
+
+### Listings
+- `GET /api/v2/listings` — List Listings
+  - new response code(s): `422`
+
+### Products
+- `GET /api/v2/products` — List Products
+  - new response code(s): `422`
+
+### Purchase Orders
+- `GET /api/purchase-orders/list` — List Purchase Orders (List)
+  - new response code(s): `422`
+
+### Returns & RMAs
+- `GET /api/rmas` — List RMAs
+  - new response code(s): `422`
+
+### Sales Orders
+- `GET /api/sales-orders/list` — List Sales Orders
+  - new response code(s): `422`
+
+### Suppliers
+- `GET /api/v2/suppliers` — List Suppliers
+  - new response code(s): `422`
+
+### Warehouses
+- `GET /api/v2/warehouses` — List Warehouses
+  - new response code(s): `422`
 
 _Spec version 1.0.0 → 1.0.0._
