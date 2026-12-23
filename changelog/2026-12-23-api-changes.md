@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 74 additions, 15 changes.
+description: This release includes 82 additions, 15 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 74 additions, 15 changes.
+This release includes 82 additions, 15 changes.
 
 <!-- truncate -->
 
@@ -44,6 +44,14 @@ This release includes 74 additions, 15 changes.
 - `POST /api/v2/ai-pricing/strategies/{integrationInstance}/run` — Start AI Pricing Run
 
 ### Amazon
+- `GET /api/amazon/removal-submissions` — List Removal Orders Placed
+- `POST /api/amazon/removal-submissions` — Place Removal Orders
+- `POST /api/amazon/removal-submissions/preview` — Preview Removal Orders
+- `GET /api/amazon/removal-submissions/{submission}` — Get Removal Order Placed
+- `POST /api/amazon/removal-submissions/{submission}/cancel` — Cancel Removal Order
+- `GET /api/amazon/removal-submissions/{submission}/file` — Download Removal Order File
+- `POST /api/amazon/removal-submissions/{submission}/mark-not-created` — Mark Removal Order Not Created
+- `POST /api/amazon/removal-submissions/{submission}/resend` — Resend Removal Order
 - `GET /api/amazon/unified/awd/re-anchor/holds` — List Held AWD Departures
 - `POST /api/amazon/unified/awd/re-anchor/holds/{hold}/keep` — Keep AWD Re-anchor Write-down
 - `POST /api/amazon/unified/awd/re-anchor/holds/{hold}/release` — Deduct Held AWD Departure

@@ -449723,8 +449723,10 @@ paths:
         units left first), reported (Amazon named the expiry) or unknown (units no
         known lot covers; no expiry). removable_quantity is the FNSKU''s units at
         that location, the most one removal can ask for, since Amazon removes by FNSKU
-        and cannot pick a lot. row_key is unique per row. Internal lots and Amazon
-        stock without tracked lots have lot_basis and removable_quantity null.
+        and cannot pick a lot. country is the FBA location''s: send it with a removal,
+        so the units leave that country''s stock. row_key is unique per row. Internal
+        lots and Amazon stock without tracked lots have lot_basis and removable_quantity
+        null.
 
 
         awaiting_coa is true on a lot held until its COA arrives. Quarantining part
@@ -449796,6 +449798,7 @@ paths:
                       lot_basis: null
                       row_key: layer:8842
                       removable_quantity: null
+                      country: null
                     - fifo_layer_id: null
                       product_id: 42
                       sku: VIT-D3-1000
@@ -449832,6 +449835,7 @@ paths:
                       lot_basis: estimated
                       row_key: network-lot:5521
                       removable_quantity: 48.0
+                      country: US
                       is_awd: false
                       fnsku: X00LOT0001
                     per_page: 50
@@ -509274,6 +509278,9 @@ paths:
         and when none of the account''s FBA warehouses is in it the request is refused
         with 422 on `product_id`.
 
+        - With a `lot_number` and no `product_id`, a lot that already has a removal
+        under way in that country is refused with 422 on `lot_number`.
+
 
         With only a `seller_sku` (or an FNSKU), the intent is linked to the product
         that listing maps to on this Amazon account, when it maps to exactly one;
@@ -509724,6 +509731,10 @@ paths:
 
         - `receipt_date` — required, date
 
+        - `receiving_warehouse_id` — nullable integer: the order''s receiving warehouse
+        as you read it. When it changed since, the receipt is refused with **422**,
+        so the units don''t land somewhere else
+
         - `items` — required, min:1
 
         - `items[].quantity_new` — required integer >= 0
@@ -510103,6 +510114,12 @@ paths:
 
         If any shipment in the batch would receive more than is still pending on it,
         the whole batch is refused with **422** and nothing is received.
+
+
+        Every shipment''s removal order must already have a receiving warehouse, and
+        it must be the `warehouse_id` you send. If one has none, or its warehouse
+        changed since you read it, the whole batch is refused with **422** and nothing
+        is received.
 
 
         **Costs and margins:** When a user without the **See costs and margins** permission
@@ -572246,6 +572263,2214 @@ paths:
         '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-amazon-unified-removal-orders-bulk-unprocess
+  /api/amazon/removal-submissions/preview:
+    post:
+      tags:
+      - Amazon
+      summary: Preview Removal Orders
+      description: 'See the removal orders some stock would become, before placing
+        anything. Nothing is recorded and nothing is sent to Amazon.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Lines are grouped into one order per Amazon account, country, order type and
+        reason. Each line says how many sellable and unsellable units Amazon can remove
+        now, or in `error` why it can''t be ordered. `total_available` is how many
+        are free in all: fewer than the two together when some are promised to another
+        removal. `can_send: false` means the order has to be finished in Seller Central,
+        `fallback_reason` says why, and `seller_central_url` is where to create it.
+        `warehouses` lists where returns can go, with the reason when one can''t take
+        them.
+
+
+        **Body**
+
+        - `source` (required): `removal_candidates`, `inventory_expiry` or `recall`.
+        With `removal_candidates`, each product must still be recommended for removal,
+        and the user needs permission to manage aging inventory.
+
+        - `lines` (required, 1 to 500): the stock to remove. Each line has `product_id`,
+        `integration_instance_id`, `fnsku`, `order_type` (`return` or `disposal`),
+        `quantity` and `reason` (`aged`, `expiring`, `recall` and the other removal
+        reasons).
+
+        - `lines.*.sellable_quantity` and `lines.*.unsellable_quantity` (optional):
+        the split by condition. Leave both out and SKU.io fills them in: a return
+        takes sellable units first, a disposal unsellable ones. When you send them,
+        they must add up to `quantity`.
+
+        - `lines.*.seller_sku`, `lines.*.country`, `lines.*.plan_key`, `lines.*.lot_number`,
+        `lines.*.expiry_date` (Y-m-d) are optional. Send `country` when the FNSKU
+        is stocked in more than one.
+
+        - `ship_to` (required for returns when placing): one entry per country with
+        `country`, `warehouse_id` and an optional `contact_phone` for a warehouse
+        that has no phone.
+
+        - `shipping_notes` (optional, up to 500 characters).
+
+        - `thresholds`, `location_kinds`, `warehouse_ids` (optional): what the recommendation
+        was reviewed under, so it is checked the same way.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source:
+                  type: string
+                ship_to:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      country:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      contact_phone:
+                        type: string
+                        nullable: true
+                shipping_notes:
+                  type: string
+                  nullable: true
+                thresholds:
+                  type: object
+                  properties:
+                    horizon_months:
+                      type: integer
+                location_kinds:
+                  type: array
+                  items:
+                    type: string
+                warehouse_ids:
+                  type: array
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      fnsku:
+                        type: string
+                      seller_sku:
+                        type: string
+                        nullable: true
+                      country:
+                        type: string
+                      order_type:
+                        type: string
+                      quantity:
+                        type: integer
+                      sellable_quantity:
+                        type: integer
+                      unsellable_quantity:
+                        type: integer
+                      reason:
+                        type: string
+                      plan_key:
+                        type: string
+                        nullable: true
+                      lot_number:
+                        type: string
+                        nullable: true
+                      expiry_date:
+                        type: string
+                        nullable: true
+              example:
+                source: removal_candidates
+                ship_to:
+                - country: US
+                  warehouse_id: 3
+                  contact_phone: null
+                shipping_notes: null
+                thresholds:
+                  horizon_months: 3
+                location_kinds:
+                - fba
+                warehouse_ids: []
+                lines:
+                - product_id: 204
+                  integration_instance_id: 12
+                  fnsku: X001ABCDEF
+                  seller_sku: null
+                  country: US
+                  order_type: return
+                  quantity: 40
+                  sellable_quantity: 38
+                  unsellable_quantity: 2
+                  reason: aged
+                  plan_key: null
+                  lot_number: null
+                  expiry_date: null
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            integration_instance_id:
+                              type: integer
+                            integration_name:
+                              type: string
+                            country:
+                              type: string
+                            order_type:
+                              type: string
+                            reason:
+                              type: string
+                            reason_label:
+                              type: string
+                            can_send:
+                              type: boolean
+                            fallback_code:
+                              type: string
+                              nullable: true
+                            fallback_reason:
+                              type: string
+                              nullable: true
+                            file_available:
+                              type: boolean
+                            seller_central_url:
+                              type: string
+                            total_units:
+                              type: integer
+                            lines:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  line:
+                                    type: integer
+                                  product_id:
+                                    type: integer
+                                  product_sku:
+                                    type: string
+                                  product_name:
+                                    type: string
+                                  fnsku:
+                                    type: string
+                                  seller_sku:
+                                    type: string
+                                  sellable_available:
+                                    type: integer
+                                  unsellable_available:
+                                    type: integer
+                                  total_available:
+                                    type: integer
+                                  sellable_quantity:
+                                    type: integer
+                                  unsellable_quantity:
+                                    type: integer
+                                  requested_quantity:
+                                    type: integer
+                                  error:
+                                    type: string
+                                    nullable: true
+                                  note:
+                                    type: string
+                                    nullable: true
+                                  countries:
+                                    type: array
+                                    items:
+                                      type: string
+                      warehouses:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            phone:
+                              type: string
+                            problems:
+                              type: object
+                              properties:
+                                US:
+                                  type: string
+                                  nullable: true
+                example:
+                  data:
+                    orders:
+                    - key: 12|US|Return
+                      integration_instance_id: 12
+                      integration_name: US Store
+                      country: US
+                      order_type: return
+                      reason: aged
+                      reason_label: Aged
+                      can_send: true
+                      fallback_code: null
+                      fallback_reason: null
+                      file_available: true
+                      seller_central_url: https://sellercentral.amazon.com/recoveryui/removal-order/create
+                      total_units: 40
+                      lines:
+                      - line: 0
+                        product_id: 204
+                        product_sku: BLUE-MUG
+                        product_name: Blue Mug
+                        fnsku: X001ABCDEF
+                        seller_sku: BLUE-MUG-FBA
+                        sellable_available: 38
+                        unsellable_available: 2
+                        total_available: 40
+                        sellable_quantity: 38
+                        unsellable_quantity: 2
+                        requested_quantity: 40
+                        error: null
+                        note: null
+                        countries:
+                        - US
+                    warehouses:
+                    - id: 3
+                      name: Main warehouse
+                      phone: 775-555-0100
+                      problems:
+                        US: null
+                    - id: 9
+                      name: Berlin
+                      phone: null
+                      problems:
+                        US: It is in DE, and Amazon returns US stock only to a US
+                          address.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-removal-submissions-preview
+  /api/amazon/removal-submissions:
+    post:
+      tags:
+      - Amazon
+      summary: Place Removal Orders
+      description: 'Place FBA removal orders at Amazon: many SKUs per order, returned
+        to one of your warehouses or disposed of. **This removes real stock from your
+        FBA inventory, and Amazon charges its removal fees.** Preview first.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        The orders are recorded together: if any line is refused, none is. They are
+        then sent in the background, so the answer is `202` with `status: queued`.
+        Read the order again until `status` is `created`, `partly_created` or `failed`.
+
+
+        `request_key` (required, up to 64 characters): one per confirmation. Repeating
+        a request with the same key returns the orders it already made; the same key
+        with a different body is a `409`.
+
+
+        `method`: `amazon` (default) or `seller_central`, which sets the units aside
+        and prepares Amazon''s upload file instead of sending the order.
+
+
+        **Body**
+
+        - `source` (required): `removal_candidates`, `inventory_expiry` or `recall`.
+        With `removal_candidates`, each product must still be recommended for removal,
+        and the user needs permission to manage aging inventory.
+
+        - `lines` (required, 1 to 500): the stock to remove. Each line has `product_id`,
+        `integration_instance_id`, `fnsku`, `order_type` (`return` or `disposal`),
+        `quantity` and `reason` (`aged`, `expiring`, `recall` and the other removal
+        reasons).
+
+        - `lines.*.sellable_quantity` and `lines.*.unsellable_quantity` (optional):
+        the split by condition. Leave both out and SKU.io fills them in: a return
+        takes sellable units first, a disposal unsellable ones. When you send them,
+        they must add up to `quantity`.
+
+        - `lines.*.seller_sku`, `lines.*.country`, `lines.*.plan_key`, `lines.*.lot_number`,
+        `lines.*.expiry_date` (Y-m-d) are optional. Send `country` when the FNSKU
+        is stocked in more than one.
+
+        - `manual_orders` (optional): the `key` of each order the preview answered
+        with `can_send: false`. They stay yours to create in Seller Central, even
+        if SKU.io could send them by the time you place them.
+
+        - `existing_only` (optional, when placing): true looks up the orders this
+        `request_key` already made and never places one. It answers 409 when there
+        are none. Use it to recover from a lost answer once the stock is no longer
+        yours to order.
+
+        - `recall_case_id` (optional): the recall the units are removed for. The preview
+        says so on every line of a closed recall, a mock recall or one that doesn''t
+        exist, and placing it is refused with a 422, so no stock moves for it. The
+        order keeps it: once the recall is closed, sending the order again is a 409.
+
+        - `ship_to` (required for returns when placing): one entry per country with
+        `country`, `warehouse_id` and an optional `contact_phone` for a warehouse
+        that has no phone.
+
+        - `shipping_notes` (optional, up to 500 characters).
+
+        - `thresholds`, `location_kinds`, `warehouse_ids` (optional): what the recommendation
+        was reviewed under, so it is checked the same way.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source:
+                  type: string
+                method:
+                  type: string
+                request_key:
+                  type: string
+                ship_to:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      country:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      contact_phone:
+                        type: string
+                        nullable: true
+                shipping_notes:
+                  type: string
+                  nullable: true
+                thresholds:
+                  type: object
+                  properties:
+                    horizon_months:
+                      type: integer
+                location_kinds:
+                  type: array
+                  items:
+                    type: string
+                warehouse_ids:
+                  type: array
+                manual_orders:
+                  type: array
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      fnsku:
+                        type: string
+                      seller_sku:
+                        type: string
+                        nullable: true
+                      country:
+                        type: string
+                      order_type:
+                        type: string
+                      quantity:
+                        type: integer
+                      sellable_quantity:
+                        type: integer
+                      unsellable_quantity:
+                        type: integer
+                      reason:
+                        type: string
+                      plan_key:
+                        type: string
+                        nullable: true
+                      lot_number:
+                        type: string
+                        nullable: true
+                      expiry_date:
+                        type: string
+                        nullable: true
+              example:
+                source: removal_candidates
+                method: amazon
+                request_key: 3f0c4c1e-6d0f-4a53-9a5e-0b8a5b1d7c11
+                ship_to:
+                - country: US
+                  warehouse_id: 3
+                  contact_phone: null
+                shipping_notes: null
+                thresholds:
+                  horizon_months: 3
+                location_kinds:
+                - fba
+                warehouse_ids: []
+                manual_orders: []
+                lines:
+                - product_id: 204
+                  integration_instance_id: 12
+                  fnsku: X001ABCDEF
+                  seller_sku: null
+                  country: US
+                  order_type: return
+                  quantity: 40
+                  sellable_quantity: 38
+                  unsellable_quantity: 2
+                  reason: aged
+                  plan_key: null
+                  lot_number: null
+                  expiry_date: null
+      parameters: []
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        removal_order_id:
+                          type: string
+                        status:
+                          type: string
+                        status_label:
+                          type: string
+                        order_type:
+                          type: string
+                        country:
+                          type: string
+                        source:
+                          type: string
+                        integration_instance_id:
+                          type: integer
+                        integration_name:
+                          type: string
+                        ship_to_warehouse:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                        ship_to:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                            address1:
+                              type: string
+                            address2:
+                              type: string
+                              nullable: true
+                            address3:
+                              type: string
+                              nullable: true
+                            city:
+                              type: string
+                            state:
+                              type: string
+                            zip:
+                              type: string
+                            country:
+                              type: string
+                            phone:
+                              type: string
+                        shipping_notes:
+                          type: string
+                          nullable: true
+                        send_attempts:
+                          type: integer
+                        error_code:
+                          type: string
+                          nullable: true
+                        error_message:
+                          type: string
+                          nullable: true
+                        matched_removal_order_id:
+                          type: string
+                          nullable: true
+                        matched_removal_order_ids:
+                          type: array
+                        matches_key:
+                          type: string
+                          nullable: true
+                        matched_at:
+                          type: string
+                          nullable: true
+                        submitted_at:
+                          type: string
+                          nullable: true
+                        resolved_at:
+                          type: string
+                          nullable: true
+                        created_at:
+                          type: string
+                        created_by:
+                          type: string
+                        report_overdue:
+                          type: boolean
+                        can_resend:
+                          type: boolean
+                        can_cancel:
+                          type: boolean
+                        can_mark_not_created:
+                          type: boolean
+                        still_matching:
+                          type: boolean
+                        recall_closed:
+                          type: boolean
+                        creation_expired:
+                          type: boolean
+                        file_available:
+                          type: boolean
+                        seller_central_url:
+                          type: string
+                          nullable: true
+                        total_units:
+                          type: integer
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              product_id:
+                                type: integer
+                              product_sku:
+                                type: string
+                              product_name:
+                                type: string
+                              fnsku:
+                                type: string
+                              seller_sku:
+                                type: string
+                              sellable_quantity:
+                                type: integer
+                              unsellable_quantity:
+                                type: integer
+                              status:
+                                type: string
+                              in_report:
+                                type: boolean
+                              cancelled_quantity:
+                                type: integer
+                              never_listed_quantity:
+                                type: integer
+                              error_message:
+                                type: string
+                                nullable: true
+                              amazon_message:
+                                type: string
+                                nullable: true
+                example:
+                  data:
+                  - id: 57
+                    removal_order_id: SK7QM4XWPA
+                    status: queued
+                    status_label: Queued
+                    order_type: return
+                    country: US
+                    source: removal_candidates
+                    integration_instance_id: 12
+                    integration_name: US Store
+                    ship_to_warehouse:
+                      id: 3
+                      name: Main warehouse
+                    ship_to:
+                      name: Main warehouse
+                      address1: 100 Example Way
+                      address2: null
+                      address3: null
+                      city: Reno
+                      state: NV
+                      zip: '89501'
+                      country: US
+                      phone: 775-555-0100
+                    shipping_notes: null
+                    send_attempts: 0
+                    error_code: null
+                    error_message: null
+                    matched_removal_order_id: null
+                    matched_removal_order_ids: []
+                    matches_key: null
+                    matched_at: null
+                    submitted_at: null
+                    resolved_at: null
+                    created_at: '2026-12-21T18:00:00+00:00'
+                    created_by: Alex Kim
+                    report_overdue: false
+                    can_resend: false
+                    can_cancel: true
+                    can_mark_not_created: false
+                    still_matching: false
+                    recall_closed: false
+                    creation_expired: false
+                    file_available: true
+                    seller_central_url: null
+                    total_units: 40
+                    lines:
+                    - id: 311
+                      product_id: 204
+                      product_sku: BLUE-MUG
+                      product_name: Blue Mug
+                      fnsku: X001ABCDEF
+                      seller_sku: BLUE-MUG-FBA
+                      sellable_quantity: 38
+                      unsellable_quantity: 2
+                      status: pending
+                      in_report: false
+                      cancelled_quantity: 0
+                      never_listed_quantity: 0
+                      error_message: null
+                      amazon_message: null
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: This request key was already used for a different removal.
+                    Start the removal again.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      lines.0:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Amazon can remove 38 sellable unit(s) of BLUE-MUG-FBA now,
+                    not 60.
+                  errors:
+                    lines.0:
+                    - Amazon can remove 38 sellable unit(s) of BLUE-MUG-FBA now, not
+                      60.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-removal-submissions
+    get:
+      tags:
+      - Amazon
+      summary: List Removal Orders Placed
+      description: 'List the FBA removal orders placed through SKU.io, newest first,
+        with every SKU and Amazon''s answer for it.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Statuses:** `queued`, `sending`, `processing`, `created`, `partly_created`
+        (Amazon refused some SKUs), `confirming` (Amazon''s answer was lost or unclear,
+        or its report lists only some of the SKUs so far), `failed`, `seller_central`
+        (finish it in Seller Central), `cancelled`.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        removal_order_id:
+                          type: string
+                        status:
+                          type: string
+                        status_label:
+                          type: string
+                        order_type:
+                          type: string
+                        country:
+                          type: string
+                        source:
+                          type: string
+                        integration_instance_id:
+                          type: integer
+                        integration_name:
+                          type: string
+                        ship_to_warehouse:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                        ship_to:
+                          type: object
+                          properties:
+                            name:
+                              type: string
+                            address1:
+                              type: string
+                            address2:
+                              type: string
+                              nullable: true
+                            address3:
+                              type: string
+                              nullable: true
+                            city:
+                              type: string
+                            state:
+                              type: string
+                            zip:
+                              type: string
+                            country:
+                              type: string
+                            phone:
+                              type: string
+                        shipping_notes:
+                          type: string
+                          nullable: true
+                        send_attempts:
+                          type: integer
+                        error_code:
+                          type: string
+                          nullable: true
+                        error_message:
+                          type: string
+                          nullable: true
+                        matched_removal_order_id:
+                          type: string
+                          nullable: true
+                        matched_removal_order_ids:
+                          type: array
+                        matches_key:
+                          type: string
+                          nullable: true
+                        matched_at:
+                          type: string
+                          nullable: true
+                        submitted_at:
+                          type: string
+                          nullable: true
+                        resolved_at:
+                          type: string
+                          nullable: true
+                        created_at:
+                          type: string
+                        created_by:
+                          type: string
+                        report_overdue:
+                          type: boolean
+                        can_resend:
+                          type: boolean
+                        can_cancel:
+                          type: boolean
+                        can_mark_not_created:
+                          type: boolean
+                        still_matching:
+                          type: boolean
+                        recall_closed:
+                          type: boolean
+                        creation_expired:
+                          type: boolean
+                        file_available:
+                          type: boolean
+                        seller_central_url:
+                          type: string
+                          nullable: true
+                        total_units:
+                          type: integer
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              product_id:
+                                type: integer
+                              product_sku:
+                                type: string
+                              product_name:
+                                type: string
+                              fnsku:
+                                type: string
+                              seller_sku:
+                                type: string
+                              sellable_quantity:
+                                type: integer
+                              unsellable_quantity:
+                                type: integer
+                              status:
+                                type: string
+                              in_report:
+                                type: boolean
+                              cancelled_quantity:
+                                type: integer
+                              never_listed_quantity:
+                                type: integer
+                              error_message:
+                                type: string
+                                nullable: true
+                              amazon_message:
+                                type: string
+                                nullable: true
+                  current_page:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  total:
+                    type: integer
+                  from:
+                    type: integer
+                  to:
+                    type: integer
+                  first_page_url:
+                    type: string
+                  last_page_url:
+                    type: string
+                  next_page_url:
+                    type: string
+                    nullable: true
+                  prev_page_url:
+                    type: string
+                    nullable: true
+                  path:
+                    type: string
+                  links:
+                    type: array
+                example:
+                  data:
+                  - id: 57
+                    removal_order_id: SK7QM4XWPA
+                    status: queued
+                    status_label: Queued
+                    order_type: return
+                    country: US
+                    source: removal_candidates
+                    integration_instance_id: 12
+                    integration_name: US Store
+                    ship_to_warehouse:
+                      id: 3
+                      name: Main warehouse
+                    ship_to:
+                      name: Main warehouse
+                      address1: 100 Example Way
+                      address2: null
+                      address3: null
+                      city: Reno
+                      state: NV
+                      zip: '89501'
+                      country: US
+                      phone: 775-555-0100
+                    shipping_notes: null
+                    send_attempts: 0
+                    error_code: null
+                    error_message: null
+                    matched_removal_order_id: null
+                    matched_removal_order_ids: []
+                    matches_key: null
+                    matched_at: null
+                    submitted_at: null
+                    resolved_at: null
+                    created_at: '2026-12-21T18:00:00+00:00'
+                    created_by: Alex Kim
+                    report_overdue: false
+                    can_resend: false
+                    can_cancel: true
+                    can_mark_not_created: false
+                    still_matching: false
+                    recall_closed: false
+                    creation_expired: false
+                    file_available: true
+                    seller_central_url: null
+                    total_units: 40
+                    lines:
+                    - id: 311
+                      product_id: 204
+                      product_sku: BLUE-MUG
+                      product_name: Blue Mug
+                      fnsku: X001ABCDEF
+                      seller_sku: BLUE-MUG-FBA
+                      sellable_quantity: 38
+                      unsellable_quantity: 2
+                      status: pending
+                      in_report: false
+                      cancelled_quantity: 0
+                      never_listed_quantity: 0
+                      error_message: null
+                      amazon_message: null
+                  current_page: 1
+                  last_page: 1
+                  per_page: 10
+                  total: 1
+                  from: 1
+                  to: 1
+                  first_page_url: https://example.sku.io/api/amazon/removal-submissions?page=1
+                  last_page_url: https://example.sku.io/api/amazon/removal-submissions?page=1
+                  next_page_url: null
+                  prev_page_url: null
+                  path: https://example.sku.io/api/amazon/removal-submissions
+                  links: []
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:read
+      operationId: get-api-amazon-removal-submissions
+  /api/amazon/removal-submissions/{submission}:
+    get:
+      tags:
+      - Amazon
+      summary: Get Removal Order Placed
+      description: 'Get one removal order placed through SKU.io. `error_message` on
+        a line is Amazon''s reason in plain words, and `amazon_message` its original
+        text. An accepted line can carry an `amazon_message` too, when Amazon remarked
+        on it. `cancelled_quantity` counts the units Amazon cancelled after it took
+        the order, and `never_listed_quantity` those its report never listed in 30
+        days: both can be removed again. `matched_removal_order_id` is set once Amazon''s
+        removal order report lists the order, and `in_report` on a line says whether
+        the report lists that SKU. `matched_removal_order_ids` lists every order its
+        SKUs are on: one you finish by hand can be split over several. `still_matching`
+        is true while Amazon lists more of the order than SKU.io has matched so far:
+        what is left to create isn''t known yet, so `seller_central_url` is null for
+        an order you create by hand. Reports can come with rows missing, so a line
+        with `in_report: false` is still held, not refused. `creation_expired` is
+        true for an order made by hand 30 days after Amazon first listed part of it,
+        or once 21 days passed and it listed none: don''t create it any more, cancel
+        it and start a new removal. `recall_closed` is true once the recall it was
+        made for is closed: it can only be cancelled until that is reopened. `send_attempts`
+        counts the times SKU.io sent it: pass it on to mark the order as not created.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: submission
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the removal order SKU.io placed
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      removal_order_id:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      order_type:
+                        type: string
+                      country:
+                        type: string
+                      source:
+                        type: string
+                      integration_instance_id:
+                        type: integer
+                      integration_name:
+                        type: string
+                      ship_to_warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      ship_to:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          address1:
+                            type: string
+                          address2:
+                            type: string
+                            nullable: true
+                          address3:
+                            type: string
+                            nullable: true
+                          city:
+                            type: string
+                          state:
+                            type: string
+                          zip:
+                            type: string
+                          country:
+                            type: string
+                          phone:
+                            type: string
+                      shipping_notes:
+                        type: string
+                        nullable: true
+                      send_attempts:
+                        type: integer
+                      error_code:
+                        type: string
+                        nullable: true
+                      error_message:
+                        type: string
+                        nullable: true
+                      matched_removal_order_id:
+                        type: string
+                        nullable: true
+                      matched_removal_order_ids:
+                        type: array
+                      matches_key:
+                        type: string
+                        nullable: true
+                      matched_at:
+                        type: string
+                        nullable: true
+                      submitted_at:
+                        type: string
+                      resolved_at:
+                        type: string
+                      created_at:
+                        type: string
+                      created_by:
+                        type: string
+                      report_overdue:
+                        type: boolean
+                      can_resend:
+                        type: boolean
+                      can_cancel:
+                        type: boolean
+                      can_mark_not_created:
+                        type: boolean
+                      still_matching:
+                        type: boolean
+                      recall_closed:
+                        type: boolean
+                      creation_expired:
+                        type: boolean
+                      file_available:
+                        type: boolean
+                      seller_central_url:
+                        type: string
+                        nullable: true
+                      total_units:
+                        type: integer
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            product_sku:
+                              type: string
+                            product_name:
+                              type: string
+                            fnsku:
+                              type: string
+                            seller_sku:
+                              type: string
+                            sellable_quantity:
+                              type: integer
+                            unsellable_quantity:
+                              type: integer
+                            status:
+                              type: string
+                            in_report:
+                              type: boolean
+                            cancelled_quantity:
+                              type: integer
+                            never_listed_quantity:
+                              type: integer
+                            error_message:
+                              type: string
+                              nullable: true
+                            amazon_message:
+                              type: string
+                              nullable: true
+                example:
+                  data:
+                    id: 57
+                    removal_order_id: SK7QM4XWPA
+                    status: partly_created
+                    status_label: Partly created
+                    order_type: return
+                    country: US
+                    source: removal_candidates
+                    integration_instance_id: 12
+                    integration_name: US Store
+                    ship_to_warehouse:
+                      id: 3
+                      name: Main warehouse
+                    ship_to:
+                      name: Main warehouse
+                      address1: 100 Example Way
+                      address2: null
+                      address3: null
+                      city: Reno
+                      state: NV
+                      zip: '89501'
+                      country: US
+                      phone: 775-555-0100
+                    shipping_notes: null
+                    send_attempts: 1
+                    error_code: null
+                    error_message: null
+                    matched_removal_order_id: null
+                    matched_removal_order_ids: []
+                    matches_key: null
+                    matched_at: null
+                    submitted_at: '2026-12-21T18:00:12+00:00'
+                    resolved_at: '2026-12-21T18:04:40+00:00'
+                    created_at: '2026-12-21T18:00:00+00:00'
+                    created_by: Alex Kim
+                    report_overdue: false
+                    can_resend: false
+                    can_cancel: false
+                    can_mark_not_created: false
+                    still_matching: false
+                    recall_closed: false
+                    creation_expired: false
+                    file_available: true
+                    seller_central_url: null
+                    total_units: 40
+                    lines:
+                    - id: 311
+                      product_id: 204
+                      product_sku: BLUE-MUG
+                      product_name: Blue Mug
+                      fnsku: X001ABCDEF
+                      seller_sku: BLUE-MUG-FBA
+                      sellable_quantity: 38
+                      unsellable_quantity: 2
+                      status: accepted
+                      in_report: false
+                      cancelled_quantity: 0
+                      never_listed_quantity: 0
+                      error_message: null
+                      amazon_message: null
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Not found.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:read
+      operationId: get-api-amazon-removal-submissions-submission
+  /api/amazon/removal-submissions/{submission}/file:
+    get:
+      tags:
+      - Amazon
+      summary: Download Removal Order File
+      description: 'Download the order as Amazon''s own bulk removal file (tab-separated
+        text), ready to upload in Seller Central. Available for an order with status
+        `seller_central` in the US, Canada, Mexico or Japan; anything else answers
+        `409`.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: submission
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the removal order SKU.io placed
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: text/plain; charset=UTF-8
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: "MerchantRemovalOrderID\tSK7QM4XWPA\nRemovalDisposition\t\
+                  Return\n"
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Amazon's removal file for GB asks for details SKU.io doesn't
+                    have. Create this removal in Seller Central.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:read
+      operationId: get-api-amazon-removal-submissions-submission-file
+  /api/amazon/removal-submissions/{submission}/resend:
+    post:
+      tags:
+      - Amazon
+      summary: Resend Removal Order
+      description: 'Send an order again under the same removal order ID: one Amazon
+        never confirmed receiving, or one it refused because the account is missing
+        the Amazon Fulfillment role. Amazon refuses an ID it already has, so this
+        can''t create two orders through SKU.io. For an order with status `seller_central`,
+        first make sure nobody created it in Seller Central by hand: that order has
+        another ID, so Amazon would create both. Allowed only while `can_resend` is
+        true.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content: {}
+      parameters:
+      - name: submission
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the removal order SKU.io placed
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      removal_order_id:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      order_type:
+                        type: string
+                      country:
+                        type: string
+                      source:
+                        type: string
+                      integration_instance_id:
+                        type: integer
+                      integration_name:
+                        type: string
+                      ship_to_warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      ship_to:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          address1:
+                            type: string
+                          address2:
+                            type: string
+                            nullable: true
+                          address3:
+                            type: string
+                            nullable: true
+                          city:
+                            type: string
+                          state:
+                            type: string
+                          zip:
+                            type: string
+                          country:
+                            type: string
+                          phone:
+                            type: string
+                      shipping_notes:
+                        type: string
+                        nullable: true
+                      send_attempts:
+                        type: integer
+                      error_code:
+                        type: string
+                        nullable: true
+                      error_message:
+                        type: string
+                        nullable: true
+                      matched_removal_order_id:
+                        type: string
+                        nullable: true
+                      matched_removal_order_ids:
+                        type: array
+                      matches_key:
+                        type: string
+                        nullable: true
+                      matched_at:
+                        type: string
+                        nullable: true
+                      submitted_at:
+                        type: string
+                        nullable: true
+                      resolved_at:
+                        type: string
+                        nullable: true
+                      created_at:
+                        type: string
+                      created_by:
+                        type: string
+                      report_overdue:
+                        type: boolean
+                      can_resend:
+                        type: boolean
+                      can_cancel:
+                        type: boolean
+                      can_mark_not_created:
+                        type: boolean
+                      still_matching:
+                        type: boolean
+                      recall_closed:
+                        type: boolean
+                      creation_expired:
+                        type: boolean
+                      file_available:
+                        type: boolean
+                      seller_central_url:
+                        type: string
+                        nullable: true
+                      total_units:
+                        type: integer
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            product_sku:
+                              type: string
+                            product_name:
+                              type: string
+                            fnsku:
+                              type: string
+                            seller_sku:
+                              type: string
+                            sellable_quantity:
+                              type: integer
+                            unsellable_quantity:
+                              type: integer
+                            status:
+                              type: string
+                            in_report:
+                              type: boolean
+                            cancelled_quantity:
+                              type: integer
+                            never_listed_quantity:
+                              type: integer
+                            error_message:
+                              type: string
+                              nullable: true
+                            amazon_message:
+                              type: string
+                              nullable: true
+                example:
+                  data:
+                    id: 57
+                    removal_order_id: SK7QM4XWPA
+                    status: queued
+                    status_label: Queued
+                    order_type: return
+                    country: US
+                    source: removal_candidates
+                    integration_instance_id: 12
+                    integration_name: US Store
+                    ship_to_warehouse:
+                      id: 3
+                      name: Main warehouse
+                    ship_to:
+                      name: Main warehouse
+                      address1: 100 Example Way
+                      address2: null
+                      address3: null
+                      city: Reno
+                      state: NV
+                      zip: '89501'
+                      country: US
+                      phone: 775-555-0100
+                    shipping_notes: null
+                    send_attempts: 0
+                    error_code: null
+                    error_message: null
+                    matched_removal_order_id: null
+                    matched_removal_order_ids: []
+                    matches_key: null
+                    matched_at: null
+                    submitted_at: null
+                    resolved_at: null
+                    created_at: '2026-12-21T18:00:00+00:00'
+                    created_by: Alex Kim
+                    report_overdue: false
+                    can_resend: false
+                    can_cancel: true
+                    can_mark_not_created: false
+                    still_matching: false
+                    recall_closed: false
+                    creation_expired: false
+                    file_available: true
+                    seller_central_url: null
+                    total_units: 40
+                    lines:
+                    - id: 311
+                      product_id: 204
+                      product_sku: BLUE-MUG
+                      product_name: Blue Mug
+                      fnsku: X001ABCDEF
+                      seller_sku: BLUE-MUG-FBA
+                      sellable_quantity: 38
+                      unsellable_quantity: 2
+                      status: pending
+                      in_report: false
+                      cancelled_quantity: 0
+                      never_listed_quantity: 0
+                      error_message: null
+                      amazon_message: null
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: This removal order can't be sent again.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-removal-submissions-submission-resend
+  /api/amazon/removal-submissions/{submission}/cancel:
+    post:
+      tags:
+      - Amazon
+      summary: Cancel Removal Order
+      description: 'Cancel an order that was not sent to Amazon yet, and free its
+        units. For an order with status `seller_central`, first make sure nobody created
+        it in Seller Central by hand. One finished in part in Seller Central keeps
+        the SKUs Amazon reported, and becomes `partly_created`. Allowed only while
+        `can_cancel` is true.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body**
+
+        - `status` (required): the order''s `status` as you read it. When it changed
+        since, the answer is `409`: an order that moved to Seller Central may be created
+        there by now.
+
+        - `matches_key`: the order''s `matches_key` as you read it before checking,
+        `null` while no SKU of it is on an imported order. When Amazon''s report listed
+        more of it since, the answer is `409`: read the order again and check the
+        orders it names.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                matches_key:
+                  type: string
+                  nullable: true
+              example:
+                status: queued
+                matches_key: null
+      parameters:
+      - name: submission
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the removal order SKU.io placed
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      removal_order_id:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      order_type:
+                        type: string
+                      country:
+                        type: string
+                      source:
+                        type: string
+                      integration_instance_id:
+                        type: integer
+                      integration_name:
+                        type: string
+                      ship_to_warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      ship_to:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          address1:
+                            type: string
+                          address2:
+                            type: string
+                            nullable: true
+                          address3:
+                            type: string
+                            nullable: true
+                          city:
+                            type: string
+                          state:
+                            type: string
+                          zip:
+                            type: string
+                          country:
+                            type: string
+                          phone:
+                            type: string
+                      shipping_notes:
+                        type: string
+                        nullable: true
+                      send_attempts:
+                        type: integer
+                      error_code:
+                        type: string
+                        nullable: true
+                      error_message:
+                        type: string
+                        nullable: true
+                      matched_removal_order_id:
+                        type: string
+                        nullable: true
+                      matched_removal_order_ids:
+                        type: array
+                      matches_key:
+                        type: string
+                        nullable: true
+                      matched_at:
+                        type: string
+                        nullable: true
+                      submitted_at:
+                        type: string
+                        nullable: true
+                      resolved_at:
+                        type: string
+                        nullable: true
+                      created_at:
+                        type: string
+                      created_by:
+                        type: string
+                      report_overdue:
+                        type: boolean
+                      can_resend:
+                        type: boolean
+                      can_cancel:
+                        type: boolean
+                      can_mark_not_created:
+                        type: boolean
+                      still_matching:
+                        type: boolean
+                      recall_closed:
+                        type: boolean
+                      creation_expired:
+                        type: boolean
+                      file_available:
+                        type: boolean
+                      seller_central_url:
+                        type: string
+                        nullable: true
+                      total_units:
+                        type: integer
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            product_sku:
+                              type: string
+                            product_name:
+                              type: string
+                            fnsku:
+                              type: string
+                            seller_sku:
+                              type: string
+                            sellable_quantity:
+                              type: integer
+                            unsellable_quantity:
+                              type: integer
+                            status:
+                              type: string
+                            in_report:
+                              type: boolean
+                            cancelled_quantity:
+                              type: integer
+                            never_listed_quantity:
+                              type: integer
+                            error_message:
+                              type: string
+                              nullable: true
+                            amazon_message:
+                              type: string
+                              nullable: true
+                example:
+                  data:
+                    id: 57
+                    removal_order_id: SK7QM4XWPA
+                    status: cancelled
+                    status_label: Cancelled
+                    order_type: return
+                    country: US
+                    source: removal_candidates
+                    integration_instance_id: 12
+                    integration_name: US Store
+                    ship_to_warehouse:
+                      id: 3
+                      name: Main warehouse
+                    ship_to:
+                      name: Main warehouse
+                      address1: 100 Example Way
+                      address2: null
+                      address3: null
+                      city: Reno
+                      state: NV
+                      zip: '89501'
+                      country: US
+                      phone: 775-555-0100
+                    shipping_notes: null
+                    send_attempts: 1
+                    error_code: null
+                    error_message: null
+                    matched_removal_order_id: null
+                    matched_removal_order_ids: []
+                    matches_key: null
+                    matched_at: null
+                    submitted_at: null
+                    resolved_at: null
+                    created_at: '2026-12-21T18:00:00+00:00'
+                    created_by: Alex Kim
+                    report_overdue: false
+                    can_resend: false
+                    can_cancel: false
+                    can_mark_not_created: false
+                    still_matching: false
+                    recall_closed: false
+                    creation_expired: false
+                    file_available: true
+                    seller_central_url: null
+                    total_units: 40
+                    lines:
+                    - id: 311
+                      product_id: 204
+                      product_sku: BLUE-MUG
+                      product_name: Blue Mug
+                      fnsku: X001ABCDEF
+                      seller_sku: BLUE-MUG-FBA
+                      sellable_quantity: 38
+                      unsellable_quantity: 2
+                      status: pending
+                      in_report: false
+                      cancelled_quantity: 0
+                      never_listed_quantity: 0
+                      error_message: null
+                      amazon_message: null
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: This removal order was already sent to Amazon, so it can't
+                    be cancelled here. Cancel it in Seller Central.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-removal-submissions-submission-cancel
+  /api/amazon/removal-submissions/{submission}/mark-not-created:
+    post:
+      tags:
+      - Amazon
+      summary: Mark Removal Order Not Created
+      description: 'Close an order after checking in Seller Central that it does not
+        exist there, and free its units: an unclear one, or one Amazon''s report still
+        doesn''t list, in full or in part, after 3 days (`report_overdue`). Only the
+        SKUs the report doesn''t list are freed; an order with others on it becomes
+        `partly_created`. Check first: if Amazon did create it, the same units could
+        be ordered twice. Allowed only while `can_mark_not_created` is true.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body**
+
+        - `send_attempts` (required): the order''s `send_attempts` as you read it
+        before checking. When it was sent again since, the answer is `409`: check
+        Seller Central again.
+
+        - `matches_key`: the order''s `matches_key` as you read it before checking,
+        `null` while no SKU of it is on an imported order. When Amazon''s report listed
+        more of it since, the answer is `409`: read the order again and check the
+        orders it names.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                send_attempts:
+                  type: integer
+                matches_key:
+                  type: string
+                  nullable: true
+              example:
+                send_attempts: 1
+                matches_key: null
+      parameters:
+      - name: submission
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the removal order SKU.io placed
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      removal_order_id:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      order_type:
+                        type: string
+                      country:
+                        type: string
+                      source:
+                        type: string
+                      integration_instance_id:
+                        type: integer
+                      integration_name:
+                        type: string
+                      ship_to_warehouse:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      ship_to:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          address1:
+                            type: string
+                          address2:
+                            type: string
+                            nullable: true
+                          address3:
+                            type: string
+                            nullable: true
+                          city:
+                            type: string
+                          state:
+                            type: string
+                          zip:
+                            type: string
+                          country:
+                            type: string
+                          phone:
+                            type: string
+                      shipping_notes:
+                        type: string
+                        nullable: true
+                      send_attempts:
+                        type: integer
+                      error_code:
+                        type: string
+                        nullable: true
+                      error_message:
+                        type: string
+                        nullable: true
+                      matched_removal_order_id:
+                        type: string
+                        nullable: true
+                      matched_removal_order_ids:
+                        type: array
+                      matches_key:
+                        type: string
+                        nullable: true
+                      matched_at:
+                        type: string
+                        nullable: true
+                      submitted_at:
+                        type: string
+                        nullable: true
+                      resolved_at:
+                        type: string
+                        nullable: true
+                      created_at:
+                        type: string
+                      created_by:
+                        type: string
+                      report_overdue:
+                        type: boolean
+                      can_resend:
+                        type: boolean
+                      can_cancel:
+                        type: boolean
+                      can_mark_not_created:
+                        type: boolean
+                      still_matching:
+                        type: boolean
+                      recall_closed:
+                        type: boolean
+                      creation_expired:
+                        type: boolean
+                      file_available:
+                        type: boolean
+                      seller_central_url:
+                        type: string
+                        nullable: true
+                      total_units:
+                        type: integer
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            product_sku:
+                              type: string
+                            product_name:
+                              type: string
+                            fnsku:
+                              type: string
+                            seller_sku:
+                              type: string
+                            sellable_quantity:
+                              type: integer
+                            unsellable_quantity:
+                              type: integer
+                            status:
+                              type: string
+                            in_report:
+                              type: boolean
+                            cancelled_quantity:
+                              type: integer
+                            never_listed_quantity:
+                              type: integer
+                            error_message:
+                              type: string
+                              nullable: true
+                            amazon_message:
+                              type: string
+                              nullable: true
+                example:
+                  data:
+                    id: 57
+                    removal_order_id: SK7QM4XWPA
+                    status: cancelled
+                    status_label: Cancelled
+                    order_type: return
+                    country: US
+                    source: removal_candidates
+                    integration_instance_id: 12
+                    integration_name: US Store
+                    ship_to_warehouse:
+                      id: 3
+                      name: Main warehouse
+                    ship_to:
+                      name: Main warehouse
+                      address1: 100 Example Way
+                      address2: null
+                      address3: null
+                      city: Reno
+                      state: NV
+                      zip: '89501'
+                      country: US
+                      phone: 775-555-0100
+                    shipping_notes: null
+                    send_attempts: 1
+                    error_code: null
+                    error_message: null
+                    matched_removal_order_id: null
+                    matched_removal_order_ids: []
+                    matches_key: null
+                    matched_at: null
+                    submitted_at: null
+                    resolved_at: null
+                    created_at: '2026-12-21T18:00:00+00:00'
+                    created_by: Alex Kim
+                    report_overdue: false
+                    can_resend: false
+                    can_cancel: false
+                    can_mark_not_created: false
+                    still_matching: false
+                    recall_closed: false
+                    creation_expired: false
+                    file_available: true
+                    seller_central_url: null
+                    total_units: 40
+                    lines:
+                    - id: 311
+                      product_id: 204
+                      product_sku: BLUE-MUG
+                      product_name: Blue Mug
+                      fnsku: X001ABCDEF
+                      seller_sku: BLUE-MUG-FBA
+                      sellable_quantity: 38
+                      unsellable_quantity: 2
+                      status: pending
+                      in_report: false
+                      cancelled_quantity: 0
+                      never_listed_quantity: 0
+                      error_message: null
+                      amazon_message: null
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Amazon has answered for this removal order, so it can't
+                    be marked as not created.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-removal-submissions-submission-mark-not-created
   /api/amazon/unified/removal-shipments:
     get:
       tags:
@@ -1424410,10 +1426635,11 @@ paths:
         and `possible_only`. For Amazon FBA, `removal` names the listing a removal
         in Seller Central takes (`integration_instance_id`, `fnsku`, `seller_sku`,
         `removable_quantity` = that FNSKU''s units, the most one removal can ask for,
-        and `pending` when a removal was already started); Amazon removes by FNSKU,
-        not by lot. For AWD, Walmart WFS, TikTok FBT and other networks `removal`
-        is null and `steps` says what to do in that network''s seller tools. Quarantine
-        applies only to the stock layers, never to units at a network.
+        `country` = the location''s, to send with the removal, and `pending` when
+        a removal was already started); Amazon removes by FNSKU, not by lot. For AWD,
+        Walmart WFS, TikTok FBT and other networks `removal` is null and `steps` says
+        what to do in that network''s seller tools. Quarantine applies only to the
+        stock layers, never to units at a network.
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -1424497,6 +1426723,8 @@ paths:
                                     type: string
                                   removable_quantity:
                                     type: integer
+                                  country:
+                                    type: string
                                   pending:
                                     type: boolean
                               steps:
@@ -1424550,6 +1426778,7 @@ paths:
                         fnsku: X00LOT0001
                         seller_sku: EN-VITD3-60-FBA
                         removable_quantity: 112
+                        country: US
                         pending: false
                       steps: null
                     - network_lot_id: 417
