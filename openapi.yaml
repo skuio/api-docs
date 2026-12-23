@@ -47996,8 +47996,10 @@ paths:
         modal). Honours the same filters as the index plus `format` (xlsx/csv) and
         `columns` (visible-column subset). Scope is expressed by the filters sent:
         ''all'' sends only the base scope, ''filtered'' sends the active filters,
-        ''selected'' adds filter[ids]. Returns a binary file download (Content-Disposition),
-        not JSON. Requires a Bearer token.
+        ''selected'' adds filter[ids]. The Status column reads `reversed` or `superseded`
+        for an entry that has left the live books, otherwise its sync status. Returns
+        a binary file download (Content-Disposition), not JSON. Requires a Bearer
+        token.
 
 
         :::info[Required scope: `accounting:read`]
@@ -578945,6 +578947,12 @@ paths:
         Both are null until the event is linked to the FIFO subledger.
 
 
+        `re_anchor_hold` is set on a DEPARTED row Amazon added after a re-anchor had
+        already written its shipment down: status held (not deducted, waiting for
+        a decision), kept (never deducts) or released (deducted), with the re-anchor''s
+        reference. Null otherwise.
+
+
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `cogs`, `extended_cogs`. Sorting, filtering or choosing columns by
@@ -579068,6 +579076,9 @@ paths:
                           type: string
                         updated_at:
                           type: string
+                        re_anchor_hold:
+                          type: string
+                          nullable: true
                   current_page:
                     type: integer
                   last_page:
@@ -579129,6 +579140,7 @@ paths:
                     warehouse_transfer_line: null
                     created_at: '2024-05-02T08:00:00+00:00'
                     updated_at: '2024-05-02T08:00:00+00:00'
+                    re_anchor_hold: null
                   current_page: 1
                   last_page: 8
                   per_page: 15
@@ -581567,6 +581579,16 @@ paths:
         which is what a reversal restores.
 
 
+        `absorbed_shipments` lists the AWD-to-FBA shipments a run''s write-down absorbed:
+        shipments Amazon''s FBA inbound feed shows leaving AWD on or before the counted
+        moment that had no departure on the AWD ledger when the run was applied. `absorbed_units`
+        is the part of the write-down each shipment explains; `shipment_units` is
+        the shipment''s total for that FNSKU. A departure Amazon adds to the ledger
+        later for one of these shipments is held instead of deducted (see List Held
+        AWD Departures). `held_departures_count` is how many such departures are waiting
+        for a decision.
+
+
         Pass `warehouse_id` to list a single AWD warehouse.
 
 
@@ -581656,6 +581678,29 @@ paths:
                           type: string
                         updated_at:
                           type: string
+                        absorbed_shipments:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              amazon_awd_re_anchor_run_id:
+                                type: integer
+                              product_id:
+                                type: integer
+                              fnsku:
+                                type: string
+                              shipment_reference:
+                                type: string
+                              shipped_at:
+                                type: string
+                              shipment_units:
+                                type: integer
+                              absorbed_units:
+                                type: integer
+                        held_departures_count:
+                          type: integer
                 example:
                   data:
                   - id: 7
@@ -581681,6 +581726,16 @@ paths:
                       cost_breakdown: '{"Base Product": 1995.84}'
                     created_at: '2026-09-02T19:41:08.000000Z'
                     updated_at: '2026-09-02T19:41:08.000000Z'
+                    absorbed_shipments:
+                    - id: 3
+                      amazon_awd_re_anchor_run_id: 7
+                      product_id: 104
+                      fnsku: X002JGRBLK
+                      shipment_reference: FBA19QKNG42D
+                      shipped_at: '2026-08-28T14:02:11.000000Z'
+                      shipment_units: 60
+                      absorbed_units: 60
+                    held_departures_count: 1
         '429': *id001
         '401': *id002
         '403': *id005
@@ -581698,6 +581753,11 @@ paths:
         The repair is the part no adjustment carries — it changed an existing stock
         record in place — so removing the adjustments alone would leave it standing
         as a second, silent correction. Both are undone together or neither is.
+
+
+        Departures Amazon added to the ledger later for shipments this run had absorbed
+        are no longer covered once it is reversed, so any still held are released
+        and deducted as part of the reversal.
 
 
         Refused with HTTP 422 (and a `message` saying why; nothing is changed) when:
@@ -581837,6 +581897,527 @@ paths:
         '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-amazon-unified-awd-re-anchor-runs-run-reverse
+  /api/amazon/unified/awd/re-anchor/holds:
+    get:
+      tags:
+      - Amazon
+      summary: List Held AWD Departures
+      description: 'AWD departures Amazon added to the ledger after a re-anchor had
+        already written their units down.
+
+
+        When Amazon ships stock from AWD to FBA without recording the departure on
+        the AWD ledger, a re-anchor writes those units down. If Amazon later backfills
+        the DEPARTED row, importing it would take the same units a second time, so
+        the row is imported but held: it does not reduce stock until it is resolved
+        with Keep or Deduct.
+
+
+        A row is held when it is a DEPARTED row whose Reference ID matches the shipment
+        confirmation id (or shipment id) of a shipment an applied re-anchor absorbed,
+        for the same FNSKU. Re-importing the same file does not create a second hold.
+
+
+        Held rows come first, then newest first. Paginated: page, per_page (default
+        10).
+
+
+        Authentication: requires a Bearer token.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        integration_instance_id:
+                          type: integer
+                        status:
+                          type: string
+                        held_at:
+                          type: string
+                        resolved_at:
+                          type: string
+                          nullable: true
+                        resolved_by_user_id:
+                          type: string
+                          nullable: true
+                        ledger:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            date:
+                              type: string
+                            fnsku:
+                              type: string
+                            msku:
+                              type: string
+                            reference_id:
+                              type: string
+                            quantity:
+                              type: integer
+                            fulfillment_center:
+                              type: string
+                            is_reconciled:
+                              type: boolean
+                        absorbed_shipment:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            shipment_reference:
+                              type: string
+                            amazon_new_fba_inbound_shipment_id:
+                              type: integer
+                            shipped_at:
+                              type: string
+                            shipment_units:
+                              type: integer
+                            absorbed_units:
+                              type: integer
+                            product:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                name:
+                                  type: string
+                        run:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            reference:
+                              type: string
+                            status:
+                              type: string
+                            snapshot_at:
+                              type: string
+                  current_page:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  total:
+                    type: integer
+                  from:
+                    type: integer
+                  to:
+                    type: integer
+                example:
+                  data:
+                  - id: 12
+                    integration_instance_id: 2
+                    status: held
+                    held_at: '2026-12-01T09:14:03.000000Z'
+                    resolved_at: null
+                    resolved_by_user_id: null
+                    ledger:
+                      id: 88231
+                      date: '2026-08-28T14:02:11.000000Z'
+                      fnsku: X002JGRBLK
+                      msku: JGR-JAPANESE_BLK
+                      reference_id: FBA19QKNG42D
+                      quantity: -60
+                      fulfillment_center: IUSF
+                      is_reconciled: false
+                    absorbed_shipment:
+                      id: 3
+                      shipment_reference: FBA19QKNG42D
+                      amazon_new_fba_inbound_shipment_id: 5521
+                      shipped_at: '2026-08-28T14:02:11.000000Z'
+                      shipment_units: 60
+                      absorbed_units: 60
+                      product:
+                        id: 104
+                        sku: JGR-JAPANESE_BLK
+                        name: Japanese Grater, Black
+                    run:
+                      id: 7
+                      reference: SKUIO-REANCHOR-2026-09-02-152032
+                      status: applied
+                      snapshot_at: '2026-09-02T15:20:32.000000Z'
+                  current_page: 1
+                  last_page: 1
+                  per_page: 10
+                  total: 1
+                  from: 1
+                  to: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: integrations:read
+      operationId: get-api-amazon-unified-awd-re-anchor-holds
+  /api/amazon/unified/awd/re-anchor/holds/{hold}/keep:
+    post:
+      tags:
+      - Amazon
+      summary: Keep AWD Re-anchor Write-down
+      description: 'Confirm the re-anchor already wrote this departure''s units down.
+        The DEPARTED row stays on the ledger as a record and never deducts. Stock
+        does not change.
+
+
+        Refused with 422 when the departure has already been resolved.
+
+
+        Authentication: requires a Bearer token with integrations update permission.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content: {}
+      parameters:
+      - name: hold
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Id of the held departure
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      status:
+                        type: string
+                      held_at:
+                        type: string
+                      resolved_at:
+                        type: string
+                      resolved_by_user_id:
+                        type: integer
+                      ledger:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          date:
+                            type: string
+                          fnsku:
+                            type: string
+                          msku:
+                            type: string
+                          reference_id:
+                            type: string
+                          quantity:
+                            type: integer
+                          fulfillment_center:
+                            type: string
+                          is_reconciled:
+                            type: boolean
+                      absorbed_shipment:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          shipment_reference:
+                            type: string
+                          amazon_new_fba_inbound_shipment_id:
+                            type: integer
+                          shipped_at:
+                            type: string
+                          shipment_units:
+                            type: integer
+                          absorbed_units:
+                            type: integer
+                          product:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              sku:
+                                type: string
+                              name:
+                                type: string
+                      run:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          reference:
+                            type: string
+                          status:
+                            type: string
+                          snapshot_at:
+                            type: string
+                example:
+                  data:
+                    id: 12
+                    integration_instance_id: 2
+                    status: kept
+                    held_at: '2026-12-01T09:14:03.000000Z'
+                    resolved_at: '2026-12-01T10:02:44.000000Z'
+                    resolved_by_user_id: 1
+                    ledger:
+                      id: 88231
+                      date: '2026-08-28T14:02:11.000000Z'
+                      fnsku: X002JGRBLK
+                      msku: JGR-JAPANESE_BLK
+                      reference_id: FBA19QKNG42D
+                      quantity: -60
+                      fulfillment_center: IUSF
+                      is_reconciled: false
+                    absorbed_shipment:
+                      id: 3
+                      shipment_reference: FBA19QKNG42D
+                      amazon_new_fba_inbound_shipment_id: 5521
+                      shipped_at: '2026-08-28T14:02:11.000000Z'
+                      shipment_units: 60
+                      absorbed_units: 60
+                      product:
+                        id: 104
+                        sku: JGR-JAPANESE_BLK
+                        name: Japanese Grater, Black
+                    run:
+                      id: 7
+                      reference: SKUIO-REANCHOR-2026-09-02-152032
+                      status: applied
+                      snapshot_at: '2026-09-02T15:20:32.000000Z'
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: array
+                example:
+                  message: This departure was already resolved (kept).
+                  data: []
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-unified-awd-re-anchor-holds-hold-keep
+  /api/amazon/unified/awd/re-anchor/holds/{hold}/release:
+    post:
+      tags:
+      - Amazon
+      summary: Deduct Held AWD Departure
+      description: 'Let the held DEPARTED row deduct from AWD stock now, for when
+        the re-anchor did not in fact absorb this shipment. The row is reconciled
+        immediately and consumes stock like any other departure.
+
+
+        Refused with 422 when the departure has already been resolved.
+
+
+        Authentication: requires a Bearer token with integrations update permission.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content: {}
+      parameters:
+      - name: hold
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Id of the held departure
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      status:
+                        type: string
+                      held_at:
+                        type: string
+                      resolved_at:
+                        type: string
+                      resolved_by_user_id:
+                        type: integer
+                      ledger:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          date:
+                            type: string
+                          fnsku:
+                            type: string
+                          msku:
+                            type: string
+                          reference_id:
+                            type: string
+                          quantity:
+                            type: integer
+                          fulfillment_center:
+                            type: string
+                          is_reconciled:
+                            type: boolean
+                      absorbed_shipment:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          shipment_reference:
+                            type: string
+                          amazon_new_fba_inbound_shipment_id:
+                            type: integer
+                          shipped_at:
+                            type: string
+                          shipment_units:
+                            type: integer
+                          absorbed_units:
+                            type: integer
+                          product:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              sku:
+                                type: string
+                              name:
+                                type: string
+                      run:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          reference:
+                            type: string
+                          status:
+                            type: string
+                          snapshot_at:
+                            type: string
+                example:
+                  data:
+                    id: 12
+                    integration_instance_id: 2
+                    status: released
+                    held_at: '2026-12-01T09:14:03.000000Z'
+                    resolved_at: '2026-12-01T10:02:44.000000Z'
+                    resolved_by_user_id: 1
+                    ledger:
+                      id: 88231
+                      date: '2026-08-28T14:02:11.000000Z'
+                      fnsku: X002JGRBLK
+                      msku: JGR-JAPANESE_BLK
+                      reference_id: FBA19QKNG42D
+                      quantity: -60
+                      fulfillment_center: IUSF
+                      is_reconciled: true
+                    absorbed_shipment:
+                      id: 3
+                      shipment_reference: FBA19QKNG42D
+                      amazon_new_fba_inbound_shipment_id: 5521
+                      shipped_at: '2026-08-28T14:02:11.000000Z'
+                      shipment_units: 60
+                      absorbed_units: 60
+                      product:
+                        id: 104
+                        sku: JGR-JAPANESE_BLK
+                        name: Japanese Grater, Black
+                    run:
+                      id: 7
+                      reference: SKUIO-REANCHOR-2026-09-02-152032
+                      status: applied
+                      snapshot_at: '2026-09-02T15:20:32.000000Z'
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: array
+                example:
+                  message: This departure was already resolved (kept).
+                  data: []
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:write
+      operationId: post-api-amazon-unified-awd-re-anchor-holds-hold-release
   /api/amazon/{integrationInstance}/awd/ledgers/import-runs:
     get:
       tags:
@@ -939583,7 +940164,7 @@ paths:
                     currency_local: USD
                     tracking_number: 1Z999AA10123456784
                     tracking_status: UNKNOWN
-                    tracking_status_label: Unknown
+                    tracking_status_label: No tracking yet
                     tracking_substatus: null
                     tracking_url_provider: https://www.ups.com/track?tracknum=1Z999AA10123456784
                     eta: '2026-10-04T23:59:00.000000Z'
@@ -940943,9 +941524,10 @@ paths:
       tags:
       - Shippo
       summary: List Warehouse Mappings
-      description: 'Returns every active (non-archived) SKU.io warehouse, sorted by
-        name, with its address and its Shippo sender-address mapping (mapping is null
-        when unmapped). Row id equals the warehouse id.
+      description: 'Returns every active (non-archived) SKU.io warehouse except supplier
+        warehouses (they hold the supplier''s stock and never ship labels), sorted
+        by name, with its address and its Shippo sender-address mapping (mapping is
+        null when unmapped). Row id equals the warehouse id.
 
 
         :::info[Required scope: `integrations:read`]
@@ -943262,7 +943844,7 @@ paths:
                         currency_local: USD
                         tracking_number: 1Z999AA10123456784
                         tracking_status: UNKNOWN
-                        tracking_status_label: Unknown
+                        tracking_status_label: No tracking yet
                         tracking_substatus: null
                         tracking_url_provider: https://www.ups.com/track?tracknum=1Z999AA10123456784
                         eta: '2026-10-04T23:59:00.000000Z'
@@ -944098,7 +944680,7 @@ paths:
                     currency_local: USD
                     tracking_number: 1Z999AA10123456784
                     tracking_status: UNKNOWN
-                    tracking_status_label: Unknown
+                    tracking_status_label: No tracking yet
                     tracking_substatus: null
                     tracking_url_provider: https://www.ups.com/track?tracknum=1Z999AA10123456784
                     eta: '2026-10-04T23:59:00.000000Z'
@@ -944630,7 +945212,7 @@ paths:
                     currency_local: USD
                     tracking_number: 1Z999AA10123456784
                     tracking_status: UNKNOWN
-                    tracking_status_label: Unknown
+                    tracking_status_label: No tracking yet
                     tracking_substatus: null
                     tracking_url_provider: https://www.ups.com/track?tracknum=1Z999AA10123456784
                     eta: '2026-10-04T23:59:00.000000Z'
@@ -1009954,9 +1010536,10 @@ paths:
         recorded, or a payment of exactly one sales channel order), `recovered` (a
         pay-link payment whose notification was missed; the import recorded the payment),
         `unmatched` (a completed payment that names no SKU.io pay link and no single
-        sales channel order, or a refund SKU.io has not recorded), `pending` (e.g.
-        an eCheck still clearing), `denied`, `disputed` (chargeback), `not_applicable`
-        (transfers, holds, currency conversions).
+        sales channel order, or a refund SKU.io has not recorded), `before_start_date`
+        (a refund made before the account''s inventory start date that SKU.io does
+        not record), `pending` (e.g. an eCheck still clearing), `denied`, `disputed`
+        (chargeback), `not_applicable` (transfers, holds, currency conversions).
 
 
         **type values:** payment, refund, chargeback, transfer, fee, hold, currency_conversion,
@@ -1227967,7 +1228550,11 @@ paths:
         `source_id`, `source_route` (Vue route of the source''s detail page, or null),
         `manufacturing_order_id`, `demand_date`, `sales_order` (null for manufacturing
         demand), `sku`, `supplier`, `coverage` (the covering purchase order line,
-        or null), `scheduled_at`, `created_at`.'
+        or null), `scheduled_at`, `created_at`.
+
+
+        `sales_order.item_added_at` is when the item was added to its sales order:
+        the date the `line_added_date` backorder priority method queues by.'
       parameters:
       - name: productId
         in: path
@@ -1228038,6 +1228625,8 @@ paths:
                               type: string
                             order_date:
                               type: string
+                            item_added_at:
+                              type: string
                         sku:
                           type: object
                           properties:
@@ -1228085,6 +1228674,7 @@ paths:
                       id: 419735
                       number: '#FSAU-18452'
                       order_date: '2026-10-12'
+                      item_added_at: '2026-11-14T08:07:35.000000Z'
                     sku:
                       id: 158
                       sku: SS-CT05-800BR
@@ -1228116,6 +1228706,7 @@ paths:
                       id: 418601
                       number: '#FSUS-1019'
                       order_date: '2026-10-12'
+                      item_added_at: '2026-11-14T08:07:35.000000Z'
                     sku:
                       id: 158
                       sku: SS-CT05-800BR
@@ -1228147,6 +1228738,7 @@ paths:
                       id: 419680
                       number: '#FSAU-18409'
                       order_date: '2026-10-12'
+                      item_added_at: '2026-11-14T08:07:35.000000Z'
                     sku:
                       id: 158
                       sku: SS-CT05-800BR
@@ -1228880,29 +1229472,23 @@ paths:
       tags:
       - Adjustments & Transfers
       summary: Reset Priorities
-      description: 'Dispatches a background job to reset allocation priorities using
-        the specified method.
-
-
-        :::info[Required scope: `orders:write`]
-
-        Grant this scope to your token under [Settings → Developer → Personal Access
-        Tokens](https://app.sku.io/settings/api).
-
-        :::
-
-
-        **Body**:
-
-        - `method` (required) — Priority reset method: `fifo` | `lifo` | custom
-
-        - `overwrite_tight_coverages` (boolean) — Whether to reassign tight coverage
-        allocations
-
-        - `resync_coverages` (boolean) — Whether to resync coverages after reset
-
-
-        Returns a `tracked_job_log_id`.'
+      description: "Dispatches a background job that re-sorts every active backorder\
+        \ queue (planned and awaiting-receipt allocations) by the chosen method and\
+        \ renumbers each product's queue from 1. It also clears every manual placement,\
+        \ so all backorders return to the method's order.\n\n:::info[Required scope:\
+        \ `orders:write`]\nGrant this scope to your token under [Settings → Developer\
+        \ → Personal Access Tokens](https://app.sku.io/settings/api).\n:::\n\n**Body**:\n\
+        - `method` (string, required) — one of:\n  - `sales_order_date` — oldest sales\
+        \ order first (manufacturing demand by scheduled start).\n  - `line_added_date`\
+        \ — by when each item was added to its sales order, so an item added to an\
+        \ order later (for example an exchange) queues behind customers who ordered\
+        \ it earlier. Manufacturing demand keeps its scheduled start.\n  - `id` —\
+        \ the order in which the backorders were created.\n- `overwrite_tight_coverages`\
+        \ (boolean, optional, default `false`) — also re-sort backorders linked to\
+        \ a purchase order by hand, and drop that link so coverage can be reassigned.\n\
+        - `resync_coverages` (boolean, optional, default `true`) — recalculate purchase\
+        \ order coverage after the reset.\n\nReturns a `tracked_job_log_id` to follow\
+        \ the job's progress.\n\nAuthentication: Requires Bearer token."
       requestBody:
         content:
           application/json:
@@ -1228916,7 +1229502,7 @@ paths:
                 resync_coverages:
                   type: boolean
               example:
-                method: fifo
+                method: line_added_date
                 overwrite_tight_coverages: false
                 resync_coverages: true
       parameters: []
@@ -1228943,7 +1229529,7 @@ paths:
                 example:
                   data:
                     tracked_job_log_id: 4823
-                  message: Reset priorities job started.
+                  message: Priority reset job has been queued
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1359284,51 +1359870,30 @@ paths:
       tags:
       - Landed Cost Breakdown
       summary: Get Generated Report Result
-      description: 'Fetch the generated landed cost breakdown payload for a completed
-        generation job. Call this once the tracked job (from the generate endpoint)
-        reaches `completed`.
-
-
-        :::info[Required scope: `reports:read`]
-
-        Grant this scope to your token under [Settings → Developer → Personal Access
-        Tokens](https://app.sku.io/settings/api).
-
-        :::
-
-
-        **Response structure:**
-
-        - `group_by` — the grouping dimensions used.
-
-        - `date_range` — `{ from, to }` for the report.
-
-        - `categories` — the cost categories present in the report (`id`, `name`,
-        `is_system`).
-
-        - `groups` — hierarchical breakdown by the grouping dimensions, each with
-        `totals` and nested `children`.
-
-        - `grand_totals` — aggregate totals across all groups.
-
-
-        **Status codes:**
-
-        - `200` — payload returned.
-
-        - `403` — the authenticated user did not generate this report.
-
-        - `404` — the report is not ready yet (job still running) or the cached payload
-        has expired (~1 hour TTL). Regenerate.
-
-
-        **Authentication:** Requires a bearer token. Scoped to the user who generated
-        the report.
-
-
-        **Costs and margins:** Only users whose role has the **See costs and margins**
-        permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+      description: "Fetch the generated landed cost breakdown payload for a completed\
+        \ generation job. Call this once the tracked job (from the generate endpoint)\
+        \ reaches `completed`.\n\n:::info[Required scope: `reports:read`]\nGrant this\
+        \ scope to your token under [Settings → Developer → Personal Access Tokens](https://app.sku.io/settings/api).\n\
+        :::\n\n**Response structure:**\n- `group_by` — the grouping dimensions used.\n\
+        - `date_range` — `{ from, to }` for the report.\n- `categories` — the cost\
+        \ categories present in the report (`id`, `name`, `is_system`).\n- `groups`\
+        \ — hierarchical breakdown by the grouping dimensions, each with `totals`\
+        \ and nested `children`. Each group also carries:\n  - `key` — the group's\
+        \ name (a NULL dimension is `Unassigned`).\n  - `label` — a shorter display\
+        \ name when there is one (an Amazon FBA warehouse `FBA US (Amazon US)` is\
+        \ labelled `FBA US`), else null.\n  - `sublabel` — a secondary line, e.g.\
+        \ an Amazon FBA warehouse's Amazon account, else null.\n  - `badge` — a short\
+        \ tag, `Amazon FBA` for Amazon FBA warehouses, else null.\n  - `hint` — an\
+        \ explanation, set on the `Unassigned` supplier group, else null.\n  - `pin_last`\
+        \ — true for the `Unassigned` supplier group, which is always listed last.\n\
+        - `grand_totals` — aggregate totals across all groups.\n\n**Status codes:**\n\
+        - `200` — payload returned.\n- `403` — the authenticated user did not generate\
+        \ this report.\n- `404` — the report is not ready yet (job still running)\
+        \ or the cached payload has expired (~1 hour TTL). Regenerate.\n\n**Authentication:**\
+        \ Requires a bearer token. Scoped to the user who generated the report.\n\n\
+        **Costs and margins:** Only users whose role has the **See costs and margins**\
+        \ permission (`costs.view`) can use this endpoint. Other users get `403` with\
+        \ `code: cost_visibility`."
       parameters:
       - name: trackedJobLog
         in: path
@@ -1359370,6 +1359935,11 @@ paths:
                       is_system: true
                     groups:
                     - key: Amazon US
+                      label: null
+                      sublabel: null
+                      badge: null
+                      hint: null
+                      pin_last: false
                       totals:
                         quantity_sold: 1250
                         base_product: 45230
@@ -1359383,6 +1359953,11 @@ paths:
                         total_landed_cost: 61986.5
                       children: []
                     - key: Shopify
+                      label: null
+                      sublabel: null
+                      badge: null
+                      hint: null
+                      pin_last: false
                       totals:
                         quantity_sold: 850
                         base_product: 28750
@@ -1359424,6 +1359999,11 @@ paths:
                       is_system: true
                     groups:
                     - key: Amazon US
+                      label: null
+                      sublabel: null
+                      badge: null
+                      hint: null
+                      pin_last: false
                       totals:
                         quantity_sold: 1250
                         base_product: 45230
@@ -1359431,6 +1360011,11 @@ paths:
                         total_landed_cost: 61986.5
                       children:
                       - key: Brand A
+                        label: null
+                        sublabel: null
+                        badge: null
+                        hint: null
+                        pin_last: false
                         totals:
                           quantity_sold: 750
                           base_product: 28000
@@ -1359438,6 +1360023,11 @@ paths:
                           total_landed_cost: 38395
                         children: []
                       - key: Brand B
+                        label: null
+                        sublabel: null
+                        badge: null
+                        hint: null
+                        pin_last: false
                         totals:
                           quantity_sold: 500
                           base_product: 17230
@@ -1439391,6 +1439981,10 @@ paths:
         - `total_paid`: aggregated sum of `payments.amount` for the order — lets the
         UI render Paid/Balance Due without lazy-loading the payments array.
 
+        - `paid_before_start_date`: true when the order was paid before the account''s
+        inventory start date and SKU.io holds no payment for it. Nothing is owed even
+        though `total_paid` is 0.
+
         - Each entry in `sales_credits[]` includes `refund_payments_total` (sum of
         cash/card refunds against the credit, always positive), `applied_to_other_total`
         (sum of credit consumed by Loop Returns EXC-* exchange orders, always positive),
@@ -1439963,6 +1440557,8 @@ paths:
                         type: integer
                       total_paid:
                         type: number
+                      paid_before_start_date:
+                        type: boolean
                       sales_order_fulfillments_count:
                         type: integer
                       activities_count:
@@ -1440643,6 +1441239,7 @@ paths:
                     notes_count: 2
                     payments_count: 1
                     total_paid: 97.62
+                    paid_before_start_date: false
                     sales_order_fulfillments_count: 1
                     activities_count: 5
                     tags:
@@ -1575539,6 +1576136,10 @@ paths:
         owner, member).
 
 
+        Refused with 422 (`errors.supplier`) while the supplier''s portal is switched
+        off: turn the portal on first.
+
+
         Authentication: Requires Bearer token and the suppliers.update permission.
 
 
@@ -1575634,21 +1576235,23 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Duplicate Email
+                  value:
+                    message: This email already has a portal login for this supplier.
+                    errors:
                       email:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: This email already has a portal login for this supplier.
-                  errors:
-                    email:
-                    - This email already has a portal login for this supplier.
+                      - This email already has a portal login for this supplier.
+                example-1:
+                  summary: 422 Portal Off
+                  value:
+                    message: The supplier portal is off for this supplier. Turn it
+                      on before inviting anyone.
+                    errors:
+                      supplier:
+                      - The supplier portal is off for this supplier. Turn it on before
+                        inviting anyone.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1576056,6 +1576659,10 @@ paths:
         :::
 
 
+        Refused with 422 (`errors.supplier`) while the supplier''s portal is switched
+        off: turn the portal on first.
+
+
         Authentication: Requires Bearer token and the suppliers.update permission.'
       requestBody:
         content: {}
@@ -1576136,22 +1576743,24 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Already Active
+                  value:
+                    message: Only users who have not accepted their invitation can
+                      be re-invited.
+                    errors:
                       user:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: Only users who have not accepted their invitation can be
-                    re-invited.
-                  errors:
-                    user:
-                    - Only users who have not accepted their invitation can be re-invited.
+                      - Only users who have not accepted their invitation can be re-invited.
+                example-1:
+                  summary: 422 Portal Off
+                  value:
+                    message: The supplier portal is off for this supplier. Turn it
+                      on before inviting anyone.
+                    errors:
+                      supplier:
+                      - The supplier portal is off for this supplier. Turn it on before
+                        inviting anyone.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1628939,7 +1629548,8 @@ paths:
         and a `lines[]` array of the supplier-confirmed line detail.
 
 
-        Authentication: Requires Bearer token.
+        Authentication: Requires Bearer token and the purchase_orders.show permission;
+        without it the request is refused with 403.
 
 
         **Requires permission:** `purchase_orders.view`
@@ -1629057,9 +1629667,24 @@ paths:
                       note: MOQ is 74
                       product_id: 1042
                       availability_action: null
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: User does not have the right permissions.
         '429': *id001
         '401': *id002
-        '403': *id005
         '404': *id003
       x-required-scope: purchase-orders:read
       operationId: get-api-purchase-orders-purchase-order-supplier-responses
@@ -1629890,6 +1630515,10 @@ paths:
         :::
 
 
+        Authentication: Requires Bearer token and the purchase_orders.show permission;
+        without it the request is refused with 403.
+
+
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `difference`, `ordered`, `proposed`, `unit_cost`. Sorting, filtering
@@ -1630097,9 +1630726,24 @@ paths:
                     - id: 5
                       type: changes_requested
                       raised_at: '2026-10-26T15:58:00+00:00'
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: User does not have the right permissions.
         '429': *id001
         '401': *id002
-        '403': *id005
         '404': *id003
       x-required-scope: purchase-orders:read
       operationId: get-api-purchase-orders-purchase-order-supplier-review
@@ -1988726,7 +1989370,12 @@ paths:
 
 
         `merchant.timezone` is the merchant''s timezone. Dates and times read in the
-        user''s `timezone`, else the supplier''s, else the merchant''s.'
+        user''s `timezone`, else the supplier''s, else the merchant''s.
+
+
+        `role` is the user''s preset role, with `role_label` and `role_description`;
+        `permissions` lists what the role allows. Hide or disable what the user can''t
+        do from this list; the API refuses it with 403 `permission_denied` anyway.'
       parameters: []
       responses:
         '200':
@@ -1988751,6 +1989400,14 @@ paths:
                     type: string
                   role:
                     type: string
+                  role_label:
+                    type: string
+                  role_description:
+                    type: string
+                  permissions:
+                    type: array
+                    items:
+                      type: string
                   timezone:
                     type: string
                   notification_preferences:
@@ -1988815,6 +1989472,29 @@ paths:
                   email: sarah@acmesupply.example
                   phone: +1 415 555 0142
                   role: owner
+                  role_label: Owner
+                  role_description: Full access, including banking details. Can make
+                    other people owners.
+                  permissions:
+                  - orders.view
+                  - orders.respond
+                  - messages.send
+                  - shipments.manage
+                  - invoices.view
+                  - invoices.manage
+                  - banking.view
+                  - banking.manage
+                  - inventory.view
+                  - inventory.manage
+                  - catalog.view
+                  - catalog.propose
+                  - quotes.view
+                  - quotes.respond
+                  - scorecard.view
+                  - corrective_actions.respond
+                  - profile.manage
+                  - api_tokens.manage
+                  - team.manage
                   timezone: America/Los_Angeles
                   notification_preferences:
                     po_sent: true
@@ -1989287,6 +1989967,14 @@ paths:
         settled.
 
 
+        Role: `todo` lists only the work the user''s role can do (acknowledge / reconfirm
+        need orders.respond, ship needs shipments.manage, invoice needs invoices.manage,
+        feed needs inventory.manage, document needs profile.manage, rfq needs quotes.respond).
+        `counts.needs_ack` and `counts.changes_from_buyer` are 0 for a role without
+        orders.respond. `recent_activity` leaves out team changes (`user.*`) without
+        team.manage and invoice events (`invoice.*`) without invoices.view.
+
+
         Every amount is in its document''s own currency (`currency` on each to-do
         and payment row). `ready_to_invoice_totals` lists the value left to invoice
         once per currency; amounts in different currencies are never summed. `ready_to_invoice_total`
@@ -1989605,7 +1990293,7 @@ paths:
       - Team
       summary: List Portal Users
       description: 'Every portal login of the signed-in user''s supplier, owners first.
-        Not paginated (suppliers have few users). Owner only.
+        Not paginated (suppliers have few users). Needs `team.manage`.
 
 
         :::info[Buyer portal token]
@@ -1989647,6 +1990335,8 @@ paths:
                           type: string
                         role:
                           type: string
+                        role_label:
+                          type: string
                         status:
                           type: string
                         invitation_sent_at:
@@ -1989666,6 +1990356,7 @@ paths:
                     name: Robin Sample
                     email: sarah@acmesupply.example
                     role: owner
+                    role_label: Owner
                     status: active
                     invitation_sent_at: '2026-10-20T09:12:00+00:00'
                     invitation_expires_at: null
@@ -1989676,6 +1990367,7 @@ paths:
                     name: Dock Lead
                     email: dock@acmesupply.example
                     role: member
+                    role_label: Member
                     status: invited
                     invitation_sent_at: '2026-10-27T15:04:11+00:00'
                     invitation_expires_at: '2026-10-30T15:04:11+00:00'
@@ -1989694,10 +1990386,21 @@ paths:
               schema:
                 type: object
                 properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
                   message:
                     type: string
                 example:
-                  message: Only account owners can manage portal users.
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: team.manage
+                  message: 'Your role (Viewer) can''t do this: Invite teammates and
+                    change their roles. Ask an owner or admin on your team to change
+                    your role.'
         '429': *id001
         '401': *id002
       x-portal-token: true
@@ -1989707,7 +1990410,7 @@ paths:
       - Team
       summary: Invite Portal User
       description: 'Invite a colleague. They receive an email with a 72-hour invitation
-        link. Owner only.
+        link. Needs `team.manage`.
 
 
         :::info[Buyer portal token]
@@ -1989719,7 +1990422,14 @@ paths:
 
 
         Body: `name` (required, max 255), `email` (required, valid email; stored lower-case),
-        `role` (optional: owner or member; defaults to member).'
+        `role` (optional: `owner`, `admin`, `member`, `orders_shipping`, `finance`,
+        `catalog_inventory` or `viewer`; defaults to member, or owner for the supplier''s
+        first user). Only an owner may invite an owner.
+
+
+        A portal user can only give, change, deactivate or re-invite a role whose
+        access they have themselves (an admin cannot touch owners or Finance users,
+        who see banking); otherwise 422 on `role`.'
       requestBody:
         content:
           application/json:
@@ -1989761,6 +1990471,8 @@ paths:
                         type: string
                       role:
                         type: string
+                      role_label:
+                        type: string
                       status:
                         type: string
                       invitation_sent_at:
@@ -1989782,6 +1990494,7 @@ paths:
                     name: Dock Lead
                     email: dock@acmesupply.example
                     role: member
+                    role_label: Member
                     status: invited
                     invitation_sent_at: '2026-10-27T15:04:11+00:00'
                     invitation_expires_at: '2026-10-30T15:04:11+00:00'
@@ -1989800,10 +1990513,21 @@ paths:
               schema:
                 type: object
                 properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
                   message:
                     type: string
                 example:
-                  message: Only account owners can manage portal users.
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: team.manage
+                  message: 'Your role (Viewer) can''t do this: Invite teammates and
+                    change their roles. Ask an owner or admin on your team to change
+                    your role.'
         '422':
           description: Unprocessable Entity
           headers:
@@ -1989815,31 +1990539,321 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Duplicate Email
+                  value:
+                    message: This email already has a portal login for this supplier.
+                    errors:
                       email:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: This email already has a portal login for this supplier.
-                  errors:
-                    email:
-                    - This email already has a portal login for this supplier.
+                      - This email already has a portal login for this supplier.
+                example-1:
+                  summary: 422 Role Beyond Yours
+                  value:
+                    message: 'You can only give roles with access you have yourself.
+                      Finance can also: see banking details (masked). Ask an owner.'
+                    errors:
+                      role:
+                      - 'You can only give roles with access you have yourself. Finance
+                        can also: see banking details (masked). Ask an owner.'
         '429': *id001
         '401': *id002
       x-portal-token: true
       operationId: post-api-supplier-portal-users
+  /api/supplier-portal/users/roles:
+    get:
+      tags:
+      - Team
+      summary: List Portal Roles
+      description: 'Every preset role with its label, a one-line description and the
+        permissions it grants, in the order the Team page shows them. Needs `team.manage`.
+
+
+        :::info[Buyer portal token]
+
+        Called by a B2B portal buyer with the bearer token `POST /api/portal/auth/login`
+        returns (or the buyer''s feed key) — not with a staff Personal Access Token.
+
+        :::'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        value:
+                          type: string
+                        label:
+                          type: string
+                        description:
+                          type: string
+                        permissions:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              key:
+                                type: string
+                              label:
+                                type: string
+                example:
+                  data:
+                  - value: owner
+                    label: Owner
+                    description: Full access, including banking details. Can make
+                      other people owners.
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: orders.respond
+                      label: Accept, reject or propose changes to purchase orders,
+                        send samples and update production milestones
+                    - key: messages.send
+                      label: Send messages to the buyer
+                    - key: shipments.manage
+                      label: Add shipments and tracking, print packing slips and labels
+                    - key: invoices.view
+                      label: See invoices and payments
+                    - key: invoices.manage
+                      label: Create and edit invoices
+                    - key: banking.view
+                      label: See banking details (masked)
+                    - key: banking.manage
+                      label: Change banking details
+                    - key: inventory.view
+                      label: See inventory and feed history
+                    - key: inventory.manage
+                      label: Upload stock levels and change feed settings
+                    - key: catalog.view
+                      label: See the catalog and proposals
+                    - key: catalog.propose
+                      label: Propose catalog changes
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: quotes.respond
+                      label: Submit, revise or decline quotes
+                    - key: scorecard.view
+                      label: See the scorecard
+                    - key: corrective_actions.respond
+                      label: Answer corrective action requests and upload evidence
+                    - key: profile.manage
+                      label: Edit the company profile, contacts and documents
+                    - key: api_tokens.manage
+                      label: Create and revoke API tokens
+                    - key: team.manage
+                      label: Invite teammates and change their roles
+                  - value: admin
+                    label: Admin
+                    description: Everything except banking. Manages the team and API
+                      tokens, but can't add or change owners or Finance users, who
+                      see banking.
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: orders.respond
+                      label: Accept, reject or propose changes to purchase orders,
+                        send samples and update production milestones
+                    - key: messages.send
+                      label: Send messages to the buyer
+                    - key: shipments.manage
+                      label: Add shipments and tracking, print packing slips and labels
+                    - key: invoices.view
+                      label: See invoices and payments
+                    - key: invoices.manage
+                      label: Create and edit invoices
+                    - key: inventory.view
+                      label: See inventory and feed history
+                    - key: inventory.manage
+                      label: Upload stock levels and change feed settings
+                    - key: catalog.view
+                      label: See the catalog and proposals
+                    - key: catalog.propose
+                      label: Propose catalog changes
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: quotes.respond
+                      label: Submit, revise or decline quotes
+                    - key: scorecard.view
+                      label: See the scorecard
+                    - key: corrective_actions.respond
+                      label: Answer corrective action requests and upload evidence
+                    - key: profile.manage
+                      label: Edit the company profile, contacts and documents
+                    - key: api_tokens.manage
+                      label: Create and revoke API tokens
+                    - key: team.manage
+                      label: Invite teammates and change their roles
+                  - value: member
+                    label: Member
+                    description: 'All day-to-day work: purchase orders, quotes, shipping,
+                      invoices, inventory and catalog. No team, banking or API tokens.'
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: orders.respond
+                      label: Accept, reject or propose changes to purchase orders,
+                        send samples and update production milestones
+                    - key: messages.send
+                      label: Send messages to the buyer
+                    - key: shipments.manage
+                      label: Add shipments and tracking, print packing slips and labels
+                    - key: invoices.view
+                      label: See invoices and payments
+                    - key: invoices.manage
+                      label: Create and edit invoices
+                    - key: inventory.view
+                      label: See inventory and feed history
+                    - key: inventory.manage
+                      label: Upload stock levels and change feed settings
+                    - key: catalog.view
+                      label: See the catalog and proposals
+                    - key: catalog.propose
+                      label: Propose catalog changes
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: quotes.respond
+                      label: Submit, revise or decline quotes
+                    - key: scorecard.view
+                      label: See the scorecard
+                    - key: corrective_actions.respond
+                      label: Answer corrective action requests and upload evidence
+                    - key: profile.manage
+                      label: Edit the company profile, contacts and documents
+                  - value: orders_shipping
+                    label: Orders & shipping
+                    description: Responds to purchase orders, ships and adds tracking.
+                      No invoices, inventory or catalog changes.
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: orders.respond
+                      label: Accept, reject or propose changes to purchase orders,
+                        send samples and update production milestones
+                    - key: messages.send
+                      label: Send messages to the buyer
+                    - key: shipments.manage
+                      label: Add shipments and tracking, print packing slips and labels
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: scorecard.view
+                      label: See the scorecard
+                    - key: corrective_actions.respond
+                      label: Answer corrective action requests and upload evidence
+                  - value: finance
+                    label: Finance
+                    description: Creates invoices, follows payments and sees banking
+                      details. Can't respond to orders, ship or edit the company profile.
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: messages.send
+                      label: Send messages to the buyer
+                    - key: invoices.view
+                      label: See invoices and payments
+                    - key: invoices.manage
+                      label: Create and edit invoices
+                    - key: banking.view
+                      label: See banking details (masked)
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: scorecard.view
+                      label: See the scorecard
+                    - key: corrective_actions.respond
+                      label: Answer corrective action requests and upload evidence
+                  - value: catalog_inventory
+                    label: Catalog & inventory
+                    description: Shares stock levels, quotes on requests for quote
+                      and proposes catalog changes. Can't respond to orders, ship
+                      or invoice.
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: messages.send
+                      label: Send messages to the buyer
+                    - key: inventory.view
+                      label: See inventory and feed history
+                    - key: inventory.manage
+                      label: Upload stock levels and change feed settings
+                    - key: catalog.view
+                      label: See the catalog and proposals
+                    - key: catalog.propose
+                      label: Propose catalog changes
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: quotes.respond
+                      label: Submit, revise or decline quotes
+                    - key: scorecard.view
+                      label: See the scorecard
+                    - key: corrective_actions.respond
+                      label: Answer corrective action requests and upload evidence
+                  - value: viewer
+                    label: Viewer
+                    description: 'Read-only: sees orders, quote requests, corrective
+                      action requests, shipments, invoices, inventory, catalog and
+                      the scorecard. No banking.'
+                    permissions:
+                    - key: orders.view
+                      label: See purchase orders, messages and shipments
+                    - key: invoices.view
+                      label: See invoices and payments
+                    - key: inventory.view
+                      label: See inventory and feed history
+                    - key: catalog.view
+                      label: See the catalog and proposals
+                    - key: quotes.view
+                      label: See requests for quote from the buyer
+                    - key: scorecard.view
+                      label: See the scorecard
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: team.manage
+                  message: 'Your role (Viewer) can''t do this: Invite teammates and
+                    change their roles. Ask an owner or admin on your team to change
+                    your role.'
+        '429': *id001
+        '401': *id002
+      x-portal-token: true
+      operationId: get-api-supplier-portal-users-roles
   /api/supplier-portal/users/{user}:
     put:
       tags:
       - Team
       summary: Update Portal User
-      description: 'Change a user''s role or deactivate / reactivate them. Owner only.
+      description: 'Change a user''s role or deactivate / reactivate them. Needs `team.manage`.
 
 
         :::info[Buyer portal token]
@@ -1989854,7 +1990868,12 @@ paths:
         Deactivating signs the user out everywhere at once. You cannot demote or deactivate
         yourself, and the supplier must always keep at least one active owner (422).
         A user who never accepted their invitation cannot be set to active — re-send
-        the invitation instead.'
+        the invitation instead.
+
+
+        A portal user can only give, change, deactivate or re-invite a role whose
+        access they have themselves (an admin cannot touch owners or Finance users,
+        who see banking); otherwise 422 on `role`.'
       requestBody:
         content:
           application/json:
@@ -1989900,6 +1990919,8 @@ paths:
                         type: string
                       role:
                         type: string
+                      role_label:
+                        type: string
                       status:
                         type: string
                       invitation_sent_at:
@@ -1989919,6 +1990940,7 @@ paths:
                     name: Casey Sample
                     email: raj@acmesupply.example
                     role: member
+                    role_label: Member
                     status: deactivated
                     invitation_sent_at: '2026-10-20T09:12:00+00:00'
                     invitation_expires_at: null
@@ -1989952,23 +1990974,27 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Last Owner
+                  value:
+                    message: A supplier must keep at least one active owner. Make
+                      someone else an owner first.
+                    errors:
                       role:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: A supplier must keep at least one active owner. Make someone
-                    else an owner first.
-                  errors:
-                    role:
-                    - A supplier must keep at least one active owner. Make someone
-                      else an owner first.
+                      - A supplier must keep at least one active owner. Make someone
+                        else an owner first.
+                example-1:
+                  summary: 422 Role Beyond Yours
+                  value:
+                    message: 'You can''t change, deactivate or re-invite a Finance
+                      user: that role can also see banking details (masked), which
+                      yours can''t. Ask an owner.'
+                    errors:
+                      role:
+                      - 'You can''t change, deactivate or re-invite a Finance user:
+                        that role can also see banking details (masked), which yours
+                        can''t. Ask an owner.'
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1989981,7 +1991007,7 @@ paths:
       summary: Resend Portal User Invitation
       description: 'Send a fresh 72-hour invitation (any earlier link stops working).
         Works for users who have not accepted yet, including ones deactivated before
-        accepting — resending moves them back to invited. Owner only.
+        accepting — resending moves them back to invited. Needs `team.manage`.
 
 
         :::info[Buyer portal token]
@@ -1989989,7 +1991015,12 @@ paths:
         Called by a B2B portal buyer with the bearer token `POST /api/portal/auth/login`
         returns (or the buyer''s feed key) — not with a staff Personal Access Token.
 
-        :::'
+        :::
+
+
+        A portal user can only give, change, deactivate or re-invite a role whose
+        access they have themselves (an admin cannot touch owners or Finance users,
+        who see banking); otherwise 422 on `role`.'
       requestBody:
         content: {}
       parameters:
@@ -1990024,6 +1991055,8 @@ paths:
                         type: string
                       role:
                         type: string
+                      role_label:
+                        type: string
                       status:
                         type: string
                       invitation_sent_at:
@@ -1990045,6 +1991078,7 @@ paths:
                     name: Dock Lead
                     email: dock@acmesupply.example
                     role: member
+                    role_label: Member
                     status: invited
                     invitation_sent_at: '2026-10-27T15:04:11+00:00'
                     invitation_expires_at: '2026-10-30T15:04:11+00:00'
@@ -1990078,22 +1991112,26 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Already Active
+                  value:
+                    message: Only users who have not accepted their invitation can
+                      be re-invited.
+                    errors:
                       user:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: Only users who have not accepted their invitation can be
-                    re-invited.
-                  errors:
-                    user:
-                    - Only users who have not accepted their invitation can be re-invited.
+                      - Only users who have not accepted their invitation can be re-invited.
+                example-1:
+                  summary: 422 Role Beyond Yours
+                  value:
+                    message: 'You can''t change, deactivate or re-invite a Finance
+                      user: that role can also see banking details (masked), which
+                      yours can''t. Ask an owner.'
+                    errors:
+                      role:
+                      - 'You can''t change, deactivate or re-invite a Finance user:
+                        that role can also see banking details (masked), which yours
+                        can''t. Ask an owner.'
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1991262,6 +1992300,10 @@ paths:
         shares it read-only; 409 `order_closed` when the order is closed, cancelled
         or archived; 409 `stale` (see above); 422 for invalid dates or a note that
         is too long.
+
+
+        Role: Needs `orders.respond` (Owner, Admin, Member, Orders & shipping); any
+        other role gets 403 `permission_denied`.
 
 
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
@@ -1992518,6 +1993560,10 @@ paths:
         :::
 
 
+        Role: Needs `orders.view` (every preset role has it). For a role without `orders.respond`,
+        `can.submit_round`, `can.withdraw` and `can_submit_unrequested` are false.
+
+
         Authentication: supplier-portal bearer token. A purchase order of another
         supplier returns 404, as does every sample endpoint while the merchant has
         sample approvals turned off.
@@ -1992848,6 +1993894,10 @@ paths:
         when the order is cancelled.
 
 
+        Role: Needs `orders.respond` (Owner, Admin, Member, Orders & shipping); any
+        other role gets 403 `permission_denied`.
+
+
         Authentication: supplier-portal bearer token. A purchase order of another
         supplier returns 404, as does every sample endpoint while the merchant has
         sample approvals turned off.'
@@ -1993157,6 +1994207,10 @@ paths:
         :::
 
 
+        Role: Needs `orders.respond` (Owner, Admin, Member, Orders & shipping); any
+        other role gets 403 `permission_denied`.
+
+
         Authentication: supplier-portal bearer token. A purchase order of another
         supplier returns 404, as does every sample endpoint while the merchant has
         sample approvals turned off.'
@@ -1993449,6 +1994503,9 @@ paths:
         :::
 
 
+        Role: Needs `orders.view` (every preset role has it).
+
+
         Authentication: supplier-portal bearer token. A purchase order of another
         supplier returns 404, as does every sample endpoint while the merchant has
         sample approvals turned off.'
@@ -1993513,6 +1994570,9 @@ paths:
         :::
 
 
+        Role: Needs `orders.view`; 0 for a role without `orders.respond`.
+
+
         Authentication: supplier-portal bearer token. A purchase order of another
         supplier returns 404, as does every sample endpoint while the merchant has
         sample approvals turned off.'
@@ -1993565,7 +1994625,8 @@ paths:
 
 
         `merchant_status`: `open`, `closed` (cancelled), `awarded` (one of your quotes
-        is on a purchase order), `not_awarded` (converted without you).'
+        is on a purchase order), `not_awarded` (converted without you). Needs `quotes.view`
+        (every preset role has it).'
       parameters: []
       responses:
         '200':
@@ -1993688,7 +1994749,7 @@ paths:
       - Quote Requests
       summary: Count Open Quote Requests
       description: 'How many quote requests are waiting for your answer on requests
-        still open.
+        still open. Needs `quotes.view` (every preset role has it).
 
 
         :::info[Buyer portal token]
@@ -1993740,7 +1994801,8 @@ paths:
         :::
 
 
-        404 for a request that is not yours.
+        404 for a request that is not yours. Needs `quotes.view` (every preset role
+        has it).
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -1993947,12 +1995009,12 @@ paths:
         \ `cannot_supply_reason` (string, optional, max 255)\n\n422 when a line is\
         \ missing or invalid, or when no line can be supplied (decline instead). 409\
         \ when the request is closed (`reason: closed`) or was withdrawn from you\
-        \ (`reason: withdrawn`).\n\n**Costs and margins:** For users whose role lacks\
-        \ the **See costs and margins** permission (`costs.view`), these fields come\
-        \ back empty (`null`, or `[]` for a list): `freight_amount`, `unit_cost`.\
-        \ When a user without the **See costs and margins** permission (`costs.view`)\
-        \ sends `freight_amount`, `unit_cost`, the field is ignored and the stored\
-        \ value is kept."
+        \ (`reason: withdrawn`). Needs `quotes.respond`.\n\n**Costs and margins:**\
+        \ For users whose role lacks the **See costs and margins** permission (`costs.view`),\
+        \ these fields come back empty (`null`, or `[]` for a list): `freight_amount`,\
+        \ `unit_cost`. When a user without the **See costs and margins** permission\
+        \ (`costs.view`) sends `freight_amount`, `unit_cost`, the field is ignored\
+        \ and the stored value is kept."
       requestBody:
         content:
           application/json:
@@ -1994196,6 +1995258,32 @@ paths:
                         supplier_sku: NB-8
                         note: null
                         cannot_supply_reason: null
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: quotes.respond
+                  message: 'Your role (Viewer) can''t do this: Submit, revise or decline
+                    quotes. Ask an owner or admin on your team to change your role.'
         '409':
           description: Conflict
           headers:
@@ -1994246,7 +1995334,6 @@ paths:
                     - No line can be supplied — decline the request instead.
         '429': *id001
         '401': *id002
-        '403': *id005
         '404': *id003
       x-portal-token: true
       operationId: put-api-supplier-portal-rfqs-rfqsupplier-response
@@ -1994287,14 +1995374,28 @@ paths:
 
         With `filter=action`, order notifications are listed only while the order
         still needs that step (still awaiting a response, or still has goods to ship);
-        `needs_action` is false once the order is closed or canceled.
+        `needs_action` is false once the order is closed or canceled. Corrective action
+        requests follow the same rule: they need action, and are listed under `filter=action`,
+        only while the request is waiting for your answer (awaiting a response or
+        returned for changes), not once your answer is under review, accepted or the
+        request is closed.
 
 
         Corrective action notifications (category `quality`, linking to the request):
         `scar.requested` (a new request, with its containment and answer due dates),
         `scar.returned` (your answer was returned; `detail` is the buyer''s note),
         `scar.accepted`, and `scar.reminder_sent` (a due date is coming up or has
-        passed). All but `scar.accepted` count as needing action.'
+        passed). All but `scar.accepted` count as needing action.
+
+
+        Role: only areas the user''s role can see are listed (invoice events need
+        invoices.view, catalog events catalog.view, inventory events inventory.view,
+        quote requests quotes.view; corrective actions are open to every role), and
+        `needs_action` is true only when the role can do what is asked (orders.respond
+        for a sent purchase order or response reminder, shipments.manage for shipment
+        reminders, invoices.manage for a returned invoice, inventory.manage for a
+        failed feed, profile.manage for an expiring document, quotes.respond for a
+        quote request). `filter=action` follows the same rule.'
       parameters: []
       responses:
         '200':
@@ -1994392,7 +1995493,11 @@ paths:
 
 
         Authentication: supplier-portal bearer token. Scoped to the signed-in user''s
-        supplier; another supplier''s notification returns 404.'
+        supplier; another supplier''s notification returns 404.
+
+
+        Counts only the notifications the user''s role can see (the same areas as
+        List Notifications).'
       parameters: []
       responses:
         '200':
@@ -1995649,7 +1996754,7 @@ paths:
 
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; a shipment or file of another supplier, and any
-        file the buyer added, returns 404.'
+        file the buyer added, returns 404. Needs `orders.view`.'
       parameters:
       - name: shipment
         in: path
@@ -1995794,7 +1996899,7 @@ paths:
         (packing_list, commercial_invoice, bill_of_lading, certificate, inspection_report,
         lab_report, other), optional `documents[i][description]` (255 characters).
         A shipment holds up to 50 documents per supplier; a canceled shipment takes
-        none. The buyer is alerted. Throttled 30/min.
+        none. The buyer is alerted. Throttled 30/min. Needs `shipments.manage`.
 
 
         :::info[Buyer portal token]
@@ -1995937,6 +1997042,33 @@ paths:
                     color: grey
                     description: Anything else that travels with this shipment.
                   can_add_documents: true
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: shipments.manage
+                  message: 'Your role (Viewer) can''t do this: Add shipments and tracking,
+                    print packing slips and labels. Ask an owner or admin on your
+                    team to change your role.'
         '404':
           description: Not Found
           headers:
@@ -1995983,7 +1997115,6 @@ paths:
                       file. Save or export it again and retry.
         '429': *id001
         '401': *id002
-        '403': *id005
       x-portal-token: true
       operationId: post-api-supplier-portal-shipments-shipment-documents
   /api/supplier-portal/shipments/{shipment}/documents/{document}:
@@ -1995992,7 +1997123,7 @@ paths:
       - Shipments
       summary: Delete Shipment Document
       description: 'Removes a document the supplier added. Answers 422 once the shipment
-        is received.
+        is received. Needs `shipments.manage`.
 
 
         :::info[Buyer portal token]
@@ -1996035,6 +1997166,33 @@ paths:
                 type: object
                 properties: {}
                 example: {}
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: shipments.manage
+                  message: 'Your role (Finance) can''t do this: Add shipments and
+                    tracking, print packing slips and labels. Ask an owner or admin
+                    on your team to change your role.'
         '404':
           description: Not Found
           headers:
@@ -1996081,7 +1997239,6 @@ paths:
                       remove its documents now.
         '429': *id001
         '401': *id002
-        '403': *id005
       x-portal-token: true
       operationId: delete-api-supplier-portal-shipments-shipment-documents-document
   /api/supplier-portal/shipments/{shipment}/documents/{document}/file:
@@ -1996102,7 +1997259,7 @@ paths:
 
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; a shipment or file of another supplier, and any
-        file the buyer added, returns 404.'
+        file the buyer added, returns 404. Needs `orders.view`.'
       parameters:
       - name: shipment
         in: path
@@ -2005111,7 +2006268,12 @@ paths:
 
 
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
-        signed-in user''s supplier; a record of another supplier returns 404.'
+        signed-in user''s supplier; a record of another supplier returns 404.
+
+
+        Role: needs `profile.manage` (Owner, Admin and Member). Finance, Orders &
+        shipping, Catalog & inventory and Viewer see the profile read-only; their
+        update is refused with 403 `permission_denied` (`permission: profile.manage`).'
       requestBody:
         content:
           application/json:
@@ -2005956,17 +2007118,21 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  message:
-                    type: string
-                  signed_in_at:
-                    type: string
-                example:
-                  error: fresh_login_required
-                  message: For your security, sign in again to change banking details.
-                  signed_in_at: '2026-10-26T07:00:00+00:00'
+              examples:
+                example-0:
+                  summary: 403 Forbidden
+                  value:
+                    error: fresh_login_required
+                    message: For your security, sign in again to change banking details.
+                    signed_in_at: '2026-10-26T07:00:00+00:00'
+                example-1:
+                  summary: 403 Permission Denied
+                  value:
+                    error: permission_denied
+                    reason: permission_denied
+                    permission: banking.manage
+                    message: 'Your role (Finance) can''t do this: Change banking details.
+                      Ask an owner on your team to change your role.'
         '429': *id001
         '401': *id002
         '422': *id004
@@ -2006675,9 +2007841,11 @@ paths:
         in `history` can have status `superseded`: a draft you did not send that the
         buyer replaced by recording the answer you emailed; it is kept as history
         and was never sent. `accepted_at` is set once the buyer accepts an answer.
-        `can_edit` says whether the answer can still be changed; `can_submit_containment`
-        says whether containment can be sent on its own ahead of the full answer (only
-        when containment is due before the full answer and has not been sent).
+        `can_edit` says whether the answer can still be changed; `can_answer` is `can_edit`
+        narrowed to your role (false for Viewer, which sees the request read-only);
+        `can_submit_containment` says whether containment can be sent on its own ahead
+        of the full answer (only when containment is due before the full answer and
+        has not been sent).
 
 
         `response.containment_locked` is true once containment was sent: later saves
@@ -2006896,6 +2008064,8 @@ paths:
                         nullable: true
                       can_edit:
                         type: boolean
+                      can_answer:
+                        type: boolean
                       can_submit_containment:
                         type: boolean
                       history:
@@ -2007002,6 +2008172,7 @@ paths:
                     returned_note: null
                     accepted_at: null
                     can_edit: true
+                    can_answer: true
                     can_submit_containment: true
                     history:
                     - revision: 1
@@ -2007080,7 +2008251,12 @@ paths:
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; a request of another supplier, one sent by email
         only, or any request while the merchant''s Incidents & CAPA is off returns
-        404.'
+        404.
+
+
+        Role: needs `corrective_actions.respond`, which every role but Viewer has.
+        A Viewer sees the request and its documents but is refused with 403 `permission_denied`
+        (`permission: corrective_actions.respond`).'
       requestBody:
         content:
           application/json:
@@ -2007334,6 +2008510,8 @@ paths:
                         nullable: true
                       can_edit:
                         type: boolean
+                      can_answer:
+                        type: boolean
                       can_submit_containment:
                         type: boolean
                       history:
@@ -2007441,6 +2008619,7 @@ paths:
                     returned_note: null
                     accepted_at: null
                     can_edit: true
+                    can_answer: true
                     can_submit_containment: true
                     history:
                     - revision: 1
@@ -2007450,6 +2008629,33 @@ paths:
                       submitted_at: null
                       reviewed_at: null
                       review_note: null
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: corrective_actions.respond
+                  message: 'Your role (Viewer) can''t do this: Answer corrective action
+                    requests and upload evidence. Ask an owner or admin on your team
+                    to change your role.'
         '404':
           description: Not Found
           headers:
@@ -2007496,7 +2008702,6 @@ paths:
                       if they return it.
         '429': *id001
         '401': *id002
-        '403': *id005
       x-portal-token: true
       operationId: put-api-supplier-portal-corrective-actions-scar-draft
   /api/supplier-portal/corrective-actions/{scar}/submit:
@@ -2007544,7 +2008749,12 @@ paths:
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; a request of another supplier, one sent by email
         only, or any request while the merchant''s Incidents & CAPA is off returns
-        404.'
+        404.
+
+
+        Role: needs `corrective_actions.respond`, which every role but Viewer has.
+        A Viewer sees the request and its documents but is refused with 403 `permission_denied`
+        (`permission: corrective_actions.respond`).'
       requestBody:
         content:
           application/json:
@@ -2007785,6 +2008995,8 @@ paths:
                         nullable: true
                       can_edit:
                         type: boolean
+                      can_answer:
+                        type: boolean
                       can_submit_containment:
                         type: boolean
                       history:
@@ -2007889,6 +2009101,7 @@ paths:
                     returned_note: null
                     accepted_at: null
                     can_edit: false
+                    can_answer: false
                     can_submit_containment: false
                     history:
                     - revision: 1
@@ -2007898,6 +2009111,33 @@ paths:
                       submitted_at: '2026-12-03T10:20:11+00:00'
                       reviewed_at: null
                       review_note: null
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: corrective_actions.respond
+                  message: 'Your role (Viewer) can''t do this: Answer corrective action
+                    requests and upload evidence. Ask an owner or admin on your team
+                    to change your role.'
         '404':
           description: Not Found
           headers:
@@ -2007954,7 +2009194,6 @@ paths:
                         be answered.
         '429': *id001
         '401': *id002
-        '403': *id005
       x-portal-token: true
       operationId: post-api-supplier-portal-corrective-actions-scar-submit
   /api/supplier-portal/corrective-actions/{scar}/evidence:
@@ -2007984,7 +2009223,12 @@ paths:
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; a request of another supplier, one sent by email
         only, or any request while the merchant''s Incidents & CAPA is off returns
-        404.'
+        404.
+
+
+        Role: needs `corrective_actions.respond`, which every role but Viewer has.
+        A Viewer sees the request and its documents but is refused with 403 `permission_denied`
+        (`permission: corrective_actions.respond`).'
       requestBody:
         content:
           multipart/form-data:
@@ -2008035,6 +2009279,33 @@ paths:
                     file_size: 248113
                     mime_type: application/pdf
                     created_at: '2026-12-03T10:14:02+00:00'
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: corrective_actions.respond
+                  message: 'Your role (Viewer) can''t do this: Answer corrective action
+                    requests and upload evidence. Ask an owner or admin on your team
+                    to change your role.'
         '404':
           description: Not Found
           headers:
@@ -2008079,7 +2009350,6 @@ paths:
                     - Upload a PDF, PNG or JPG.
         '429': *id001
         '401': *id002
-        '403': *id005
       x-portal-token: true
       operationId: post-api-supplier-portal-corrective-actions-scar-evidence
   /api/supplier-portal/corrective-actions/{scar}/evidence/{document}:
@@ -2008107,7 +2009377,12 @@ paths:
         Authentication: supplier-portal bearer token. Every lookup is scoped to the
         signed-in user''s supplier; a request of another supplier, one sent by email
         only, or any request while the merchant''s Incidents & CAPA is off returns
-        404.'
+        404.
+
+
+        Role: needs `corrective_actions.respond`, which every role but Viewer has.
+        A Viewer sees the request and its documents but is refused with 403 `permission_denied`
+        (`permission: corrective_actions.respond`).'
       parameters:
       - name: scar
         in: path
@@ -2008132,6 +2009407,33 @@ paths:
                 type: object
                 properties: {}
                 example: {}
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  reason:
+                    type: string
+                  permission:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: permission_denied
+                  reason: permission_denied
+                  permission: corrective_actions.respond
+                  message: 'Your role (Viewer) can''t do this: Answer corrective action
+                    requests and upload evidence. Ask an owner or admin on your team
+                    to change your role.'
         '404':
           description: Not Found
           headers:
@@ -2008176,7 +2009478,6 @@ paths:
                     - That file is not on the answer you are writing.
         '429': *id001
         '401': *id002
-        '403': *id005
       x-portal-token: true
       operationId: delete-api-supplier-portal-corrective-actions-scar-evidence-document
   /api/supplier-portal/corrective-actions/{scar}/documents/{document}/file:
@@ -2008261,7 +2009562,9 @@ paths:
       summary: List Inspections
       description: 'Paginated pre-shipment inspections your customer booked on your
         purchase orders, latest inspection date first. Bookings the merchant hasn''t
-        sent yet are not listed. The response adds `needs_action_count`.
+        sent yet are not listed. The response adds `needs_action_count`. Needs `orders.view`.
+        `can_confirm`, `can_rebook` and `can_acknowledge` are false, and `needs_action_count`
+        is 0, for a role without `shipments.manage`.
 
 
         :::info[Buyer portal token]
@@ -2008498,7 +2009801,7 @@ paths:
       summary: Get Inspections Needing Action Count
       description: 'How many inspections wait on you: bookings to confirm plus shared
         results to acknowledge. 0 while the merchant has Pre-shipment inspections
-        off.
+        off. Needs `orders.view`. 0 for a role without `shipments.manage`.
 
 
         :::info[Buyer portal token]
@@ -2008548,7 +2009851,8 @@ paths:
         `result_detail` and `decision_detail` appear once the merchant shares the
         result (a rework decision names the `reinspection`, and `fee` shows an inspection
         fee you pay). `confirmation`, `rebook` and `acknowledgement` record what you
-        sent.
+        sent. Needs `orders.view`. `can_confirm`, `can_rebook` and `can_acknowledge`
+        are false for a role without `shipments.manage`.
 
 
         :::info[Buyer portal token]
@@ -2008978,7 +2010282,10 @@ paths:
         optional: `confirmed_date` (Y-m-d, today or later; a different date moves
         the inspection to it), `packed_percent` (0-100), `contact_name` (max 255),
         `contact_phone` (max 64), `comment` (max 2000). Only a requested booking can
-        be confirmed (422 `psi_invalid_transition` otherwise). Throttled 30/min.
+        be confirmed (422 `psi_invalid_transition` otherwise). Throttled 30/min. Needs
+        `shipments.manage`. A role without it gets 403 `permission_denied` with the
+        message "Your role (Viewer) can''t confirm inspections, ask for a new date
+        or acknowledge a result. …"
 
 
         :::info[Buyer portal token]
@@ -2009288,7 +2010595,10 @@ paths:
         Fields: `reason` (required: goods_not_ready, production_delay, holiday, other),
         `proposed_date` (required, Y-m-d, today or later), `comment` (max 2000; required
         when the reason is other). The booking becomes `rebook_requested` until the
-        merchant accepts or declines. Throttled 20/min.
+        merchant accepts or declines. Throttled 20/min. Needs `shipments.manage`.
+        A role without it gets 403 `permission_denied` with the message "Your role
+        (Viewer) can''t confirm inspections, ask for a new date or acknowledge a result.
+        …"
 
 
         :::info[Buyer portal token]
@@ -2009581,7 +2010891,9 @@ paths:
       summary: Acknowledge Inspection Result
       description: 'Acknowledge a shared result, with an optional `comment` (max 2000).
         Once only: a repeat returns the inspection as it is. 404 while the result
-        isn''t shared with you. Throttled 30/min.
+        isn''t shared with you. Throttled 30/min. Needs `shipments.manage`. A role
+        without it gets 403 `permission_denied` with the message "Your role (Viewer)
+        can''t confirm inspections, ask for a new date or acknowledge a result. …"
 
 
         :::info[Buyer portal token]
@@ -2010007,7 +2011319,7 @@ paths:
       summary: Download Inspection Document
       description: 'Streams a file shared with you on this inspection, with the file''s
         own content type: an attachment, or the report and photos once the result
-        is shared. Throttled 30/min.
+        is shared. Throttled 30/min. Needs `orders.view`.
 
 
         :::info[Buyer portal token]
