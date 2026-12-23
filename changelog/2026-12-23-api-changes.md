@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 82 additions, 15 changes.
+description: This release includes 82 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 82 additions, 15 changes.
+This release includes 82 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -172,8 +172,12 @@ This release includes 82 additions, 15 changes.
   - new response code(s): `422`
 
 ### Returns & RMAs
+- `POST /api/return-receipts` — Create Return Receipt
+  - new response code(s): `409`
 - `GET /api/rmas` — List RMAs
   - new response code(s): `422`
+- `POST /api/rmas/{rma}/receipts` — Create Return Receipt from RMA
+  - new response code(s): `409`
 
 ### Sales Orders
 - `GET /api/sales-orders/list` — List Sales Orders
