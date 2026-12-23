@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 72 additions, 15 changes.
+description: This release includes 74 additions, 15 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 72 additions, 15 changes.
+This release includes 74 additions, 15 changes.
 
 <!-- truncate -->
 
@@ -97,6 +97,8 @@ This release includes 72 additions, 15 changes.
 - `GET /api/reports/days-of-stock-held` — Get Days of Stock Held
 
 ### Sales Orders
+- `POST /api/sales-orders/before-tracking/cancel` — Cancel Sales Orders From Before Tracking
+- `GET /api/sales-orders/before-tracking/review` — Get Open Sales Orders From Before Tracking
 - `GET /api/sales-orders/{salesOrder}/charge-weight-basis` — Get Sales Order Charge Weight Basis
 - `POST /api/sales-orders/{salesOrder}/charge-weight-basis` — Apply Converted Charge Weights to Sales Order
 
