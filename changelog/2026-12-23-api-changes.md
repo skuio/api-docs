@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 45 additions, 13 changes.
+description: This release includes 46 additions, 13 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 45 additions, 13 changes.
+This release includes 46 additions, 13 changes.
 
 <!-- truncate -->
 
@@ -48,6 +48,9 @@ This release includes 45 additions, 13 changes.
 - `PUT /api/management-cost-rates/{managementCostRate}` — Update Management Cost Rate
 - `POST /api/management-cost-rates/{managementCostRate}/archive` — Archive Management Cost Rate
 - `POST /api/management-cost-rates/{managementCostRate}/unarchive` — Unarchive Management Cost Rate
+
+### Google Sheets
+- `POST /api/v2/google/sheets/export-product-data` — Export Product Data to Google Sheets
 
 ### Inventory
 - `GET /api/v2/inventory/levels` — List Inventory Levels
