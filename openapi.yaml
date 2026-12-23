@@ -359959,7 +359959,13 @@ paths:
         `days_of_stock`, `days_of_supply_available_30d`, `days_of_supply_last_year_30d`,
         `days_of_supply_last_year_90d`, `days_of_supply_open_po_30d` and 30 more.
         Sorting, filtering or choosing columns by a cost field gets `403` with `code:
-        cost_visibility` for those users.'
+        cost_visibility` for those users.
+
+
+        **Suggested quantities:** `suggested_reorder_qty` is a whole number of units,
+        rounded up, unless the supplier product has a minimum order quantity (then
+        it is a multiple of that). `adjusted_reorder_qty` rounds up to full cases
+        or purchase units when the product has them.'
       parameters:
       - name: page
         in: query
@@ -591496,6 +591502,11 @@ paths:
         :::
 
 
+        `source_document` names the warehouse transfer or purchase order a receipt
+        was priced from, when that document was found but carries no cost: `{type:
+        "warehouse_transfer" | "purchase_order", id, number}`, or null.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.'
@@ -591628,6 +591639,15 @@ paths:
                                   type: integer
                                 sku:
                                   type: string
+                        source_document:
+                          type: object
+                          properties:
+                            type:
+                              type: string
+                            id:
+                              type: integer
+                            number:
+                              type: string
                   current_page:
                     type: integer
                   last_page:
@@ -591689,6 +591709,10 @@ paths:
                       from_product:
                         id: 457
                         sku: BMM-V2.0
+                    source_document:
+                      type: warehouse_transfer
+                      id: 611
+                      number: WT-00611
                   current_page: 1
                   last_page: 2
                   per_page: 10
@@ -592070,6 +592094,15 @@ paths:
                                 type: integer
                               sku:
                                 type: string
+                      source_document:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                          id:
+                            type: integer
+                          number:
+                            type: string
                   message:
                     type: string
                 example:
@@ -592121,6 +592154,10 @@ paths:
                       from_product:
                         id: 457
                         sku: BMM-V2.0
+                    source_document:
+                      type: warehouse_transfer
+                      id: 611
+                      number: WT-00611
                   message: Cost exception resolved
         '403':
           description: Forbidden
@@ -1220990,7 +1221027,15 @@ paths:
         to an increase, recalculate first-in-first-out for the product and warehouse
         in the background, so past transactions use the stock the new date implies.
         Use Preview Chain Re-date with the adjustment''s `fifo_layer_ids` to see the
-        effect first.'
+        effect first.
+
+
+        **Stock that has already been used (422):** lowering an increase whose units
+        were used moves that use to other stock received by then. When there is not
+        enough, nothing is changed and the answer is 422 with the reason in `message`:
+        "Cannot remove this stock: 4 unit(s) of WIDGET-RED that left on 2026-09-12
+        (movement 123) would have to come from stock received on a later day. Keep
+        this stock, or record the shortfall as inventory debt."'
       requestBody:
         content:
           application/json:
@@ -1280445,8 +1280490,10 @@ paths:
       tags:
       - Costing
       summary: Bulk Archive FIFO Layers
-      description: 'Archives multiple FIFO layers by ID. Only fully utilized layers
-        are archived; partially available layers are skipped.
+      description: 'Archives multiple FIFO layers by ID. Only layers with no units
+        left are archived. When some layers in the request still have units, the others
+        are archived and each layer left alone is listed under `warnings`. When every
+        layer was refused, the response is `422` and each one is listed under `errors`.
 
 
         :::info[Required scope: `inventory:write`]
@@ -1280527,9 +1280574,52 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  errors:
+                    type: object
+                    properties:
+                      id:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                            data:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                  message:
+                    type: string
+                  status:
+                    type: string
+                example:
+                  errors:
+                    id:
+                    - message: The fifo layer '1' cannot be archived since it's not
+                        fully fulfilled
+                      code: FifoLayerNotFullyFulfilled
+                      data:
+                        id: 1
+                  message: The fifo layer '1' cannot be archived since it's not fully
+                    fulfilled
+                  status: failure
         '429': *id001
         '401': *id002
-        '422': *id004
       x-required-scope: inventory:write
       operationId: put-api-fifo-layers-archive
   /api/fifo-layers/unarchive:
@@ -1606807,10 +1606897,9 @@ paths:
       tags:
       - Purchase Orders
       summary: Short-Close PO Line
-      description: 'Short-close a PO line at a smaller `closed_quantity` than originally
-        ordered. Records a short-close event and mutates the line''s `quantity` to
-        the new effective ordered amount. The change also flows into demand-planning
-        coverage.
+      description: 'Short-close a PO line down to a smaller `closed_quantity`. Records
+        a short-close event and lowers the line''s `quantity` to the new effective
+        ordered amount. The change also flows into demand-planning coverage.
 
 
         :::info[Required scope: `purchase-orders:write`]
@@ -1606821,17 +1606910,28 @@ paths:
         :::
 
 
+        A line can carry several active short-closes, for example one per follow-up
+        purchase order: call this again on an already short-closed line to add another
+        on top. Each event keeps its own `released_quantity`, `reason` and follow-up
+        purchase order, every event reports the line''s quantity before any short-close
+        as `original_quantity`, and the line''s quantity is always that original minus
+        the sum of the active releases.
+
+
         Authentication: Requires Bearer token.
 
 
         Request body fields:
 
         - `closed_quantity` (required, numeric, min 0): the new effective ordered
-        quantity. Must be less than the original ordered quantity AND greater than
-        or equal to the already-received quantity.
+        quantity. Must be less than the line''s current ordered quantity AND greater
+        than or equal to the already-received quantity.
 
         - `reason` (optional, nullable, max 500): free-text reason for the short-close,
         recorded on the event.
+
+        - `follow_up_purchase_order_id` (optional, nullable, integer): the purchase
+        order the released units moved to. Must be a different purchase order.
 
         - `shipment_resolution` (optional, nullable): `supplier_short_shipped`. Required
         when the short-close would take units off an open inbound shipment that has
@@ -1606847,10 +1606947,12 @@ paths:
 
         Validation rules (422):
 
-        - A PO line can only have one active short-close at a time — undo the existing
-        one first.
+        - Nothing is left to short-close: every ordered unit is received or already
+        short-closed.
 
-        - `closed_quantity` must be less than the original ordered quantity.
+        - `closed_quantity` must be less than the line''s current ordered quantity.
+
+        - `follow_up_purchase_order_id` is the purchase order being short-closed.
 
         - `closed_quantity` cannot be less than the already-received quantity.
 
@@ -1606863,12 +1606965,7 @@ paths:
         purchase order.
 
 
-        **Requires permission:** `purchase_orders.update`
-
-
-        **Costs and margins:** Only users whose role has the **See costs and margins**
-        permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        **Requires permission:** `purchase_orders.update`'
       requestBody:
         content:
           application/json:
@@ -1606879,11 +1606976,14 @@ paths:
                   type: integer
                 reason:
                   type: string
+                follow_up_purchase_order_id:
+                  type: integer
                 shipment_resolution:
                   type: string
               example:
                 closed_quantity: 60
                 reason: Supplier confirmed only 60 units left the factory.
+                follow_up_purchase_order_id: 482
                 shipment_resolution: supplier_short_shipped
       parameters:
       - name: purchase_order_line
@@ -1607028,8 +1607128,9 @@ paths:
       tags:
       - Purchase Orders
       summary: Undo Short-Close
-      description: 'Reverse a prior short-close event, restoring the PO line''s original
-        ordered quantity.
+      description: 'Reverse one short-close event, handing its released quantity back
+        to the PO line. Other active short-closes on the line stay in place: the line
+        returns to its original quantity minus what they still release.
 
 
         :::info[Required scope: `purchase-orders:write`]
@@ -1607044,8 +1607145,9 @@ paths:
 
 
         The event is marked as undone (with `undone_at` / `undone_by`) rather than
-        deleted, preserving the audit trail. The associated PurchaseOrderLine''s `quantity`
-        is restored to its `original_quantity` from the event.
+        deleted, preserving the audit trail. The line''s `quantity` becomes the event''s
+        `original_quantity` minus the releases of the short-closes that are still
+        active.
 
 
         Validation errors (422):
@@ -1607181,6 +1607283,170 @@ paths:
         '404': *id003
       x-required-scope: purchase-orders:write
       operationId: delete-api-purchase-order-line-short-close-events-short-close-event
+  /api/purchase-order-lines/{purchase_order_line}/short-close-events:
+    get:
+      tags:
+      - Purchase Orders
+      summary: List PO Line Short-Closes
+      description: 'List every short-close recorded on a PO line, newest first: the
+        line''s short-close history. Active short-closes (`is_active: true`) are the
+        ones currently lowering the line''s quantity; undone ones stay in the list
+        with `undone_at` and `undone_by`.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.
+
+
+        Each entry reports the line''s quantity before any short-close (`original_quantity`),
+        the quantity the line was closed down to (`closed_quantity`), the units that
+        short-close released (`released_quantity`), its reason, who closed it and
+        when, and the follow-up purchase order the units moved to, if one was given.
+        `closed_as` is set when the units shipped and never arrived (`receiving_discrepancy`
+        or `vendor_credit`).
+
+
+        The list is not paginated.
+
+
+        **Requires permission:** `purchase_orders.show`'
+      parameters:
+      - name: purchase_order_line
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Purchase order line ID
+        example: '101'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        purchase_order_line_id:
+                          type: integer
+                        original_quantity:
+                          type: integer
+                        closed_quantity:
+                          type: integer
+                        released_quantity:
+                          type: integer
+                        reason:
+                          type: string
+                        closed_as:
+                          type: string
+                          nullable: true
+                        closed_as_label:
+                          type: string
+                          nullable: true
+                        receiving_discrepancy_id:
+                          type: string
+                          nullable: true
+                        closed_at:
+                          type: string
+                        closed_by:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                        follow_up_purchase_order:
+                          type: string
+                          nullable: true
+                        undone_at:
+                          type: string
+                          nullable: true
+                        undone_by:
+                          type: string
+                          nullable: true
+                        is_active:
+                          type: boolean
+                example:
+                  data:
+                  - id: 57
+                    purchase_order_line_id: 101
+                    original_quantity: 100
+                    closed_quantity: 70
+                    released_quantity: 10
+                    reason: Supplier out of stock
+                    closed_as: null
+                    closed_as_label: null
+                    receiving_discrepancy_id: null
+                    closed_at: '2026-11-20T08:02:41.000000Z'
+                    closed_by:
+                      id: 3
+                      name: Dana Reyes
+                    follow_up_purchase_order: null
+                    undone_at: null
+                    undone_by: null
+                    is_active: true
+                  - id: 55
+                    purchase_order_line_id: 101
+                    original_quantity: 100
+                    closed_quantity: 80
+                    released_quantity: 20
+                    reason: Shipment 2 moved to PO-0482
+                    closed_as: null
+                    closed_as_label: null
+                    receiving_discrepancy_id: null
+                    closed_at: '2026-11-17T10:21:06.000000Z'
+                    closed_by:
+                      id: 3
+                      name: Dana Reyes
+                    follow_up_purchase_order:
+                      id: 482
+                      purchase_order_number: PO-0482
+                    undone_at: null
+                    undone_by: null
+                    is_active: true
+                  - id: 54
+                    purchase_order_line_id: 101
+                    original_quantity: 100
+                    closed_quantity: 95
+                    released_quantity: 5
+                    reason: Entered on the wrong line
+                    closed_as: null
+                    closed_as_label: null
+                    receiving_discrepancy_id: null
+                    closed_at: '2026-11-16T09:00:00.000000Z'
+                    closed_by:
+                      id: 3
+                      name: Dana Reyes
+                    follow_up_purchase_order: null
+                    undone_at: '2026-11-16T09:05:12.000000Z'
+                    undone_by:
+                      id: 3
+                      name: Dana Reyes
+                    is_active: false
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:read
+      operationId: get-api-purchase-order-lines-purchase-order-line-short-close-events
   /api/purchase-order-lines/{purchase_order_line}/settle-billing:
     post:
       tags:
