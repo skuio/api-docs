@@ -111016,8 +111016,10 @@ paths:
       tags:
       - Integration Instances
       summary: Delete Integration Instance
-      description: 'Queue deletion of an integration instance. The actual deletion
-        is handled asynchronously via the salesOrderProcessing queue.
+      description: 'Queue deletion of an integration instance. The deletion runs in
+        the background. `data.tracked_job_log_id` is the tracked job to read its outcome
+        from (null when the token does not belong to a user). A delete that fails
+        leaves the connection in place and marks the job failed.
 
 
         :::info[Required scope: `integrations:write`]
@@ -111026,6 +111028,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        SCAN forms and manifests made with a shipping connection are kept, with their
+        labels, without the connection.
 
 
         For a sales-channel connection, every SKU.io sales order on its channel is
@@ -111070,9 +111076,16 @@ paths:
               schema:
                 type: object
                 properties:
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
                   message:
                     type: string
                 example:
+                  data:
+                    tracked_job_log_id: 48211
                   message: Added to the queue.
         '400':
           description: Bad Request
@@ -581118,15 +581131,40 @@ paths:
         would be deducted a second time when their entries arrive. Import a ledger
         export covering the counted date and retry.
 
+        - `count_already_reanchored` — a re-anchor of this same count is still applied;
+        `appliedRunReference` names it. Applying the count again would correct the
+        same difference twice. Reverse that run first, or wait for a newer count the
+        ledger reaches.
+
+
+        `appliedRunReference` is the reference of the standing run when `blockedReason`
+        is `count_already_reanchored`, and null otherwise.
+
 
         `available` is false with `reason` `no_awd_warehouse` when the account has
         none, or `multiple_awd_warehouses` when several are in scope — pass `warehouse_id`
         to choose one.
 
 
-        `shipmentsInGapWindow` counts AWD-to-FBA shipments for this integration that
-        left between the last ledger entry and the count. Zero means nothing moved
-        unrecorded.
+        When `blockedReason` is `ledger_behind_snapshot`, `firstCountAt` is Amazon''s
+        earliest count after the ledger''s last entry: a ledger export has to reach
+        it before a re-anchor can run, and the run then uses the newest count the
+        ledger reaches. It is null otherwise.
+
+
+        `departuresAwaitingLedger` counts AWD-to-FBA shipments for this integration
+        that left after the anchored count, up to Amazon''s newest count (`latestCountAt`),
+        and have no departure on Amazon''s AWD ledger yet; `departuresAwaitingLedgerUnits`
+        is their unit total, counting only shipments whose items have synced; `departuresAwaitingLedgerWithoutItems`
+        is how many have no items yet (while it is above zero the unit total is a
+        floor). `departuresAwaitingLedgerShipments` lists them oldest first: `id`
+        (the FBA inbound shipment), `integrationInstanceId`, `shipmentConfirmationId`,
+        `shipFromCode` (the facility code the ship-from name starts with), `shipFromName`,
+        `shippedAt` and `units` (null until the shipment''s items sync). A shipment
+        counts as leaving AWD when its ship-from is mapped to the AWD warehouse, its
+        name says AWD, or its facility code is one the AWD ledger uses. The correction
+        does not include these units: they leave AWD stock when Amazon''s ledger entries
+        arrive.
 
 
         `overConsumedLayers` lists stock records consumed beyond their own quantity.
@@ -581141,10 +581179,13 @@ paths:
         a counting difference.
 
 
-        `reference` identifies the counted instant and is unique to it. `proposalHash`
-        fingerprints every included row — both must be sent back when applying, so
-        a proposal that changed while it was being reviewed is refused rather than
-        silently applied with different numbers.
+        `reference` identifies the counted instant: `SKUIO-REANCHOR-<count date and
+        time>`. When earlier runs of the same count have been reversed, the next run
+        gets a numbered suffix (`-2`, `-3`, …), so every run keeps its own reference
+        and a reversed run keeps its history. `proposalHash` fingerprints every included
+        row — both must be sent back when applying, so a proposal that changed while
+        it was being reviewed is refused rather than silently applied with different
+        numbers.
 
 
         Authentication: requires a Bearer token.
@@ -581191,7 +581232,13 @@ paths:
                         snapshotAt: '2026-09-02 15:20:32'
                         ledgerCompleteThrough: '2026-09-02 19:04:45'
                         ledgerReachesSnapshot: true
-                        shipmentsInGapWindow: 0
+                        firstCountAt: null
+                        appliedRunReference: null
+                        departuresAwaitingLedger: 0
+                        departuresAwaitingLedgerUnits: 0
+                        departuresAwaitingLedgerWithoutItems: 0
+                        departuresAwaitingLedgerShipments: []
+                        latestCountAt: '2026-09-04 19:10:15'
                         overConsumedLayers:
                         - id: 24044
                           product_id: 5127
@@ -581241,7 +581288,55 @@ paths:
                         snapshotAt: '2026-09-04 19:10:15'
                         ledgerCompleteThrough: '2026-09-02 06:52:36'
                         ledgerReachesSnapshot: false
-                        shipmentsInGapWindow: 1
+                        firstCountAt: '2026-09-03 19:08:51'
+                        appliedRunReference: null
+                        departuresAwaitingLedger: 1
+                        departuresAwaitingLedgerUnits: 36
+                        departuresAwaitingLedgerWithoutItems: 0
+                        departuresAwaitingLedgerShipments:
+                        - id: 5123
+                          integrationInstanceId: 1
+                          shipmentConfirmationId: FBA18XK2P9QZ
+                          shipFromCode: IUSF
+                          shipFromName: IUSF - Mount Pocono, PA
+                          shippedAt: '2026-09-03 14:10:00'
+                          units: 36
+                        latestCountAt: '2026-09-04 19:10:15'
+                        overConsumedLayers: []
+                        productsWithUnconsumedDepartures: 0
+                        productsAffected: 0
+                        reducedCount: 0
+                        increasedCount: 0
+                        absentFromAmazonCount: 0
+                        reducedUnits: 0
+                        increasedUnits: 0
+                        netUnits: 0
+                        netValue: 0
+                        wholeCartonCount: 0
+                        reference: ''
+                        proposalHash: ''
+                        rows: []
+                example-2:
+                  summary: 200 Blocked — count already re-anchored
+                  value:
+                    data:
+                      available: true
+                      warehouse:
+                        id: 11
+                        name: AWD US (Amazon)
+                      preview:
+                        canRun: false
+                        blockedReason: count_already_reanchored
+                        snapshotAt: '2026-09-02 15:20:32'
+                        ledgerCompleteThrough: '2026-09-02 19:04:45'
+                        ledgerReachesSnapshot: true
+                        firstCountAt: null
+                        appliedRunReference: SKUIO-REANCHOR-2026-09-02-152032-2
+                        departuresAwaitingLedger: 0
+                        departuresAwaitingLedgerUnits: 0
+                        departuresAwaitingLedgerWithoutItems: 0
+                        departuresAwaitingLedgerShipments: []
+                        latestCountAt: '2026-09-04 19:10:15'
                         overConsumedLayers: []
                         productsWithUnconsumedDepartures: 0
                         productsAffected: 0
@@ -581286,8 +581381,16 @@ paths:
         retrying it would correct a second time on top.
 
 
-        Applying the same `reference` twice is refused, whether or not the earlier
-        correction was reversed. A genuine redo needs a fresh count.
+        A count can stand re-anchored only once: while a run of it is still applied,
+        applying it again is refused. After that run is reversed the same count can
+        be re-anchored again; the preview then offers the next numbered reference
+        (`-2`, `-3`, …) and the reversed run keeps its own.
+
+
+        Refusals the operator can act on — the run is blocked, the proposal changed
+        since it was previewed, the count is already re-anchored, another request
+        applied the same reference first — return HTTP 422 with `message` explaining
+        why and `data` `{"applied": false, "reason": "refused"}`. Nothing is written.
 
 
         Request fields:
@@ -581415,27 +581518,26 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Validation error
+                  value:
+                    message: The reference field is required.
+                    errors:
                       reference:
-                        type: array
-                        items:
-                          type: string
+                      - The reference field is required.
                       proposal_hash:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: The reference field is required.
-                  errors:
-                    reference:
-                    - The reference field is required.
-                    proposal_hash:
-                    - The proposal hash field is required.
+                      - The proposal hash field is required.
+                example-1:
+                  summary: 422 Refused — count already re-anchored
+                  value:
+                    status: failure
+                    message: Amazon's count is already re-anchored by SKUIO-REANCHOR-2026-09-02-152032.
+                      Reverse that run first, or wait for a newer count the AWD ledger
+                      reaches.
+                    data:
+                      applied: false
+                      reason: refused
         '429': *id001
         '401': *id002
         '403': *id005
@@ -581592,7 +581694,7 @@ paths:
         as a second, silent correction. Both are undone together or neither is.
 
 
-        Refused when:
+        Refused with HTTP 422 (and a `message` saying why; nothing is changed) when:
 
         - stock created by the correction has since been consumed by later movement
         — removing it then would leave those consumptions with nothing to draw from;
@@ -895762,6 +895864,15 @@ paths:
         exist.
 
 
+        SCAN forms and manifests made with this connection are kept, with their labels,
+        without the connection.
+
+
+        When a user''s own token makes the request, the delete is a tracked job: read
+        its outcome from the tracked job log. A delete that fails leaves the connection
+        in place and marks the job failed.
+
+
         Authentication: Requires a Bearer token.
 
 
@@ -929407,6 +929518,15 @@ paths:
         exist.
 
 
+        SCAN forms and manifests made with this connection are kept, with their labels,
+        without the connection.
+
+
+        When a user''s own token makes the request, the delete is a tracked job: read
+        its outcome from the tracked job log. A delete that fails leaves the connection
+        in place and marks the job failed.
+
+
         Authentication: Requires a Bearer token.
 
 
@@ -935669,6 +935789,15 @@ paths:
         Returns 202 Accepted. Returns 404 for an unknown instance.
 
 
+        SCAN forms and manifests made with this connection are kept, with their labels,
+        without the connection.
+
+
+        When a user''s own token makes the request, the delete is a tracked job: read
+        its outcome from the tracked job log. A delete that fails leaves the connection
+        in place and marks the job failed.
+
+
         Authentication: Requires a Bearer token.
 
 
@@ -935693,9 +935822,16 @@ paths:
               schema:
                 type: object
                 properties:
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
                   message:
                     type: string
                 example:
+                  data:
+                    tracked_job_log_id: 48211
                   message: Shippo disconnect queued.
         '403':
           description: Forbidden
@@ -945238,6 +945374,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        SCAN forms and manifests made with this connection are kept, with their labels,
+        without the connection.
 
 
         Authentication: Requires Bearer token.
@@ -1118807,6 +1118947,15 @@ paths:
         or company has not already given. Omit or send `null` to inherit.
 
 
+        **Serial tracking.** `tracks_serials` (boolean, optional) turns serial number
+        tracking on or off for the product; omitted or null leaves it unchanged. `serial_generation_mode`
+        (string, optional) — `none` or `manual` (you send the serials when stock is
+        received) or `auto` (SKU.io generates any you don''t send). The same three
+        serial fields are accepted on each entry of `variations`. Tracking can''t
+        be turned off while the product requires a serial number for every unit (422
+        on `tracks_serials`).
+
+
         **Serial format.** `serial_format_override`, when set, must include a sequence
         token, `{seq}` or `{seq:N}`, so every generated serial is different. A format
         without one fails with 422 on `serial_format_override`.
@@ -1118966,6 +1119115,10 @@ paths:
                   type: string
                 type:
                   type: string
+                tracks_serials:
+                  type: boolean
+                serial_generation_mode:
+                  type: string
                 is_lot_tracked:
                   type: boolean
                 lot_tracking_method:
@@ -1119078,6 +1119231,8 @@ paths:
                 sku: SKU-001-UPDATED
                 name: Updated Blue Widget
                 type: standard
+                tracks_serials: true
+                serial_generation_mode: manual
                 is_lot_tracked: true
                 lot_tracking_method: fifo
                 shelf_life_days: 180
@@ -1119690,6 +1119845,13 @@ paths:
         or company has not already given. Omit or send `null` to inherit.
 
 
+        **Serial tracking.** `tracks_serials` (boolean, optional) turns serial number
+        tracking on or off for the product; omitted or null leaves it off. `serial_generation_mode`
+        (string, optional) — `none` or `manual` (you send the serials when stock is
+        received) or `auto` (SKU.io generates any you don''t send). The same three
+        serial fields are accepted on each entry of `variations`.
+
+
         **Serial format.** `serial_format_override`, when set, must include a sequence
         token, `{seq}` or `{seq:N}`, so every generated serial is different. A format
         without one fails with 422 on `serial_format_override`.
@@ -1119809,6 +1119971,10 @@ paths:
                 name:
                   type: string
                 type:
+                  type: string
+                tracks_serials:
+                  type: boolean
+                serial_generation_mode:
                   type: string
                 is_lot_tracked:
                   type: boolean
@@ -1120006,6 +1120172,8 @@ paths:
                 sku: SKU-NEW-001
                 name: New Product
                 type: standard
+                tracks_serials: true
+                serial_generation_mode: manual
                 is_lot_tracked: true
                 lot_tracking_method: fifo
                 shelf_life_days: 180
@@ -1689977,7 +1690145,9 @@ paths:
         match the line quantity (in Auto generation mode it may be shorter, and the
         rest are generated), must not repeat a serial, and must not name a serial
         that already exists. Otherwise the request returns **422** with a message
-        naming the serial.
+        naming the serial. Serials sent for a product that isn''t serial-tracked return
+        **422** on that line''s `serials` and nothing is saved: turn on `tracks_serials`
+        for the product first, or leave the serials out.
 
 
         **Requires permission:** `purchase_orders.receive`
@@ -1690401,18 +1690571,21 @@ paths:
         \ `expiry_date`, `quantity`, `lot_notes`. Quantities must add up to the line\
         \ quantity; lot-tracked products need a batch number and expiry date on every\
         \ lot.\n  - `lines.*.serials[]` (array of strings, optional): one per unit\
-        \ for serialized products.\n\nResponds 201 with the purchase order, inbound\
-        \ shipment and receipt it created.\n\n**Costs and margins:** When a user without\
-        \ the **See costs and margins** permission (`costs.view`) sends `unit_cost`,\
-        \ the field is ignored and the stored value is kept.\n\n**Maker's lot required\
-        \ at receiving.** When a lot-tracked product requires the maker's lot (the\
-        \ product's `lot_required_on_receipt`, or the company default `lot_required_on_receipt`\
-        \ in inventory settings), a line received without a batch number is refused\
-        \ with 422 and nothing is received: `\"<SKU> needs the maker's lot number\
-        \ before it can be received.\"`. When an expiry date is required (`expiry_required_on_receipt`),\
-        \ a lot without one is refused the same way: `\"<SKU> needs an expiry date\
-        \ before it can be received.\"`. With both off (the default), a blank lot\
-        \ gets a generated lot number as before."
+        \ for serialized products. Serials sent for a product that isn't serial-tracked\
+        \ return **422** on that line's `serials` and nothing is saved: turn on `tracks_serials`\
+        \ for the product first, or leave the serials out.\n\nResponds 201 with the\
+        \ purchase order, inbound shipment and receipt it created.\n\n**Costs and\
+        \ margins:** When a user without the **See costs and margins** permission\
+        \ (`costs.view`) sends `unit_cost`, the field is ignored and the stored value\
+        \ is kept.\n\n**Maker's lot required at receiving.** When a lot-tracked product\
+        \ requires the maker's lot (the product's `lot_required_on_receipt`, or the\
+        \ company default `lot_required_on_receipt` in inventory settings), a line\
+        \ received without a batch number is refused with 422 and nothing is received:\
+        \ `\"<SKU> needs the maker's lot number before it can be received.\"`. When\
+        \ an expiry date is required (`expiry_required_on_receipt`), a lot without\
+        \ one is refused the same way: `\"<SKU> needs an expiry date before it can\
+        \ be received.\"`. With both off (the default), a blank lot gets a generated\
+        \ lot number as before."
       requestBody:
         content:
           application/json:
@@ -1690561,6 +1690734,17 @@ paths:
                       lines.1.bin_allocations:
                       - The bin quantities must add up to the quantity received (40).
                 example-1:
+                  summary: Serials for a product that is not serial-tracked
+                  value:
+                    message: GRN-1 isn't tracked by serial number, so its serials
+                      can't be recorded. Turn on serial tracking for the product,
+                      or receive it without serials.
+                    errors:
+                      lines.0.serials:
+                      - GRN-1 isn't tracked by serial number, so its serials can't
+                        be recorded. Turn on serial tracking for the product, or receive
+                        it without serials.
+                example-2:
                   summary: Dated before a closed stock take
                   value:
                     message: 'This receipt is dated on or before a closed stock take:
@@ -1694646,10 +1694830,13 @@ paths:
         \ A non-empty list must match the line quantity (in Auto generation mode it\
         \ may be shorter, and the rest are generated), must not repeat a serial, and\
         \ must not name a serial that already exists. Otherwise the request returns\
-        \ **422** with a message naming the serial.\n\n**Product lifecycle warnings:**\
-        \ receiving is never refused for lifecycle reasons, but when a received product's\
-        \ lifecycle state is set to warn on receiving open purchase orders, a successful\
-        \ response also carries `warnings`, keyed by the receipt line (`receipt_lines.{i}.inbound_shipment_line_id`),\
+        \ **422** with a message naming the serial. Serials sent for a product that\
+        \ isn't serial-tracked return **422** on that line's `serials` and nothing\
+        \ is saved: turn on `tracks_serials` for the product first, or leave the serials\
+        \ out.\n\n**Product lifecycle warnings:** receiving is never refused for lifecycle\
+        \ reasons, but when a received product's lifecycle state is set to warn on\
+        \ receiving open purchase orders, a successful response also carries `warnings`,\
+        \ keyed by the receipt line (`receipt_lines.{i}.inbound_shipment_line_id`),\
         \ each entry `{message, code: \"ProductLifecycleReceivingWarning\", data:\
         \ {product_id}}`.\n\n**Requires permission:** `purchase_orders.receive`\n\n\
         **Costs and margins:** For users whose role lacks the **See costs and margins**\
@@ -1738005,7 +1738192,11 @@ paths:
 
 
         Allowed sorts: id, ship_date, created_at, item_count (prefix `-` for descending;
-        default `-id`). Pagination: `page`, `per_page` (default 10).'
+        default `-id`). Pagination: `page`, `per_page` (default 10).
+
+
+        `integration_instance.id` and `.name` are null once the shipping connection
+        that made the form was deleted; the form is kept.'
       parameters: []
       responses:
         '200':
@@ -1738461,7 +1738652,11 @@ paths:
         :::
 
 
-        Requires `fulfillment_orders.index`.'
+        Requires `fulfillment_orders.index`.
+
+
+        `integration_instance.id` and `.name` are null once the shipping connection
+        that made the form was deleted; the form is kept.'
       parameters:
       - name: shippingScanForm
         in: path
@@ -2065473,8 +2065668,11 @@ paths:
         \ mode it may be shorter), must not repeat a serial, and on an inbound direction\
         \ must not name a serial that already exists; on an outbound direction the\
         \ Require exact match availability rules apply. Otherwise the request returns\
-        \ **422** with a message naming the serial.\n\n`adjustment_reason` (optional):\
-        \ why stock was lost or recovered. One of `shrinkage`, `lost`, `stolen`, `damaged`,\
+        \ **422** with a message naming the serial. On an inbound direction, serials\
+        \ sent for a product that isn't serial-tracked return **422** on that line's\
+        \ `serials` and nothing is saved: turn on `tracks_serials` for the product\
+        \ first, or leave the serials out.\n\n`adjustment_reason` (optional): why\
+        \ stock was lost or recovered. One of `shrinkage`, `lost`, `stolen`, `damaged`,\
         \ `expired`. Decides which account the cost posts to; omit it to post to Cost\
         \ of Goods Sold.\n\n**Costs and margins:** When a user without the **See costs\
         \ and margins** permission (`costs.view`) sends `unit_cost`, the field is\
