@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 46 additions, 13 changes.
+description: This release includes 56 additions, 13 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 46 additions, 13 changes.
+This release includes 56 additions, 13 changes.
 
 <!-- truncate -->
 
@@ -80,6 +80,18 @@ This release includes 46 additions, 13 changes.
 ### Sales Orders
 - `GET /api/sales-orders/{salesOrder}/charge-weight-basis` — Get Sales Order Charge Weight Basis
 - `POST /api/sales-orders/{salesOrder}/charge-weight-basis` — Apply Converted Charge Weights to Sales Order
+
+### Settle
+- `GET /api/settle/bill-payments` — List Settle Bill Payments
+- `GET /api/settle/bills` — List Settle Bills
+- `GET /api/settle/instances` — List Settle Instances
+- `POST /api/settle/instances` — Connect Settle Instance
+- `POST /api/settle/instances/verify` — Verify Settle Access Token
+- `DELETE /api/settle/instances/{instance}` — Disconnect Settle Instance
+- `POST /api/settle/instances/{instance}/sync` — Sync Settle Instance
+- `POST /api/settle/instances/{instance}/test` — Test Settle Connection
+- `GET /api/settle/vendors` — List Settle Vendors
+- `PUT /api/settle/vendors/{vendor}/supplier` — Match Settle Vendor To Supplier
 
 ### Team
 - `GET /api/supplier-portal/users/roles` — List Portal Roles
