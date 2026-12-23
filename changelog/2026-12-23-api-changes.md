@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-23
-description: This release includes 66 additions, 15 changes.
+description: This release includes 72 additions, 15 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-23
 ---
 
-This release includes 66 additions, 15 changes.
+This release includes 72 additions, 15 changes.
 
 <!-- truncate -->
 
@@ -48,6 +48,10 @@ This release includes 66 additions, 15 changes.
 - `POST /api/amazon/unified/awd/re-anchor/holds/{hold}/keep` — Keep AWD Re-anchor Write-down
 - `POST /api/amazon/unified/awd/re-anchor/holds/{hold}/release` — Deduct Held AWD Departure
 
+### Channel Order History
+- `GET /api/woo-commerce/{integrationInstance}/order-history/statuses` — List WooCommerce Custom Order Statuses
+- `PUT /api/woo-commerce/{integrationInstance}/order-history/statuses` — Update WooCommerce Custom Order Statuses
+
 ### Costing
 - `POST /api/cost-entries/{costEntry}/allocate/warehouse/{warehouse}` — Allocate Cost Entry to Location
 - `GET /api/management-cost-rates` — List Management Cost Rates
@@ -75,6 +79,9 @@ This release includes 66 additions, 15 changes.
 - `POST /api/manufacturing/mo-component-lines/{moComponentLine}/not-used` — Mark Manufacturing Order Part Not Used
 - `POST /api/manufacturing/mo-component-lines/{moComponentLine}/swap` — Swap Manufacturing Order Part
 
+### Purchase Invoices
+- `POST /api/purchase-invoices/duplicate-check` — Check Supplier Invoice for Duplicates
+
 ### Purchase Orders
 - `GET /api/purchase-order-lines/{purchase_order_line}/short-close-events` — List PO Line Short-Closes
 - `GET /api/purchase-orders/{purchase_order}/bill-deliveries` — List Purchase Order Bill Deliveries
@@ -85,6 +92,9 @@ This release includes 66 additions, 15 changes.
 
 ### Reporting
 - `GET /api/reporting/contribution-margin/by-warehouse` — Get Contribution Margin by Location
+- `GET /api/reporting/sales-tax/gst-hst-return` — Get GST/HST Return (Canada)
+- `GET /api/reporting/sales-tax/gst-hst-return/documents` — List GST/HST Return Documents
+- `GET /api/reports/days-of-stock-held` — Get Days of Stock Held
 
 ### Sales Orders
 - `GET /api/sales-orders/{salesOrder}/charge-weight-basis` — Get Sales Order Charge Weight Basis
