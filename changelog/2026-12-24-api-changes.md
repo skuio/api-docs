@@ -1,18 +1,22 @@
 ---
 title: API changes — 2026-12-24
-description: This release includes 21 additions.
+description: This release includes 23 additions.
 authors: [product-team]
 tags: [added]
 date: 2026-12-24
 ---
 
-This release includes 21 additions.
+This release includes 23 additions.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Sales Orders
+- `GET /api/sales-order-lines/{salesOrderLine}/cancellations` — List Sales Order Line Cancellations
+- `GET /api/sales-orders/{salesOrder}/cancellations` — List Sales Order Cancellations
 
 ### ShippingEasy
 - `POST /api/shippingeasy` — Create ShippingEasy Integration
