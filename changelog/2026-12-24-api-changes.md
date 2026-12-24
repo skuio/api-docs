@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-24
-description: This release includes 161 additions, 6 changes.
+description: This release includes 200 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-24
 ---
 
-This release includes 161 additions, 6 changes.
+This release includes 200 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -14,38 +14,46 @@ This release includes 161 additions, 6 changes.
 
 ## Added
 
+### Adjustments & Transfers
+- `GET /api/v2/floor/adjust/products/{productId}/available-lots` — List Lots for Scanned Adjustment
+- `GET /api/v2/floor/send/products/{productId}/available-lots` — List Lots for Scanned Transfer
+
+### Assemblies
+- `GET /api/assemblies/assemble-impact` — Preview Assembly Impact
+
+### Custom Report Builder
+- `GET /api/odata/connector` — Download Power BI Connector
+
 ### Google Sheets
 - `GET /api/v2/google/spreadsheets` — List Google Spreadsheets
 - `GET /api/v2/google/spreadsheets/{spreadsheet}` — Get Google Spreadsheet
 
 ### Held Sales
 - `GET /api/held-sales` — List Held Sales
-- `POST /api/held-sales/post` — Bulk Post Held Sales
-- `POST /api/held-sales/{heldSale}/cancel` — Cancel Held Sale
-- `POST /api/held-sales/{heldSale}/post` — Post Held Sale
 
 ### Integration Instances
 - `GET /api/integration-instances/{integrationInstance}/hold-short-sales` — Get Hold Short Sales Setting
-- `PATCH /api/integration-instances/{integrationInstance}/hold-short-sales` — Update Hold Short Sales Setting
+
+### Inventory
+- `GET /api/stock-checks` — List Stock Checks
+- `GET /api/stock-ownership-changes` — List Stock Ownership Changes
+- `GET /api/stock-ownership-changes/export` — Export Stock Ownership Changes
+- `GET /api/stock-ownership-changes/{stockOwnershipChange}` — Get Stock Ownership Change
+- `GET /api/v2/floor/stock-owners` — List Stock Owners of a Floor Warehouse
+
+### Inventory Debt
+- `GET /api/inventory/debt/claims/{claim}/sister-stock` — Get Sister Stock for Inventory Debt Claim
 
 ### Ledger (Accounting v2)
 - `GET /api/accounting-connections` — List Accounting Companies
-- `POST /api/accounting-connections/authorize` — Start Company Sign-In
 - `GET /api/accounting-connections/{connection}/deletion-check` — Check Company Disconnection
 - `GET /api/accounting-connections/{connection}/mappings` — Get Unmapped Counts
 - `GET /api/accounting-connections/{connection}/mappings/copy` — Preview Mapping Copy
-- `POST /api/accounting-connections/{connection}/mappings/copy` — Copy Mappings
-- `POST /api/accounting-connections/{connection}/organisation` — Choose Xero Organisation
-- `POST /api/accounting-connections/{connection}/pause` — Pause Sending
 - `GET /api/accounting-connections/{connection}/preview` — Preview First Sending
 - `GET /api/accounting-connections/{connection}/sharing` — Get Company Sharing
-- `POST /api/accounting-connections/{connection}/start` — Start Sending
-- `POST /api/ledger/close/periods/{period}/start-all` — Start Period Close For All Legal Entities
 - `GET /api/legal-entities/accounting-assignments` — List Accounting Assignments
 - `DELETE /api/legal-entities/{legalEntity}/accounting-assignment/change-company` — Cancel Accounting Company Change
-- `POST /api/legal-entities/{legalEntity}/accounting-assignment/change-company` — Change Accounting Company
 - `GET /api/legal-entities/{legalEntity}/accounting-assignment/documents-to-void` — List Documents to Void
-- `POST /api/legal-entities/{legalEntity}/accounting-assignment/void-left` — Void Documents Left Behind
 
 ### Legal Entities
 - `GET /api/bills/{bill}/legal-entity` — Preview Bill Legal Entity Change
@@ -53,22 +61,16 @@ This release includes 161 additions, 6 changes.
 - `GET /api/customers/{customer}/legal-entity-availability` — Get Customer Legal Entity Availability
 - `GET /api/customers/{customer}/legal-entity-settings` — Get Customer Legal Entity Settings
 - `GET /api/integration-instances/{integrationInstance}/store-mappings` — List Sales Channel Store Mappings
-- `POST /api/integration-instances/{integrationInstance}/store-mappings/refresh` — Refresh Sales Channel Store Mappings
 - `GET /api/legal-entities` — List Legal Entities
-- `POST /api/legal-entities` — Create Legal Entity
 - `GET /api/legal-entities/context` — Get Legal Entity Context
 - `DELETE /api/legal-entities/{legalEntity}` — Delete Legal Entity
 - `GET /api/legal-entities/{legalEntity}` — Get Legal Entity
 - `GET /api/legal-entities/{legalEntity}/access` — List Legal Entity Access
 - `GET /api/legal-entities/{legalEntity}/account-mappings` — List Legal Entity Account Mappings
-- `POST /api/legal-entities/{legalEntity}/activate` — Activate Legal Entity
 - `GET /api/legal-entities/{legalEntity}/activity` — List Legal Entity Activity
 - `GET /api/legal-entities/{legalEntity}/bank-accounts` — List Legal Entity Bank Accounts
-- `POST /api/legal-entities/{legalEntity}/bank-accounts` — Create Legal Entity Bank Account
 - `DELETE /api/legal-entities/{legalEntity}/bank-accounts/{bankAccount}` — Delete Legal Entity Bank Account
 - `GET /api/legal-entities/{legalEntity}/bank-accounts/{bankAccount}` — Get Legal Entity Bank Account
-- `POST /api/legal-entities/{legalEntity}/cancel-activation` — Cancel Legal Entity Activation
-- `POST /api/legal-entities/{legalEntity}/cancel-deactivation` — Cancel Legal Entity Deactivation
 - `GET /api/legal-entities/{legalEntity}/deactivation-check` — Check Legal Entity Deactivation
 - `DELETE /api/legal-entities/{legalEntity}/logo` — Delete Legal Entity Logo
 - `GET /api/legal-entities/{legalEntity}/number-series` — List Legal Entity Number Series
@@ -87,10 +89,22 @@ This release includes 161 additions, 6 changes.
 - `GET /api/stores/{store}/legal-entity` — Get Store Legal Entity
 - `GET /api/suppliers/{supplier}/legal-entity-availability` — Get Supplier Legal Entity Availability
 - `GET /api/suppliers/{supplier}/legal-entity-settings` — Get Supplier Legal Entity Settings
-- `GET /api/vendor-credits/{vendorCredit}/legal-entity` — Preview Vendor Credit Legal Entity Change
-- `GET /api/vendor-deposits/{vendorDeposit}/legal-entity` — Preview Vendor Deposit Legal Entity Change
-- `GET /api/warehouse-transfers/{warehouseTransfer}/legal-entity` — Preview Warehouse Transfer Legal Entity Change
-- `GET /api/warehouses/{warehouse}/legal-entity` — Get Warehouse Legal Entity
+
+### Packing
+- `GET /api/v2/pack/fulfillment-orders/{fulfillmentOrder}/packing-slip` — Get Pack Packing Slip
+
+### Products
+- `GET /api/products/{product}/owner-planning-settings` — Get Planning Levels by Legal Entity
+
+### Purchase Receipts
+- `GET /api/v2/floor/receivables/inbound-shipments/{inboundShipment}` — Get Receivable Inbound Shipment
+- `GET /api/v2/floor/receivables/inspections/decisions/{decision}/requirement` — Get a Receivable Inspection Requirement
+- `DELETE /api/v2/floor/receivables/inspections/{inspection}` — Discard a Receivable Inspection
+- `GET /api/v2/floor/receivables/purchase-orders/{purchaseOrder}` — Get Receivable Purchase Order
+- `GET /api/v2/floor/receivables/purchase-orders/{purchaseOrder}/checklists` — List Receivable Purchase Order Checklists
+- `GET /api/v2/floor/receivables/purchase-orders/{purchaseOrder}/lines` — List Receivable Purchase Order Lines
+- `GET /api/v2/floor/receivables/purchase-orders/{purchaseOrder}/plan` — Get Receivable Purchase Order Receiving Plan
+- `GET /api/v2/floor/receivables/warehouse-transfers/{warehouseTransfer}` — Get Receivable Warehouse Transfer
 
 ### Sales Orders
 - `GET /api/sales-order-lines/{salesOrderLine}/cancellations` — List Sales Order Line Cancellations
@@ -132,7 +146,11 @@ This release includes 161 additions, 6 changes.
 - `GET /api/supplier-order-deliveries/{supplier_order_delivery}/file` — Download Supplier Order Delivery File
 - `GET /api/suppliers/{supplier}/connections-overview` — Get Supplier Connections Overview
 
-_…plus 61 more (see the API reference)._
+### Warehouses
+- `GET /api/v2/warehouse-locations/pick-plan` — Get Pick Plan
+- `GET /api/v2/warehouse-locations/put-away-suggestion` — Get Put-Away Suggestion
+
+_…plus 100 more (see the API reference)._
 
 ## Changed
 
