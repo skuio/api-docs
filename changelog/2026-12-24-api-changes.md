@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-24
-description: This release includes 200 additions, 6 changes.
+description: This release includes 205 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-24
 ---
 
-This release includes 200 additions, 6 changes.
+This release includes 205 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -17,6 +17,11 @@ This release includes 200 additions, 6 changes.
 ### Adjustments & Transfers
 - `GET /api/v2/floor/adjust/products/{productId}/available-lots` — List Lots for Scanned Adjustment
 - `GET /api/v2/floor/send/products/{productId}/available-lots` — List Lots for Scanned Transfer
+
+### Amazon
+- `GET /api/amazon/review-requests` — List Review Requests
+- `GET /api/amazon/review-requests/sales-orders/{salesOrder}` — Get Sales Order Review Request
+- `GET /api/amazon/review-requests/summary` — Get Review Request Summary
 
 ### Assemblies
 - `GET /api/assemblies/assemble-impact` — Preview Assembly Impact
@@ -90,9 +95,6 @@ This release includes 200 additions, 6 changes.
 - `GET /api/suppliers/{supplier}/legal-entity-availability` — Get Supplier Legal Entity Availability
 - `GET /api/suppliers/{supplier}/legal-entity-settings` — Get Supplier Legal Entity Settings
 
-### Packing
-- `GET /api/v2/pack/fulfillment-orders/{fulfillmentOrder}/packing-slip` — Get Pack Packing Slip
-
 ### Products
 - `GET /api/products/{product}/owner-planning-settings` — Get Planning Levels by Legal Entity
 
@@ -146,11 +148,7 @@ This release includes 200 additions, 6 changes.
 - `GET /api/supplier-order-deliveries/{supplier_order_delivery}/file` — Download Supplier Order Delivery File
 - `GET /api/suppliers/{supplier}/connections-overview` — Get Supplier Connections Overview
 
-### Warehouses
-- `GET /api/v2/warehouse-locations/pick-plan` — Get Pick Plan
-- `GET /api/v2/warehouse-locations/put-away-suggestion` — Get Put-Away Suggestion
-
-_…plus 100 more (see the API reference)._
+_…plus 105 more (see the API reference)._
 
 ## Changed
 
