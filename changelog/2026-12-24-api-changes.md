@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-24
-description: This release includes 158 additions, 5 changes.
+description: This release includes 161 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-24
 ---
 
-This release includes 158 additions, 5 changes.
+This release includes 161 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -69,10 +69,8 @@ This release includes 158 additions, 5 changes.
 - `GET /api/legal-entities/{legalEntity}/bank-accounts/{bankAccount}` — Get Legal Entity Bank Account
 - `POST /api/legal-entities/{legalEntity}/cancel-activation` — Cancel Legal Entity Activation
 - `POST /api/legal-entities/{legalEntity}/cancel-deactivation` — Cancel Legal Entity Deactivation
-- `POST /api/legal-entities/{legalEntity}/deactivate` — Deactivate Legal Entity
 - `GET /api/legal-entities/{legalEntity}/deactivation-check` — Check Legal Entity Deactivation
 - `DELETE /api/legal-entities/{legalEntity}/logo` — Delete Legal Entity Logo
-- `POST /api/legal-entities/{legalEntity}/logo` — Upload Legal Entity Logo
 - `GET /api/legal-entities/{legalEntity}/number-series` — List Legal Entity Number Series
 - `GET /api/legal-entities/{legalEntity}/readiness` — Get Legal Entity Readiness
 - `GET /api/legal-entities/{legalEntity}/tax-registrations` — List Legal Entity Tax Registrations
@@ -113,6 +111,10 @@ This release includes 158 additions, 5 changes.
 - `GET /api/shippingeasy/{integrationInstance}/stores` — List ShippingEasy Stores
 - `GET /api/shippingeasy/{integrationInstance}/warehouses` — List ShippingEasy Warehouse Mappings
 
+### Supplier Promotions
+- `GET /api/supplier-promotions` — List Supplier Promotions
+- `GET /api/supplier-promotions/summary` — Get Supplier Promotion Counts
+
 ### Suppliers
 - `GET /api/purchase-orders/{purchase_order}/delivery-timeline` — Get Purchase Order Delivery Timeline
 - `GET /api/supplier-connection-order-fields` — List Supplier Order Fields
@@ -130,7 +132,7 @@ This release includes 158 additions, 5 changes.
 - `GET /api/supplier-order-deliveries/{supplier_order_delivery}/file` — Download Supplier Order Delivery File
 - `GET /api/suppliers/{supplier}/connections-overview` — Get Supplier Connections Overview
 
-_…plus 58 more (see the API reference)._
+_…plus 61 more (see the API reference)._
 
 ## Changed
 
@@ -143,6 +145,10 @@ _…plus 58 more (see the API reference)._
 ### Purchase Orders
 - `PUT /api/purchase-orders/{purchase_order}/submit` — Submit PO to Supplier
   - new response code(s): `409`
+
+### Reporting
+- `GET /api/reporting/inventory-valuation/drilldown/category` — Get Inventory Valuation Drilldown by Category
+  - new parameter(s): `product_id`, `warehouse_id`
 
 ### TikTok Shop
 - `POST /api/tiktok-shop/integration-instances/{integration_instance_id}/orders/refresh-one` — Refresh Single Order
