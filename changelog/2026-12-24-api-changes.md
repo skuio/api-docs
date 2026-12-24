@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-24
-description: This release includes 151 additions, 5 changes.
+description: This release includes 158 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-24
 ---
 
-This release includes 151 additions, 5 changes.
+This release includes 158 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -17,6 +17,16 @@ This release includes 151 additions, 5 changes.
 ### Google Sheets
 - `GET /api/v2/google/spreadsheets` — List Google Spreadsheets
 - `GET /api/v2/google/spreadsheets/{spreadsheet}` — Get Google Spreadsheet
+
+### Held Sales
+- `GET /api/held-sales` — List Held Sales
+- `POST /api/held-sales/post` — Bulk Post Held Sales
+- `POST /api/held-sales/{heldSale}/cancel` — Cancel Held Sale
+- `POST /api/held-sales/{heldSale}/post` — Post Held Sale
+
+### Integration Instances
+- `GET /api/integration-instances/{integrationInstance}/hold-short-sales` — Get Hold Short Sales Setting
+- `PATCH /api/integration-instances/{integrationInstance}/hold-short-sales` — Update Hold Short Sales Setting
 
 ### Ledger (Accounting v2)
 - `GET /api/accounting-connections` — List Accounting Companies
@@ -63,12 +73,9 @@ This release includes 151 additions, 5 changes.
 - `GET /api/legal-entities/{legalEntity}/deactivation-check` — Check Legal Entity Deactivation
 - `DELETE /api/legal-entities/{legalEntity}/logo` — Delete Legal Entity Logo
 - `POST /api/legal-entities/{legalEntity}/logo` — Upload Legal Entity Logo
-- `POST /api/legal-entities/{legalEntity}/make-default` — Set Default Legal Entity
 - `GET /api/legal-entities/{legalEntity}/number-series` — List Legal Entity Number Series
-- `POST /api/legal-entities/{legalEntity}/reactivate` — Reactivate Legal Entity
 - `GET /api/legal-entities/{legalEntity}/readiness` — Get Legal Entity Readiness
 - `GET /api/legal-entities/{legalEntity}/tax-registrations` — List Legal Entity Tax Registrations
-- `POST /api/legal-entities/{legalEntity}/tax-registrations` — Create Legal Entity Tax Registration
 - `DELETE /api/legal-entities/{legalEntity}/tax-registrations/{taxRegistration}` — Delete Legal Entity Tax Registration
 - `GET /api/legal-entities/{legalEntity}/tax-registrations/{taxRegistration}` — Get Legal Entity Tax Registration
 - `GET /api/manufacturing-orders/{manufacturingOrder}/legal-entity` — Preview Manufacturing Order Legal Entity Change
@@ -90,10 +97,9 @@ This release includes 151 additions, 5 changes.
 ### Sales Orders
 - `GET /api/sales-order-lines/{salesOrderLine}/cancellations` — List Sales Order Line Cancellations
 - `GET /api/sales-orders/{salesOrder}/cancellations` — List Sales Order Cancellations
+- `GET /api/sales-orders/{salesOrder}/line-items` — Get Sales Order Line Summary
 
 ### ShippingEasy
-- `POST /api/shippingeasy` — Create ShippingEasy Integration
-- `POST /api/shippingeasy/test-connection` — Test ShippingEasy Connection
 - `DELETE /api/shippingeasy/{integrationInstance}` — Delete ShippingEasy Integration
 - `GET /api/shippingeasy/{integrationInstance}` — Get ShippingEasy Integration
 - `GET /api/shippingeasy/{integrationInstance}/activity-log` — List ShippingEasy Activity
@@ -109,8 +115,6 @@ This release includes 151 additions, 5 changes.
 
 ### Suppliers
 - `GET /api/purchase-orders/{purchase_order}/delivery-timeline` — Get Purchase Order Delivery Timeline
-- `POST /api/purchase-orders/{purchase_order}/mark-sent` — Mark Purchase Order As Sent
-- `POST /api/purchase-orders/{purchase_order}/retry-submission` — Retry Purchase Order Submission
 - `GET /api/supplier-connection-order-fields` — List Supplier Order Fields
 - `GET /api/supplier-connection-runs/{supplier_connection_run}` — Get Supplier Connection Run
 - `GET /api/supplier-connection-runs/{supplier_connection_run}/report` — Download Supplier Connection Run Report
@@ -126,7 +130,7 @@ This release includes 151 additions, 5 changes.
 - `GET /api/supplier-order-deliveries/{supplier_order_delivery}/file` — Download Supplier Order Delivery File
 - `GET /api/suppliers/{supplier}/connections-overview` — Get Supplier Connections Overview
 
-_…plus 51 more (see the API reference)._
+_…plus 58 more (see the API reference)._
 
 ## Changed
 

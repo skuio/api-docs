@@ -342,6 +342,7 @@ tags:
 - name: Freight
 - name: Inbound Freight Coverage
 - name: Inbound Freight
+- name: Held Sales
 - name: Applications
 - name: Invite Codes
 - name: Rep-Assisted Ordering
@@ -13686,7 +13687,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -13897,7 +13902,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -59576,6 +59585,10 @@ paths:
         **Authentication:** Requires Bearer token.
 
 
+        **Channels left out:** a sales channel whose integration is still behind a
+        feature that is switched off for this account is not listed.
+
+
         **Outcomes** (`verdicts[].outcome`): `auto` sent automatically · `held` sent
         once the order is paid · `manual` only sent with Sync Now · `payout` carried
         by the channel''s payout documents · `never` not sent (left out, or not used
@@ -59636,6 +59649,11 @@ paths:
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.
+
+
+        A channel whose owner is `undecided` (connected without saying who books its
+        revenue) reports its revenue documents as waiting, with the reason `owner_undecided`,
+        until an owner is chosen with Set Channel Accounting Owner.
 
 
         `legal_entity_id` (optional, integer): the legal entity whose books to show.
@@ -60073,6 +60091,10 @@ paths:
         **Authentication:** Requires Bearer token.
 
 
+        **Channels left out:** returns 404 for a sales channel whose integration is
+        still behind a feature that is switched off for this account.
+
+
         **Outcomes** (`verdicts[].outcome`): `auto` sent automatically · `held` sent
         once the order is paid · `manual` only sent with Sync Now · `payout` carried
         by the channel''s payout documents · `never` not sent (left out, or not used
@@ -60132,7 +60154,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A channel whose owner is `undecided` reports its revenue documents as waiting,
+        with the reason `owner_undecided`, until an owner is chosen.'
       parameters:
       - name: integrationInstance
         in: path
@@ -60542,7 +60568,15 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Not decided yet:** a channel connected without an answer has owner `undecided`.
+        Its invoices, credits, fees and payouts wait (eligibility reason `owner_undecided`,
+        which Sync Now cannot override) while COGS and inventory journals still post.
+        `undecided` cannot be sent here (422): choose one of the three owners. Choosing
+        `sku` sends what waited and re-posts the channel''s shipments so their revenue
+        reaches the books; choosing another app keeps those documents out.'
       requestBody:
         content:
           application/json:
@@ -61454,6 +61488,10 @@ paths:
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.
+
+
+        On a channel whose owner is `undecided`, revenue documents carry the reason
+        `owner_undecided` until an owner is chosen.
 
 
         `legal_entity_id` (optional, integer): the legal entity whose books to show.
@@ -115643,7 +115681,11 @@ paths:
         preset and the integration''s name filled in), `connect_url` (the partner''s
         SKU.io connector page, null for Power BI / Excel) and `template_url` (the
         Power Query template download for Power BI / Excel, null for partners). Partner
-        entries are listed once their connector is live.'
+        entries are listed once their connector is live.
+
+
+        An integration still behind a feature that is switched off for this account
+        is not listed, and neither are its connections.'
       parameters:
       - name: include_sku_io
         in: query
@@ -115751,7 +115793,9 @@ paths:
         Authentication: Requires Bearer token + Power User access.
 
 
-        Required: integration_id. Either name or integration_settings.settings.connectionName
+        Required: integration_id. The revenue owner (`accounting_owner` and its related
+        keys) cannot be set here: they are left out of `integration_settings` and
+        are chosen in Channel Accounting. Either name or integration_settings.settings.connectionName
         must be provided.
 
 
@@ -116231,7 +116275,11 @@ paths:
         with the stored settings: keys you leave out are kept and objects merge key
         by key, but a list you send (for example a set of warehouse ids) replaces
         the stored list as a whole, so sending a shorter list removes the missing
-        entries.
+        entries. They merge onto the settings as stored when the save runs, so a setting
+        another screen saved meanwhile is kept. Keys that have their own endpoint
+        are kept as stored whatever you send: `hold_short_sales` (Update Hold Short
+        Sales Setting) and the revenue owner (`accounting_owner` and its related keys,
+        set in Channel Accounting).
 
 
         :::info[Required scope: `integrations:write`]
@@ -118308,6 +118356,175 @@ paths:
         '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-integration-instances-integration-instance-sync-controls-resume
+  /api/integration-instances/{integrationInstance}/hold-short-sales:
+    get:
+      tags:
+      - Integration Instances
+      summary: Get Hold Short Sales Setting
+      description: 'Whether this sales channel connection holds sales for stock that
+        has not arrived. When on, a channel order line that stock cannot cover is
+        not shipped below zero: it waits as a held sale and is recorded as shipped
+        on its own date once the stock arrives (see List Held Sales). Off by default.
+        `applies` is false for a connection that is not a sales channel. It is also
+        false, with `hold_short_sales` true, for a channel that always holds short
+        sales and has no switch.
+
+
+        :::info[Required scope: `integrations:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Authentication:** Requires Bearer token with the View integrations permission.'
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales channel connection (integration instance) id
+        example: '14'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      integration_instance_id:
+                        type: integer
+                      applies:
+                        type: boolean
+                      hold_short_sales:
+                        type: boolean
+                example:
+                  data:
+                    integration_instance_id: 14
+                    applies: true
+                    hold_short_sales: false
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:read
+      operationId: get-api-integration-instances-integrationinstance-hold-short-sales
+    patch:
+      tags:
+      - Integration Instances
+      summary: Update Hold Short Sales Setting
+      description: 'Turns holding sales for stock that has not arrived on or off for
+        this sales channel connection. Only this setting changes, and only this endpoint
+        changes it: Create or Update Integration Instance and a channel''s own settings
+        save keep it as stored, whatever they send.
+
+
+        :::info[Required scope: `integrations:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body:** `hold_short_sales` (boolean, required).
+
+
+        **Authentication:** Requires Bearer token with the Update integrations permission.
+
+
+        Returns 422 for a connection that is not a sales channel, or one that always
+        holds short sales.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hold_short_sales:
+                  type: boolean
+              example:
+                hold_short_sales: true
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales channel connection (integration instance) id
+        example: '14'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      integration_instance_id:
+                        type: integer
+                      applies:
+                        type: boolean
+                      hold_short_sales:
+                        type: boolean
+                example:
+                  data:
+                    integration_instance_id: 14
+                    applies: true
+                    hold_short_sales: true
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      hold_short_sales:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Only a sales channel connection can hold sales for stock
+                    that has not arrived.
+                  errors:
+                    hold_short_sales:
+                    - Only a sales channel connection can hold sales for stock that
+                      has not arrived.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: integrations:write
+      operationId: patch-api-integration-instances-integrationinstance-hold-short-sales
   /api/integration-instances/{integration_instance}/sync-health:
     get:
       tags:
@@ -384083,7 +384300,11 @@ paths:
         unclassified, so the UI can surface a review banner.
 
 
-        Authentication: Requires Bearer token (scope rw:reports).'
+        Authentication: Requires Bearer token (scope rw:reports).
+
+
+        A sales channel whose integration is still behind a feature that is switched
+        off for this account is not listed.'
       parameters: []
       responses:
         '200':
@@ -1026678,7 +1026899,10 @@ paths:
 
         Returns 422 on a blocking rule (for example, two A2X accounts on one channel
         with different COGS owners), or when an account or channel is not part of
-        this connection. Run Preview A2X Account Mappings first to see the effect.
+        this connection, or (on `owner`) when a channel''s owner changed in Channel
+        Accounting since the mapping was read. A channel whose owner stays the same
+        is never written again: only follow-up work an earlier owner change still
+        owes is queued again. Run Preview A2X Account Mappings first to see the effect.
 
 
         Each account: `id` (SKU.io''s id, used in `a2x_account_id` of mappings and
@@ -1443200,7 +1443424,13 @@ paths:
 
         Returns `data` (one row per implicated lot — batch, product, lot_type, supplier,
         source_reference, quantity, order_count) and `summary` (lot_count, supplier_count,
-        order_count, total_quantity). 422 when no ids / over 500.'
+        order_count, total_quantity). 422 when no ids / over 500.
+
+
+        Each lot row carries `lot_basis`: `confirmed` when every shipment that pulled
+        the lot named it, `assumed` when any of them was picked by stock rotation
+        because the order did not say which lot left (treat those orders as possibly
+        affected and check them), or null when unknown.'
       parameters:
       - name: sales_order_ids
         in: query
@@ -1443249,6 +1443479,8 @@ paths:
                           type: integer
                         order_count:
                           type: integer
+                        lot_basis:
+                          type: string
                   summary:
                     type: object
                     properties:
@@ -1443273,6 +1443505,7 @@ paths:
                     source_reference: PO-0003
                     quantity: 20
                     order_count: 2
+                    lot_basis: confirmed
                   - fifo_layer_id: 135
                     batch_number: CALM-MO-2026-0001
                     product_id: 23
@@ -1443284,6 +1443517,7 @@ paths:
                     source_reference: MO-504211
                     quantity: 7
                     order_count: 2
+                    lot_basis: confirmed
                   summary:
                     lot_count: 2
                     supplier_count: 1
@@ -1443314,7 +1443548,8 @@ paths:
 
 
         Response is a `text/csv` file download. Columns: Batch, Product SKU, Product,
-        Type, Supplier, Source, Quantity Consumed, Affected Orders.'
+        Type, Supplier, Source, Quantity Consumed, Affected Orders, Lot Match (Confirmed
+        or Assumed).'
       parameters:
       - name: sales_order_ids
         in: query
@@ -1443381,7 +1443616,12 @@ paths:
         - `order_ids` — the distinct sales-order id list (use this directly as the
         `{ids: [...]}` selection payload for `POST /api/sales-orders/bulk-email`).
 
-        - `summary` — `customer_count`, `order_count`, `total_quantity`.'
+        - `summary` — `customer_count`, `order_count`, `total_quantity`.
+
+
+        Each row carries `lot_basis`: `confirmed` when someone named the lot the sale
+        shipped from, `assumed` when stock rotation picked it and nobody checked,
+        null for sales recorded before this was tracked.'
       parameters:
       - name: batch_number
         in: query
@@ -1443434,6 +1443674,8 @@ paths:
                           type: string
                         shipped_batch_number:
                           type: string
+                        lot_basis:
+                          type: string
                         quantity:
                           type: integer
                   order_ids:
@@ -1443464,6 +1443706,7 @@ paths:
                     shipped_product_sku: VIT-C-1000
                     shipped_product_name: Vitamin C 1000mg
                     shipped_batch_number: LOT-2026-04-001
+                    lot_basis: confirmed
                     quantity: 6
                   order_ids:
                   - 4821
@@ -1443773,7 +1444016,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Each row carries `lot_basis` (`confirmed`, `assumed` or null), as on List
+        Affected Sales Orders.'
       parameters:
       - name: growing_location_id
         in: query
@@ -1443825,6 +1444072,8 @@ paths:
                           type: string
                         shipped_batch_number:
                           type: string
+                        lot_basis:
+                          type: string
                         quantity:
                           type: integer
                   order_ids:
@@ -1443855,6 +1444104,7 @@ paths:
                     shipped_product_sku: ROMAINE-BULK
                     shipped_product_name: Romaine hearts, bulk
                     shipped_batch_number: F3-B2-261203
+                    lot_basis: confirmed
                     quantity: 300
                   order_ids:
                   - 5521
@@ -1446338,7 +1446588,13 @@ paths:
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `possible_quantity`, `quantity_shipped`, `units_recovered`. Sorting,
         filtering or choosing columns by a cost field gets `403` with `code: cost_visibility`
-        for those users.'
+        for those users.
+
+
+        Each order carries `lot_basis`: `confirmed` when someone named the shipped
+        lot, `assumed` when stock rotation picked it and nobody checked (confirm with
+        the customer before relying on it), null when not known. The CSV export adds
+        a Lot Match column with the same value.'
       parameters:
       - name: recallCase
         in: path
@@ -1446393,6 +1446649,8 @@ paths:
                           type: string
                         shipped_batch_number:
                           type: string
+                        lot_basis:
+                          type: string
                         quantity_shipped:
                           type: integer
                         order_date:
@@ -1446439,6 +1446697,7 @@ paths:
                     shipped_product_sku: EN-VITD3-60
                     shipped_product_name: Vitamin D3 5000 IU — 60 softgels
                     shipped_batch_number: L240917
+                    lot_basis: confirmed
                     quantity_shipped: 120
                     order_date: '2026-11-09'
                     shipped_at: '2026-11-11'
@@ -1446466,6 +1446725,7 @@ paths:
                     shipped_product_sku: EN-VITD3-60
                     shipped_product_name: Vitamin D3 5000 IU — 60 softgels
                     shipped_batch_number: L240917
+                    lot_basis: confirmed
                     quantity_shipped: 0
                     order_date: '2026-11-09'
                     shipped_at: '2026-11-11'
@@ -1448199,6 +1448459,8 @@ paths:
                         type: string
                       shipped_batch_number:
                         type: string
+                      lot_basis:
+                        type: string
                       quantity_shipped:
                         type: integer
                       order_date:
@@ -1448231,6 +1448493,7 @@ paths:
                     shipped_product_sku: EN-VITD3-60
                     shipped_product_name: Vitamin D3 5000 IU — 60 softgels
                     shipped_batch_number: L240917
+                    lot_basis: confirmed
                     quantity_shipped: 120
                     order_date: '2026-11-09'
                     shipped_at: '2026-11-11'
@@ -1461302,7 +1461565,11 @@ paths:
         tracking, closed, or holding a PayPal payment recorded or still clearing),
         the response `message` is that reason. An unexpected failure keeps the general
         message. When several orders all fail, `message` is a general summary and
-        each order''s reason is in `errors`.'
+        each order''s reason is in `errors`.
+
+
+        An order from a connected Digitail clinic is refused: it follows its invoice
+        in Digitail, so change the sale there.'
       requestBody:
         content:
           application/json:
@@ -1467617,29 +1467884,61 @@ paths:
         \ true): Set false to record the fulfillment without notifying the shipping\
         \ provider.\n- submit_to_sales_channel (boolean, optional, default true):\
         \ Set false to record the fulfillment without reporting it to the sales channel.\n\
-        - fulfillment_lines (array, optional, min 1 when present): Lines and quantities\
-        \ to fulfill. When omitted, defaults to every unfulfilled product line in\
-        \ the resolved warehouse at its full remaining quantity.\n  - fulfillment_lines.*.sales_order_line_id\
-        \ (integer, required): Sales order line to fulfill; must belong to the order\
-        \ and be fulfillable from the resolved warehouse (its routed warehouse, or\
-        \ a warehouse it has been split to).\n  - fulfillment_lines.*.quantity (number,\
-        \ required, >= 0, < 100000): Quantity to fulfill; cannot exceed the line's\
-        \ remaining-to-fulfill quantity (already-shipped and in-flight quantities\
-        \ are subtracted). Takes up to 6 decimals, such as 2.5 yards, and ships exactly\
-        \ that quantity. A part quantity is accepted for fulfillment_type `manual`,\
-        \ a customer pickup, and providers that accept decimals (Shipfusion, ShipPro\
-        \ / Odoo 3PL). Every other shipping provider, Amazon FBA and Walmart WFS take\
-        \ whole units and return 422 with code `ProviderWholeUnits`, whose message\
-        \ names the provider. Serial-tracked products always ship in whole units (422\
-        \ with code `SerialTrackedWholeUnits`).\n  - fulfillment_lines.*.metadata.fba_seller_sku\
+        - hold_if_short (boolean, optional, default false; each order line may be\
+        \ given once, with its lots, bins and serials on that one entry, 422 on `fulfillment_lines.N.sales_order_line_id`\
+        \ otherwise; each request is its own shipment, so two alike requests both\
+        \ wait (within what the line has room for); a request that names a line it\
+        \ cannot take whole (one already waiting, or with no room left) records nothing\
+        \ and answers 409 with `left_out` (`sales_order_line_id`, `reason` per line),\
+        \ as does a request that can neither record nor hold anything; a `fulfilled_at`\
+        \ before your inventory start date is never held: the shipment is recorded\
+        \ as ordinary (its units credited as shipped before tracking, answered like\
+        \ any shipment recorded before tracking); with it, a `lot_number` not yet\
+        \ in stock is accepted and the line waits for that lot instead of returning\
+        \ 422; the lot quantities must still add up to the line quantity and a `fifo_layer_id`\
+        \ must be stock of the line's product, or 422; whether the lots are in stock,\
+        \ quarantined or allowed by your lot policy is checked when the held sale\
+        \ posts, and a lot that is refused then keeps the sale waiting with the reason;\
+        \ only with fulfillment_type `manual`, 422 otherwise): for a sale that already\
+        \ happened. Lines whose stock (or named lot) cannot cover them do not fail\
+        \ the request: each waits whole as a held sale and is recorded as shipped\
+        \ on fulfilled_at once the stock arrives (on the first open day, flagged,\
+        \ when that date is in a locked accounting period). Lines that can ship are\
+        \ fulfilled now. The response then carries `id` (the shipment, or null when\
+        \ every line waits), `held_sales_order_line_ids`, `left_out` and `posted_in_locked_period`.\
+        \ See List Held Sales.\n- fulfillment_lines (array, optional, min 1 when present):\
+        \ Lines and quantities to fulfill. When omitted, defaults to every unfulfilled\
+        \ product line in the resolved warehouse at its full remaining quantity.\n\
+        \  - fulfillment_lines.*.sales_order_line_id (integer, required): Sales order\
+        \ line to fulfill; must belong to the order and be fulfillable from the resolved\
+        \ warehouse (its routed warehouse, or a warehouse it has been split to).\n\
+        \  - fulfillment_lines.*.quantity (number, required, >= 0, < 100000): Quantity\
+        \ to fulfill; cannot exceed the line's remaining-to-fulfill quantity (already-shipped\
+        \ and in-flight quantities are subtracted). Takes up to 6 decimals, such as\
+        \ 2.5 yards, and ships exactly that quantity. A part quantity is accepted\
+        \ for fulfillment_type `manual`, a customer pickup, and providers that accept\
+        \ decimals (Shipfusion, ShipPro / Odoo 3PL). Every other shipping provider,\
+        \ Amazon FBA and Walmart WFS take whole units and return 422 with code `ProviderWholeUnits`,\
+        \ whose message names the provider. Serial-tracked products always ship in\
+        \ whole units (422 with code `SerialTrackedWholeUnits`).\n  - fulfillment_lines.*.metadata.fba_seller_sku\
         \ (string, optional): Amazon seller SKU override for FBA fulfillments.\n \
         \ - fulfillment_lines.*.lot_allocation (array, optional): Per-line lot override\
         \ for lot-tracked products. When omitted, lots are consumed first-expired-first-out.\
         \ Entries must reconcile to the line quantity and reference active lots of\
         \ the line's product and warehouse.\n    - fulfillment_lines.*.lot_allocation.*.fifo_layer_id\
-        \ (integer, required with lot_allocation): Inventory lot/layer to consume\
-        \ from.\n    - fulfillment_lines.*.lot_allocation.*.quantity (number, required\
-        \ with lot_allocation, > 0): Quantity to take from that lot.\n  - fulfillment_lines.*.pick_allocations\
+        \ (integer, required unless lot_number is sent): the stock layer to take from.\n\
+        \    - fulfillment_lines.*.lot_allocation.*.lot_number (string, max 255, optional):\
+        \ the lot (batch) number to take from, instead of fifo_layer_id. A lot received\
+        \ more than once is drawn oldest receipt first. 422 on fulfillment_lines.{index}.lot_allocation.{i}.lot_number\
+        \ when the lot is unknown for the product, has too few units available at\
+        \ the warehouse, or is quarantined; when both fields are sent they must name\
+        \ the same lot.\n    - fulfillment_lines.*.lot_allocation.*.quantity (number,\
+        \ > 0): units to take from that lot.\n    - fulfillment_lines.*.lot_allocation.*.basis\
+        \ (string, optional, `confirmed` or `assumed`, default `confirmed` when absent\
+        \ or null; any other value, such as `ASSUMED`, returns 422 on this field):\
+        \ whether someone checked these lots. Send `assumed` when the lots are a suggestion\
+        \ nobody checked; lot traces and recalls then mark the sale \"Assumed\". A\
+        \ shipment without any lot entries is always recorded as assumed.\n  - fulfillment_lines.*.pick_allocations\
         \ (array, optional): The bins the line's units were picked from. The quantities\
         \ must sum to the line's quantity.\n    - fulfillment_lines.*.pick_allocations.*.warehouse_location_id\
         \ (integer, required with pick_allocations): A bin (warehouse location). It\
@@ -1467744,35 +1468043,37 @@ paths:
         \nPath parameters:\n- salesOrder (required): Sales order ID.\n\n**Requires\
         \ permission:** `sales_orders.fulfill`\n\n**Pickup:** a `pickup` fulfillment\
         \ sent without `status` (or with `status: awaiting_pickup`) does not record\
-        \ a shipment. The order is staged for in-store collection and the response\
-        \ `data` is `null`; the shipment and the stock deduction are recorded when\
-        \ the customer collects. Send `status: fulfilled` to record a collection that\
-        \ has already happened.\n\n**Mixed delivery:** on an order that mixes shipped\
-        \ items and Click & Collect (in-store pickup) items, one fulfillment may only\
-        \ carry lines of one delivery method — a request whose lines (or, when `fulfillment_lines`\
-        \ is omitted, the remaining lines at the warehouse) span both returns 422.\
-        \ Lines with quantity 0 are ignored for this check.\n\n**Serial numbers:**\
-        \ for serial-tracked products, a serial that can't be shipped (unknown, already\
-        \ shipped, or not in stock) or that is listed twice returns **422** with a\
-        \ message naming the serial.\n\n**Locked accounting period:** a `fulfilled_at`\
-        \ on or before the accounting lock date returns **422** with error code `InventoryPeriodLocked`\
-        \ under `errors.fulfilled_at` (its `data` carries `date` and `lock_date`).\
-        \ Nothing is created; resubmit with a date after the lock date, or move the\
-        \ lock date back first.\n\n**Shipping provider did not answer:** when the\
-        \ order is submitted to a shipping provider and the provider does not answer\
-        \ in time, the request returns **502**. SKU.io cannot tell whether the provider\
-        \ created the shipment, so nothing is retried automatically — check the order\
-        \ in the provider before fulfilling again.\n\n**Recording past shipments (`X-Import-Mode:\
-        \ historical`):** on an order created with `X-Import-Mode: historical` and\
-        \ `historical_fulfillments: records`, send this header to record a past shipment\
-        \ with its carrier, service, tracking number and `fulfilled_at` (a date without\
-        \ a time is that day in the account's time zone). No stock is deducted, nothing\
-        \ is submitted to a shipping provider or sales channel (`submit_to_shipping_provider`\
-        \ / `submit_to_sales_channel` are ignored), and no shipment email, invoice\
-        \ or webhook is sent. The order is marked fulfilled and closed once every\
-        \ line has shipped.\n- `fulfilled_at` must be before your inventory start\
-        \ date, otherwise **422** `historical_after_inventory_start`.\n- An order\
-        \ that was not imported as history → **422** `historical_fulfill_requires_historical_order`.\n\
+        \ a shipment. A line given in several entries keeps every entry's lots and\
+        \ serials; entries of one line that disagree on naming them return 422 on\
+        \ `fulfillment_lines.N.sales_order_line_id`. The order is staged for in-store\
+        \ collection and the response `data` is `null`; the shipment and the stock\
+        \ deduction are recorded when the customer collects. Send `status: fulfilled`\
+        \ to record a collection that has already happened.\n\n**Mixed delivery:**\
+        \ on an order that mixes shipped items and Click & Collect (in-store pickup)\
+        \ items, one fulfillment may only carry lines of one delivery method — a request\
+        \ whose lines (or, when `fulfillment_lines` is omitted, the remaining lines\
+        \ at the warehouse) span both returns 422. Lines with quantity 0 are ignored\
+        \ for this check.\n\n**Serial numbers:** for serial-tracked products, a serial\
+        \ that can't be shipped (unknown, already shipped, or not in stock) or that\
+        \ is listed twice returns **422** with a message naming the serial.\n\n**Locked\
+        \ accounting period:** a `fulfilled_at` on or before the accounting lock date\
+        \ returns **422** with error code `InventoryPeriodLocked` under `errors.fulfilled_at`\
+        \ (its `data` carries `date` and `lock_date`). Nothing is created; resubmit\
+        \ with a date after the lock date, or move the lock date back first.\n\n**Shipping\
+        \ provider did not answer:** when the order is submitted to a shipping provider\
+        \ and the provider does not answer in time, the request returns **502**. SKU.io\
+        \ cannot tell whether the provider created the shipment, so nothing is retried\
+        \ automatically — check the order in the provider before fulfilling again.\n\
+        \n**Recording past shipments (`X-Import-Mode: historical`):** on an order\
+        \ created with `X-Import-Mode: historical` and `historical_fulfillments: records`,\
+        \ send this header to record a past shipment with its carrier, service, tracking\
+        \ number and `fulfilled_at` (a date without a time is that day in the account's\
+        \ time zone). No stock is deducted, nothing is submitted to a shipping provider\
+        \ or sales channel (`submit_to_shipping_provider` / `submit_to_sales_channel`\
+        \ are ignored), and no shipment email, invoice or webhook is sent. The order\
+        \ is marked fulfilled and closed once every line has shipped.\n- `fulfilled_at`\
+        \ must be before your inventory start date, otherwise **422** `historical_after_inventory_start`.\n\
+        - An order that was not imported as history → **422** `historical_fulfill_requires_historical_order`.\n\
         - Fulfilling a historical order **without** the header → **422** `historical_order_requires_historical_fulfill`.\n\
         \nReturns 409 when the order's fulfillment order cannot be handed to the shipping\
         \ provider yet, for example when another order merged into the same shipment\
@@ -1467793,7 +1468094,10 @@ paths:
         \ released (Release Fulfillment Order Delivery Check). A refusal writes nothing\
         \ and answers with `code: delivery_check_required` and a `delivery_check`\
         \ block naming the fulfillment order, the checklist (`template_id`), its `state`\
-        \ (`pending` or `failed`) and its latest `run_id`. Fulfill answers 422."
+        \ (`pending` or `failed`) and its latest `run_id`. Fulfill answers 422.\n\n\
+        Lot numbers are resolved at the warehouse the shipment leaves from, never\
+        \ from quarantined units, and lines that together name more of one receipt\
+        \ than it holds return 422 on `fulfillment_lines.N.lot_allocation.M.quantity`."
       requestBody:
         content:
           application/json:
@@ -1467826,10 +1468130,12 @@ paths:
                         items:
                           type: object
                           properties:
-                            fifo_layer_id:
-                              type: integer
+                            lot_number:
+                              type: string
                             quantity:
                               type: integer
+                            basis:
+                              type: string
                 metadata:
                   type: object
                   properties:
@@ -1467888,8 +1468194,12 @@ paths:
                 - sales_order_line_id: 8912
                   quantity: 3
                   lot_allocation:
+                  - lot_number: LOT-2611-A
+                    quantity: 2
+                    basis: confirmed
                   - fifo_layer_id: 5521
-                    quantity: 3
+                    quantity: 1
+                    basis: confirmed
                 metadata:
                   signature_required: false
                   comments: Leave at front desk
@@ -1467941,18 +1468251,24 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  data:
-                    type: object
-                    properties:
-                      id:
-                        type: integer
-                example:
-                  message: The sales order created successfully
-                  data:
-                    id: 9107
+              examples:
+                example-0:
+                  summary: 200 Success
+                  value:
+                    message: The sales order created successfully
+                    data:
+                      id: 9107
+                example-1:
+                  summary: 200 Short Lines Held
+                  value:
+                    status: success
+                    message: 1 line(s) wait for stock and will be recorded as shipped
+                      once it arrives.
+                    data:
+                      id: 30412
+                      held_sales_order_line_ids:
+                      - 88412
+                      posted_in_locked_period: false
         '400':
           description: Bad Request
           headers:
@@ -1467989,13 +1468305,19 @@ paths:
                 type: object
               examples:
                 example-0:
+                  summary: 409 Nothing Recorded or Held
+                  value:
+                    status: failure
+                    message: 'Nothing was recorded or held: the lines already wait
+                      for stock, or have no room left for this shipment.'
+                example-1:
                   summary: 409 Shipment Waiting on a Merged Order
                   value:
                     message: 'This merged shipment cannot be submitted yet: SO-10442
                       (fulfillment order #4821) ships in it and is held until Thu,
                       Nov 26, 2026 9:00 AM. Unmerge it to send the other orders now,
                       or wait until the hold ends.'
-                example-1:
+                example-2:
                   summary: 409 Delivery Check Answers Changed
                   value:
                     message: Someone changed this check after you opened it. Review
@@ -1479140,6 +1479462,10 @@ paths:
         - Manual UI reopens express explicit user intent and pass `force_reopen: true`
         to bypass the guard.
 
+        - Raising a line''s quantity (or adding a product line) on a closed order
+        that is not cancelled reopens it when it then owes units, and reserves the
+        units it now owes. A price-only edit leaves it closed.
+
 
         Selected request body fields (all optional unless noted):
 
@@ -1479157,6 +1479483,30 @@ paths:
 
         - canceled_at (date-time|null): Cancel the order by setting; uncancel by setting
         to null.
+
+        - Amazon MCF: when the order has a live Amazon Multi-Channel Fulfillment (MCF)
+        order, setting `canceled_at` cancels it at Amazon FIRST, with or without `cancel_on_channel`.
+        If Amazon refuses (it allows a cancel only while the MCF order has not moved
+        past its early stages), the request returns 422 and nothing is cancelled or
+        refunded in SKU.io or on the sales channel; if Amazon cannot be reached, or
+        the order is being sent to Amazon at that moment, it returns 503 and nothing
+        changes (try again shortly). The response carries `mcf_cancel` with `status`
+        (cancelled, pending, refused, unknown, unavailable), `detail` and `orders`
+        (each with `status`, `seller_fulfillment_order_id`, `amazon_order_id`, `amazon_status`,
+        `detail`, `fulfillment_order_id`). `amazon_order_id` is Amazon''s S01- order
+        id, known once Amazon has shipped it (null before). `pending` means Amazon
+        accepted the cancel but does not show it cancelled yet: the request returns
+        202, nothing is cancelled or refunded in SKU.io or on the sales channel, and
+        you send the same request again once Amazon confirms (SKU.io checks too and
+        writes the outcome to the order''s activity log). `unknown` (503) means Amazon
+        did not answer the cancel; send the request again. An order SKU.io cannot
+        cancel (issued invoice, paid payment request) returns 422 before Amazon is
+        asked. If the order has several MCF orders and Amazon refuses one after cancelling
+        another, the first stays cancelled at Amazon and `orders` says so.
+
+        - Amazon MCF does not apply to an order that has shipped something: Amazon
+        is not asked to cancel anything, the part-shipped rules apply (422 while the
+        unshipped units are with Amazon) and there is no `mcf_cancel` in the response.
 
         - cancel_on_channel (bool, default false): With `canceled_at` in the same
         request, also cancel the order on its sales channel: Shopify, WooCommerce,
@@ -1479383,7 +1479733,14 @@ paths:
         the order closes as fulfilled, and the shipped units keep their sales and
         cost. The request returns 422 and changes nothing when every unit has shipped,
         or when unshipped units are already with the warehouse or on a supplier purchase
-        order.'
+        order.
+
+
+        An order from a connected Digitail clinic keeps its sales channel and cannot
+        go back to draft (422 on `sales_channel_id` or `order_status`): it follows
+        its invoice in Digitail. Disconnecting the clinic hands its orders over. Any
+        order whose reversion to draft is refused (for example one holding a PayPal
+        payment) answers 422 on `order_status` and is left as it was.'
       requestBody:
         content:
           application/json:
@@ -1484712,7 +1485069,13 @@ paths:
         - Without `cursor`, the endpoint keeps its offset pagination (`page`, `per_page`).
 
         - Developer tokens get their own rate-limit bucket (1000 requests/minute per
-        token by default); a 429 carries `Retry-After`.'
+        token by default); a 429 carries `Retry-After`.
+
+
+        `line_item_count` and `total_quantity` count product lines only (services,
+        fees and rounding lines are left out); `has_lines` is `true` when the order
+        has any line at all, so a draft of services only can still be approved. Filter
+        on `total_quantity` with a numeric `filter_groups` condition, as on `line_item_count`.'
       parameters: []
       responses:
         '200':
@@ -1484853,6 +1485216,7 @@ paths:
                         sales_order_number: CV-10437
                       merge_partner_count: 1
                       line_item_count: 2
+                      has_lines: true
                       total_quantity: 10
                       first_line_product_id: 112
                       is_quote: false
@@ -1484987,6 +1485351,7 @@ paths:
                         sales_order_number: CV-10437
                       merge_partner_count: 1
                       line_item_count: 2
+                      has_lines: true
                       total_quantity: 10
                       first_line_product_id: 112
                       is_quote: false
@@ -1485050,6 +1485415,168 @@ paths:
         '403': *id005
       x-required-scope: orders:read
       operationId: get-api-sales-orders-list
+  /api/sales-orders/{salesOrder}/line-items:
+    get:
+      tags:
+      - Sales Orders
+      summary: Get Sales Order Line Summary
+      description: 'Returns a short summary of each line on a sales order: product,
+        quantity, quantity shipped, unit price, line total, warehouse and whether
+        the line can ship now.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `is_product` is false for a line that is not goods, such as a rounding or
+        price-change line: it carries money only, never ships and is not mapped to
+        a product.
+
+
+        `fulfillability_state` is one of `na` (nothing to ship), `fulfilled`, `preorder`
+        (waiting for the product''s release date, given in `preorder_release_date`),
+        `in_stock`, `awaiting_receipt` or `needs_sourcing`. Lines with no product
+        (`product_id` null) carry a `listing` object describing the sales-channel
+        listing they came from, when there is one.
+
+
+        Authentication: requires a Bearer token with the orders scope.'
+      parameters:
+      - name: salesOrder
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales order ID
+        example: '1013'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        product_id:
+                          type: integer
+                        sku:
+                          type: string
+                        product_name:
+                          type: string
+                        description:
+                          type: string
+                        sales_channel_line_id:
+                          type: string
+                        is_product:
+                          type: boolean
+                        quantity:
+                          type: integer
+                        fulfilled_quantity:
+                          type: integer
+                        amount:
+                          type: number
+                        line_total:
+                          type: integer
+                        warehouse_id:
+                          type: integer
+                        warehouse_name:
+                          type: string
+                        warehouse_type:
+                          type: string
+                        fulfillability_state:
+                          type: string
+                        listing:
+                          type: string
+                          nullable: true
+                        preorder_release_date:
+                          type: string
+                          nullable: true
+                example:
+                  data:
+                  - id: 9101
+                    product_id: 42
+                    sku: CHEW-30
+                    product_name: Canine Dental Chews 30ct
+                    description: Canine Dental Chews 30ct
+                    sales_channel_line_id: '50140'
+                    is_product: true
+                    quantity: 3
+                    fulfilled_quantity: 3
+                    amount: 3.3333
+                    line_total: 10
+                    warehouse_id: 3
+                    warehouse_name: Northgate Clinic
+                    warehouse_type: direct
+                    fulfillability_state: fulfilled
+                    listing: null
+                    preorder_release_date: null
+                  - id: 9102
+                    product_id: null
+                    sku: null
+                    product_name: Rounding
+                    description: Rounding
+                    sales_channel_line_id: rounding
+                    is_product: false
+                    quantity: 1
+                    fulfilled_quantity: 0
+                    amount: 0.0001
+                    line_total: 0.0001
+                    warehouse_id: null
+                    warehouse_name: null
+                    warehouse_type: null
+                    fulfillability_state: na
+                    listing: null
+                    preorder_release_date: null
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  error:
+                    type: string
+                  resource:
+                    type: string
+                  ids:
+                    type: array
+                    items:
+                      type: integer
+                example:
+                  message: This record doesn't exist or was deleted.
+                  error: not_found
+                  resource: sales_order
+                  ids:
+                  - 999999
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:read
+      operationId: get-api-sales-orders-salesorder-line-items
   /api/sales-orders/list/export:
     get:
       tags:
@@ -1485067,10 +1485594,11 @@ paths:
 
 
         Accepts the same `filter`, `filter_groups`, and `sort` query params as the
-        List endpoint (the active list view filters). The `Hold Until Date` column
-        is included in the export (alongside `Ship By Date` and `Deliver By Date`);
-        date columns are converted from UTC to the tenant timezone, and each such
-        heading names it — `Order Date (America/New_York)`.
+        List endpoint (the active list view filters). The `Total Qty` column (`total_quantity`:
+        units on product lines) and the `Hold Until Date` column are included in the
+        export (alongside `Ship By Date` and `Deliver By Date`); date columns are
+        converted from UTC to the tenant timezone, and each such heading names it
+        — `Order Date (America/New_York)`.
 
 
         Response: a binary file download (Content-Type `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
@@ -1502555,13 +1503083,18 @@ paths:
         \ (required, exists)\n - quantity (required, numeric, 0..<100000)\n - id (PUT\
         \ only — required_without sales_order_line_id; the SOFL id)\n - metadata.fba_seller_sku\
         \ (optional string)\n - lot_allocation (optional, array): user-chosen lot\
-        \ allocation (FEFO override) for a lot-tracked product. Each entry { fifo_layer_id\
-        \ (exists), quantity (>0) }. The entries MUST sum to the line's quantity,\
-        \ reference active FIFO layers of the line's product + warehouse with enough\
-        \ available quantity, and respect the tenant lot override policy (under 'enforce',\
-        \ consuming expired stock or a later-expiry lot for FEFO products is rejected).\
-        \ Omit it to consume by automatic FEFO/FIFO.\n - pick_allocations (optional,\
-        \ array): the bins the units were picked from, each { warehouse_location_id,\
+        \ allocation (FEFO override) for a lot-tracked product. Each entry { fifo_layer_id,\
+        \ or lot_number (the lot's batch number, drawn oldest receipt first when it\
+        \ was received more than once), quantity (>0), basis (optional: confirmed,\
+        \ the default, or assumed when nobody checked the lots) }. A lot named by\
+        \ number that is unknown, short or quarantined is a 422 on fulfillment_lines.{index}.lot_allocation.{i}.lot_number.\
+        \ On update, the units this shipment already holds count as available to it,\
+        \ and the lots sent replace the earlier ones. The entries MUST sum to the\
+        \ line's quantity, reference active FIFO layers of the line's product + warehouse\
+        \ with enough available quantity, and respect the tenant lot override policy\
+        \ (under 'enforce', consuming expired stock or a later-expiry lot for FEFO\
+        \ products is rejected). Omit it to consume by automatic FEFO/FIFO.\n - pick_allocations\
+        \ (optional, array): the bins the units were picked from, each { warehouse_location_id,\
         \ quantity (>0) }, summing to the line's quantity. Every bin must be in the\
         \ warehouse the fulfillment ships from; a bin in another warehouse is a 422\
         \ on fulfillment_lines.{index}.pick_allocations.{i}.warehouse_location_id\
@@ -1502641,6 +1503174,8 @@ paths:
                               type: integer
                             quantity:
                               type: integer
+                            basis:
+                              type: string
                 metadata:
                   type: object
                   properties:
@@ -1502674,8 +1503209,10 @@ paths:
                   lot_allocation:
                   - fifo_layer_id: 90211
                     quantity: 2
-                  - fifo_layer_id: 90217
+                    basis: confirmed
+                  - lot_number: LOT-2611-B
                     quantity: 1
+                    basis: confirmed
                 - sales_order_line_id: 55348
                   quantity: 1
                 metadata:
@@ -1506027,7 +1506564,13 @@ paths:
 
         **Exchange credit transfers:** a payment that moves a sales credit onto an
         exchange order exists on both the credit and the order. Either side can''t
-        be deleted on its own, and the request returns 422.'
+        be deleted on its own, and the request returns 422.
+
+
+        Returns 422 (`payment` error) for a payment recorded from a connected Digitail
+        clinic (reference `digitail:…`): it follows the invoice in Digitail. Once
+        the clinic is disconnected its orders are manual orders and their payments
+        can be changed, so change it there.'
       parameters:
       - name: salesOrderId
         in: path
@@ -1506169,8 +1506712,11 @@ paths:
 
         Returns 422 (`payment` error) for a payment recorded from PayPal (reference
         `paypal:…`): it shows what PayPal took and can''t be edited; refund it with
-        Refund via PayPal. `external_reference` may not start with `paypal:` (reserved
-        for payments recorded from PayPal).
+        Refund via PayPal. The same 422 answers a payment recorded from a connected
+        Digitail clinic (reference `digitail:…`): it follows the invoice in Digitail.
+        Once the clinic is disconnected its orders are manual orders and their payments
+        can be changed. `external_reference` may not start with `paypal:` or `digitail:`
+        (reserved for payments recorded from PayPal and Digitail).
 
 
         **Exchange credit transfers:** a payment that moves a sales credit onto an
@@ -1506440,7 +1506986,8 @@ paths:
         A date without a time is that day in the account''s time zone.
 
         - `external_reference` (string, optional, max 255) — e.g. a cheque or transaction
-        number.
+        number. References starting with `paypal:` or `digitail:` are reserved for
+        payments SKU.io records from those channels (422).
 
         - `currency_id` (integer, optional) — defaults to the sales order''s currency
         when omitted.
@@ -1506463,8 +1507010,8 @@ paths:
         **Requires permission:** `sales_orders.manage_payments`
 
 
-        `external_reference` may not start with `paypal:` (422): that prefix is reserved
-        for payments recorded from PayPal.
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments recorded from PayPal and Digitail.
 
 
         `currency_rate` (optional, number > 0, at most 6 decimals): the rate your
@@ -1517109,7 +1517656,11 @@ paths:
         sales invoice belongs to the provider, so its payments are recorded there,
         not in SKU.io. This request returns **422** with code `ProviderBooked` on
         `sales_order_id` for such an order (SKU.io follows the invoice''s paid state
-        from the provider).'
+        from the provider).
+
+
+        `reference` may not start with `paypal:` or `digitail:` (422): those prefixes
+        are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -1529446,7 +1529997,7 @@ paths:
 
 
         Returns 422 (`payment` error) for a refund recorded from PayPal (reference
-        `paypal:…`). `external_reference` may not start with `paypal:`.
+        `paypal:…`). `external_reference` may not start with `paypal:` or `digitail:`.
 
 
         Returns 422 (`sales_credit` error) for any payment on a credit that records
@@ -1529472,7 +1530023,11 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `amount`.'
+        a list): `amount`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -1704257,7 +1704812,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -1704559,7 +1705118,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -1706305,7 +1706868,12 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` (or `reference`) may not start with `paypal:` or `digitail:`
+        (422): those prefixes are reserved for payments SKU.io records from PayPal
+        and Digitail.'
       requestBody:
         content:
           application/json:
@@ -1707111,7 +1707679,12 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` (or `reference`) may not start with `paypal:` or `digitail:`
+        (422): those prefixes are reserved for payments SKU.io records from PayPal
+        and Digitail.'
       requestBody:
         content:
           application/json:
@@ -1765814,8 +1766387,13 @@ paths:
         by this request.
 
         - `lot_allocations` (array|null) — per-line FEFO override for lot-tracked
-        lines: `[{ sales_order_line_id, lots: [{ fifo_layer_id, quantity }] }]`. Re-validated
-        at dispatch; stale picks fall back to FEFO. Omit for automatic FEFO/FIFO.
+        lines: `[{ sales_order_line_id, lots: [{ fifo_layer_id or lot_number, quantity,
+        basis }] }]`. `lot_number` names the lot by its batch number instead of its
+        stock layer (drawn oldest receipt first; 422 on `lot_allocations.N.lots.M.lot_number`
+        when unknown, short or quarantined). `basis` is `confirmed` (default) or `assumed`
+        when nobody checked the suggested lots; traces and recalls mark assumed sales.
+        Re-validated at dispatch; stale picks fall back to FEFO. Omit for automatic
+        FEFO/FIFO.
 
         - `serials` (array|null) — serials picked for serialized lines: `[{ sales_order_line_id,
         serials: ["SN-1", ...] }]`. Stored on the fulfillment order line and re-checked
@@ -1765871,10 +1766449,30 @@ paths:
         is sent on its way by itself once its check passes or is released.
 
 
+        **Sales waiting for stock.** A fulfillment order with a line that belongs
+        to a sale waiting for stock (a held sale) returns 409: that sale is recorded
+        as shipped by itself when the stock arrives, so sending it to the provider
+        would ship it twice. Post or cancel the held sale first.
+
+
+        **Lots.** Lot numbers are resolved and checked at this fulfillment order''s
+        own warehouse; quarantined units are never offered. Lines that together name
+        more of one receipt than it holds return 422 on `lot_allocations.N.lots.M.quantity`.
+        A line''s lots must add up to what it still has to ship on this fulfillment
+        order (422 on `lot_allocations.N.lots`), and a line may appear only once:
+        put all of its lots in one entry (422 on `lot_allocations.N.sales_order_line_id`).
+        The lots and serials chosen are kept for a Click & Collect order too, which
+        is staged for collection and ships them when the customer collects. A submit
+        that names lots or serials is never folded into an earlier order already with
+        the shipping provider: it goes to the provider as its own order.
+
+
         **Cancelled by the warehouse.** An order with `warehouse_cancel_hold` set
         replaces one its warehouse cancelled after accepting it. Automatic and bulk
         sends skip it; this request sends it and ends the hold. Check with the warehouse
-        first that the cancelled order did not ship.'
+        first that the cancelled order did not ship.
+
+        '
       requestBody:
         content:
           application/json:
@@ -1765894,6 +1766492,24 @@ paths:
                         type: array
                         items:
                           type: string
+                lot_allocations:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      sales_order_line_id:
+                        type: integer
+                      lots:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            lot_number:
+                              type: string
+                            quantity:
+                              type: integer
+                            basis:
+                              type: string
               example:
                 acknowledge_open_channel_fulfillment: false
                 serials:
@@ -1765901,6 +1766517,12 @@ paths:
                   serials:
                   - SN-1001
                   - SN-1002
+                lot_allocations:
+                - sales_order_line_id: 1233
+                  lots:
+                  - lot_number: LOT-2611-A
+                    quantity: 4
+                    basis: confirmed
       parameters:
       - name: fulfillmentOrder
         in: path
@@ -1773691,9 +1774313,15 @@ paths:
         A token also needs its `orders` scope; the owner needs these role permissions.
 
 
+        Fulfillment orders with a line that belongs to a sale waiting for stock are
+        skipped, with that reason.
+
+
         **Cancelled by the warehouse.** An order with `warehouse_cancel_hold` set
         is returned in `skipped` with the reason. Check that the cancelled order did
-        not ship, then send it on its own with Submit Fulfillment Order to Provider.'
+        not ship, then send it on its own with Submit Fulfillment Order to Provider.
+
+        '
       requestBody:
         content:
           application/json:
@@ -1849940,6 +1850568,903 @@ paths:
         '422': *id004
       x-required-scope: purchase-orders:write
       operationId: put-api-freight-estimates-freightestimate-override
+  /api/held-sales:
+    get:
+      tags:
+      - Held Sales
+      summary: List Held Sales
+      description: 'Sales that already happened and wait for stock before they are
+        recorded as shipped, from every channel that holds short sales and from fulfillments
+        sent with `hold_if_short`. Each row is one order line: its sale date, quantity,
+        warehouse, product, what is on order for it (`incoming`: the soonest open
+        purchase or manufacturing order as `reference`, with that order''s own units
+        as `quantity` and everything on order as `total_incoming`, both unrounded)
+        and how long it has waited, and `units`: exactly what it holds, as `lots`
+        (`lot_number`, `fifo_layer_id`, `quantity`), `bins` (`warehouse_location_id`,
+        `name`, `quantity`) and `serials`, so the row being cancelled can be told
+        apart from another of the same line. A row posts itself when the stock arrives,
+        on its sale date (or the first open day if that date is in a locked accounting
+        period: `posted_in_locked_period`).
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Authentication:** Requires Bearer token with the View sales orders permission.
+
+
+        **Filters:** `filter[state]` (comma list of waiting, posted, canceled), `filter[sales_channel_id]`,
+        `filter[warehouse_id]`, `filter[product_id]`, `filter[sales_order_id]`, `filter[posted_in_locked_period]`
+        (1/0), `filter[search]` (order number, SKU or product name).
+
+
+        **Sort:** `sort` with id, sale_date (default), quantity, attempts, last_attempt_at,
+        posted_at, created_at; prefix `-` for descending.
+
+
+        **Pagination:** `page`, `per_page` (default 10, max 100).
+
+
+        Also accepts `filter_groups` (nested AND/OR conditions on the same fields)
+        in place of the flat filters.
+
+
+        A user who sees only their own customers is shown only the held sales of those
+        customers'' orders. Each row carries `reason` (why the sale was first held)
+        and `last_reason` (what the last try or the cancellation said). Rows sharing
+        a sort value are ordered by `id`, so pages never repeat or skip one.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_page:
+                    type: integer
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        state:
+                          type: string
+                        state_label:
+                          type: string
+                        sale_date:
+                          type: string
+                        days_waiting:
+                          type: integer
+                        quantity:
+                          type: integer
+                        lot_numbers:
+                          type: array
+                        source:
+                          type: string
+                        reason:
+                          type: string
+                        last_reason:
+                          type: string
+                        attempts:
+                          type: integer
+                        last_attempt_at:
+                          type: string
+                        posted_at:
+                          type: string
+                          nullable: true
+                        posted_for_date:
+                          type: string
+                          nullable: true
+                        posted_in_locked_period:
+                          type: boolean
+                        sales_order_id:
+                          type: integer
+                        sales_order_number:
+                          type: string
+                        sales_order_line_id:
+                          type: integer
+                        sales_order_fulfillment_id:
+                          type: string
+                          nullable: true
+                        sales_channel_id:
+                          type: integer
+                        sales_channel_name:
+                          type: string
+                        warehouse_id:
+                          type: integer
+                        warehouse_name:
+                          type: string
+                        product_id:
+                          type: integer
+                        product_sku:
+                          type: string
+                        product_name:
+                          type: string
+                        incoming:
+                          type: object
+                          properties:
+                            quantity:
+                              type: integer
+                            total_incoming:
+                              type: integer
+                            reference:
+                              type: string
+                            ref_type:
+                              type: string
+                            ref_id:
+                              type: integer
+                            eta_days:
+                              type: integer
+                        created_at:
+                          type: string
+                  first_page_url:
+                    type: string
+                  from:
+                    type: integer
+                  last_page:
+                    type: integer
+                  last_page_url:
+                    type: string
+                  links:
+                    type: array
+                  next_page_url:
+                    type: string
+                    nullable: true
+                  path:
+                    type: string
+                  per_page:
+                    type: integer
+                  prev_page_url:
+                    type: string
+                    nullable: true
+                  to:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  current_page: 1
+                  data:
+                  - id: 118
+                    state: waiting
+                    state_label: Waiting
+                    sale_date: '2026-12-02T15:10:00+00:00'
+                    days_waiting: 19
+                    quantity: 4
+                    lot_numbers: []
+                    source: sales_channel
+                    reason: Not enough stock at the warehouse on the sale date.
+                    last_reason: Still 4 short at Northgate Clinic.
+                    attempts: 3
+                    last_attempt_at: '2026-12-21T09:35:02+00:00'
+                    posted_at: null
+                    posted_for_date: null
+                    posted_in_locked_period: false
+                    sales_order_id: 5521
+                    sales_order_number: NG-INV-20431
+                    sales_order_line_id: 88412
+                    sales_order_fulfillment_id: null
+                    sales_channel_id: 14
+                    sales_channel_name: Northgate Animal Clinic
+                    warehouse_id: 6
+                    warehouse_name: Northgate Clinic
+                    product_id: 902
+                    product_sku: FRZ-RAW-CHK-1KG
+                    product_name: Frozen raw chicken blend 1 kg
+                    incoming:
+                      quantity: 6
+                      total_incoming: 24
+                      reference: PO-1187
+                      ref_type: purchase_order
+                      ref_id: 1187
+                      eta_days: 3
+                    created_at: '2026-12-02T15:12:44+00:00'
+                  first_page_url: https://example.sku.io/api/held-sales?page=1
+                  from: 1
+                  last_page: 1
+                  last_page_url: https://example.sku.io/api/held-sales?page=1
+                  links: []
+                  next_page_url: null
+                  path: https://example.sku.io/api/held-sales
+                  per_page: 10
+                  prev_page_url: null
+                  to: 1
+                  total: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:read
+      operationId: get-api-held-sales
+  /api/held-sales/{heldSale}/post:
+    post:
+      tags:
+      - Held Sales
+      summary: Post Held Sale
+      description: 'Tries to record this held sale as shipped now, together with the
+        other waiting lines of the same order and sale date, on the sale date (or
+        the first open day if that date is in a locked accounting period). Answers
+        `posted` and, when it still waits, why.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Authentication:** Requires Bearer token with the Fulfill sales orders permission.
+
+
+        Returns 409 when the held sale is no longer waiting (already posted or cancelled).'
+      requestBody:
+        content: {}
+      parameters:
+      - name: heldSale
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Held sale id
+        example: '118'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 Posted
+                  value:
+                    posted: true
+                    message: Posted.
+                    data:
+                      id: 118
+                      state: posted
+                      state_label: Posted
+                      sale_date: '2026-12-02T15:10:00+00:00'
+                      days_waiting: null
+                      quantity: 4
+                      lot_numbers: []
+                      source: sales_channel
+                      reason: Not enough stock at the warehouse on the sale date.
+                      last_reason: null
+                      attempts: 4
+                      last_attempt_at: '2026-12-21T09:35:02+00:00'
+                      posted_at: '2026-12-21T10:02:11+00:00'
+                      posted_for_date: '2026-12-02T15:10:00+00:00'
+                      posted_in_locked_period: false
+                      sales_order_id: 5521
+                      sales_order_number: NG-INV-20431
+                      sales_order_line_id: 88412
+                      sales_order_fulfillment_id: 30419
+                      sales_channel_id: 14
+                      sales_channel_name: Northgate Animal Clinic
+                      warehouse_id: 6
+                      warehouse_name: Northgate Clinic
+                      product_id: 902
+                      product_sku: FRZ-RAW-CHK-1KG
+                      product_name: Frozen raw chicken blend 1 kg
+                      incoming:
+                        quantity: 6
+                        total_incoming: 24
+                        reference: PO-1187
+                        ref_type: purchase_order
+                        ref_id: 1187
+                        eta_days: 3
+                      created_at: '2026-12-02T15:12:44+00:00'
+                example-1:
+                  summary: 200 Still Waiting
+                  value:
+                    posted: false
+                    message: Still 4 short at Northgate Clinic.
+                    data:
+                      id: 118
+                      state: waiting
+                      state_label: Waiting
+                      sale_date: '2026-12-02T15:10:00+00:00'
+                      days_waiting: 19
+                      quantity: 4
+                      lot_numbers: []
+                      source: sales_channel
+                      reason: Not enough stock at the warehouse on the sale date.
+                      last_reason: Still 4 short at Northgate Clinic.
+                      attempts: 3
+                      last_attempt_at: '2026-12-21T09:35:02+00:00'
+                      posted_at: null
+                      posted_for_date: null
+                      posted_in_locked_period: false
+                      sales_order_id: 5521
+                      sales_order_number: NG-INV-20431
+                      sales_order_line_id: 88412
+                      sales_order_fulfillment_id: null
+                      sales_channel_id: 14
+                      sales_channel_name: Northgate Animal Clinic
+                      warehouse_id: 6
+                      warehouse_name: Northgate Clinic
+                      product_id: 902
+                      product_sku: FRZ-RAW-CHK-1KG
+                      product_name: Frozen raw chicken blend 1 kg
+                      incoming:
+                        quantity: 6
+                        total_incoming: 24
+                        reference: PO-1187
+                        ref_type: purchase_order
+                        ref_id: 1187
+                        eta_days: 3
+                      created_at: '2026-12-02T15:12:44+00:00'
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      state:
+                        type: string
+                      state_label:
+                        type: string
+                      sale_date:
+                        type: string
+                      days_waiting:
+                        type: string
+                        nullable: true
+                      quantity:
+                        type: integer
+                      lot_numbers:
+                        type: array
+                      source:
+                        type: string
+                      reason:
+                        type: string
+                      last_reason:
+                        type: string
+                        nullable: true
+                      attempts:
+                        type: integer
+                      last_attempt_at:
+                        type: string
+                      posted_at:
+                        type: string
+                      posted_for_date:
+                        type: string
+                      posted_in_locked_period:
+                        type: boolean
+                      sales_order_id:
+                        type: integer
+                      sales_order_number:
+                        type: string
+                      sales_order_line_id:
+                        type: integer
+                      sales_order_fulfillment_id:
+                        type: integer
+                      sales_channel_id:
+                        type: integer
+                      sales_channel_name:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      warehouse_name:
+                        type: string
+                      product_id:
+                        type: integer
+                      product_sku:
+                        type: string
+                      product_name:
+                        type: string
+                      incoming:
+                        type: object
+                        properties:
+                          quantity:
+                            type: integer
+                          total_incoming:
+                            type: integer
+                          reference:
+                            type: string
+                          ref_type:
+                            type: string
+                          ref_id:
+                            type: integer
+                          eta_days:
+                            type: integer
+                      created_at:
+                        type: string
+                example:
+                  message: This sale is no longer waiting.
+                  data:
+                    id: 118
+                    state: posted
+                    state_label: Posted
+                    sale_date: '2026-12-02T15:10:00+00:00'
+                    days_waiting: null
+                    quantity: 4
+                    lot_numbers: []
+                    source: sales_channel
+                    reason: Not enough stock at the warehouse on the sale date.
+                    last_reason: null
+                    attempts: 4
+                    last_attempt_at: '2026-12-21T09:35:02+00:00'
+                    posted_at: '2026-12-21T10:02:11+00:00'
+                    posted_for_date: '2026-12-02T15:10:00+00:00'
+                    posted_in_locked_period: false
+                    sales_order_id: 5521
+                    sales_order_number: NG-INV-20431
+                    sales_order_line_id: 88412
+                    sales_order_fulfillment_id: 30419
+                    sales_channel_id: 14
+                    sales_channel_name: Northgate Animal Clinic
+                    warehouse_id: 6
+                    warehouse_name: Northgate Clinic
+                    product_id: 902
+                    product_sku: FRZ-RAW-CHK-1KG
+                    product_name: Frozen raw chicken blend 1 kg
+                    incoming:
+                      quantity: 6
+                      total_incoming: 24
+                      reference: PO-1187
+                      ref_type: purchase_order
+                      ref_id: 1187
+                      eta_days: 3
+                    created_at: '2026-12-02T15:12:44+00:00'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: orders:write
+      operationId: post-api-held-sales-heldsale-post
+  /api/held-sales/{heldSale}/cancel:
+    post:
+      tags:
+      - Held Sales
+      summary: Cancel Held Sale
+      description: 'Stops a held sale from waiting, once someone has checked the order
+        and recorded the rest of the line another way. Use it when a held sale waits
+        for review (for example: part of the line shipped another way and the sale
+        named lots, bins or serials). The order line is not changed.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Authentication:** Requires Bearer token with the Fulfill sales orders permission.
+
+
+        Returns 409 when the held sale is no longer waiting (already posted or cancelled).'
+      requestBody:
+        content: {}
+      parameters:
+      - name: heldSale
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Held sale id
+        example: '118'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      state:
+                        type: string
+                      state_label:
+                        type: string
+                      sale_date:
+                        type: string
+                      days_waiting:
+                        type: string
+                        nullable: true
+                      quantity:
+                        type: integer
+                      lot_numbers:
+                        type: array
+                      source:
+                        type: string
+                      reason:
+                        type: string
+                      last_reason:
+                        type: string
+                      attempts:
+                        type: integer
+                      last_attempt_at:
+                        type: string
+                      posted_at:
+                        type: string
+                        nullable: true
+                      posted_for_date:
+                        type: string
+                        nullable: true
+                      posted_in_locked_period:
+                        type: boolean
+                      sales_order_id:
+                        type: integer
+                      sales_order_number:
+                        type: string
+                      sales_order_line_id:
+                        type: integer
+                      sales_order_fulfillment_id:
+                        type: string
+                        nullable: true
+                      sales_channel_id:
+                        type: integer
+                      sales_channel_name:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      warehouse_name:
+                        type: string
+                      product_id:
+                        type: integer
+                      product_sku:
+                        type: string
+                      product_name:
+                        type: string
+                      incoming:
+                        type: object
+                        properties:
+                          quantity:
+                            type: integer
+                          total_incoming:
+                            type: integer
+                          reference:
+                            type: string
+                          ref_type:
+                            type: string
+                          ref_id:
+                            type: integer
+                          eta_days:
+                            type: integer
+                      created_at:
+                        type: string
+                example:
+                  message: Cancelled.
+                  data:
+                    id: 118
+                    state: canceled
+                    state_label: Cancelled
+                    sale_date: '2026-12-02T15:10:00+00:00'
+                    days_waiting: null
+                    quantity: 4
+                    lot_numbers: []
+                    source: sales_channel
+                    reason: Not enough stock at the warehouse on the sale date.
+                    last_reason: 'Cancelled by Avery Example: the rest of the line
+                      is recorded another way.'
+                    attempts: 4
+                    last_attempt_at: '2026-12-21T09:35:02+00:00'
+                    posted_at: null
+                    posted_for_date: null
+                    posted_in_locked_period: false
+                    sales_order_id: 5521
+                    sales_order_number: NG-INV-20431
+                    sales_order_line_id: 88412
+                    sales_order_fulfillment_id: null
+                    sales_channel_id: 14
+                    sales_channel_name: Northgate Animal Clinic
+                    warehouse_id: 6
+                    warehouse_name: Northgate Clinic
+                    product_id: 902
+                    product_sku: FRZ-RAW-CHK-1KG
+                    product_name: Frozen raw chicken blend 1 kg
+                    incoming:
+                      quantity: 6
+                      total_incoming: 24
+                      reference: PO-1187
+                      ref_type: purchase_order
+                      ref_id: 1187
+                      eta_days: 3
+                    created_at: '2026-12-02T15:12:44+00:00'
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      state:
+                        type: string
+                      state_label:
+                        type: string
+                      sale_date:
+                        type: string
+                      days_waiting:
+                        type: string
+                        nullable: true
+                      quantity:
+                        type: integer
+                      lot_numbers:
+                        type: array
+                      source:
+                        type: string
+                      reason:
+                        type: string
+                      last_reason:
+                        type: string
+                        nullable: true
+                      attempts:
+                        type: integer
+                      last_attempt_at:
+                        type: string
+                      posted_at:
+                        type: string
+                      posted_for_date:
+                        type: string
+                      posted_in_locked_period:
+                        type: boolean
+                      sales_order_id:
+                        type: integer
+                      sales_order_number:
+                        type: string
+                      sales_order_line_id:
+                        type: integer
+                      sales_order_fulfillment_id:
+                        type: integer
+                      sales_channel_id:
+                        type: integer
+                      sales_channel_name:
+                        type: string
+                      warehouse_id:
+                        type: integer
+                      warehouse_name:
+                        type: string
+                      product_id:
+                        type: integer
+                      product_sku:
+                        type: string
+                      product_name:
+                        type: string
+                      incoming:
+                        type: object
+                        properties:
+                          quantity:
+                            type: integer
+                          total_incoming:
+                            type: integer
+                          reference:
+                            type: string
+                          ref_type:
+                            type: string
+                          ref_id:
+                            type: integer
+                          eta_days:
+                            type: integer
+                      created_at:
+                        type: string
+                example:
+                  message: This sale is no longer waiting.
+                  data:
+                    id: 118
+                    state: posted
+                    state_label: Posted
+                    sale_date: '2026-12-02T15:10:00+00:00'
+                    days_waiting: null
+                    quantity: 4
+                    lot_numbers: []
+                    source: sales_channel
+                    reason: Not enough stock at the warehouse on the sale date.
+                    last_reason: null
+                    attempts: 4
+                    last_attempt_at: '2026-12-21T09:35:02+00:00'
+                    posted_at: '2026-12-21T10:02:11+00:00'
+                    posted_for_date: '2026-12-02T15:10:00+00:00'
+                    posted_in_locked_period: false
+                    sales_order_id: 5521
+                    sales_order_number: NG-INV-20431
+                    sales_order_line_id: 88412
+                    sales_order_fulfillment_id: 30419
+                    sales_channel_id: 14
+                    sales_channel_name: Northgate Animal Clinic
+                    warehouse_id: 6
+                    warehouse_name: Northgate Clinic
+                    product_id: 902
+                    product_sku: FRZ-RAW-CHK-1KG
+                    product_name: Frozen raw chicken blend 1 kg
+                    incoming:
+                      quantity: 6
+                      total_incoming: 24
+                      reference: PO-1187
+                      ref_type: purchase_order
+                      ref_id: 1187
+                      eta_days: 3
+                    created_at: '2026-12-02T15:12:44+00:00'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: orders:write
+      operationId: post-api-held-sales-heldsale-cancel
+  /api/held-sales/post:
+    post:
+      tags:
+      - Held Sales
+      summary: Bulk Post Held Sales
+      description: 'Tries to record many held sales as shipped at once. Each order
+        with one of the chosen sales waiting is tried once, posting its waiting lines
+        on their sale date (or the first open day if that date is locked).
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body:** one of:
+
+        - `ids`: array of held sale ids;
+
+        - `apply_to_all: true` with `filters` (the same filters as List Held Sales)
+        to act on every waiting sale that matches;
+
+        - `sales_order_ids`: array of sales order ids, to act on every sale still
+        waiting on those orders;
+
+        - `sales_order_filters`: the List Sales Orders filters (for example `filter_groups`
+        with `has_backorders` is `held`), to act on every sale waiting on the orders
+        they match.
+
+
+        Send exactly one of them: 422 when none is sent, when any selector key is
+        sent as `null` (leave it out instead), when two keys are sent together, when
+        `apply_to_all` is anything but JSON `true` (`1` and `"1"` are refused), or
+        when more than 1000 sales match. An empty `sales_order_filters` object means
+        every order with a sale still waiting.
+
+
+        **Authentication:** Requires Bearer token with the Fulfill sales orders permission.
+
+
+        Returns how many were selected, how many orders were tried, how many sales
+        posted and how many still wait.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                ids:
+                - 118
+                - 121
+                - 124
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      selected:
+                        type: integer
+                      orders:
+                        type: integer
+                      posted:
+                        type: integer
+                      still_waiting:
+                        type: integer
+                example:
+                  message: 2 held sale(s) posted; 1 still wait.
+                  data:
+                    selected: 3
+                    orders: 2
+                    posted: 2
+                    still_waiting: 1
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      ids:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The ids field is required when apply to all is not present.
+                  errors:
+                    ids:
+                    - The ids field is required when apply to all is not present.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:write
+      operationId: post-api-held-sales-post
   /api/admin/portal/applications:
     get:
       tags:
@@ -2122982,7 +2124507,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -2123503,7 +2125032,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        `external_reference` may not start with `paypal:` or `digitail:` (422): those
+        prefixes are reserved for payments SKU.io records from PayPal and Digitail.'
       requestBody:
         content:
           application/json:
@@ -2172449,6 +2173982,7 @@ x-tagGroups:
   - Freight
   - Inbound Freight Coverage
   - Inbound Freight
+  - Held Sales
   - Applications
   - Invite Codes
   - Rep-Assisted Ordering
