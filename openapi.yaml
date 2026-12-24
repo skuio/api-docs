@@ -222152,6 +222152,13 @@ paths:
         status is picked up automatically.
 
 
+        `review_note` is the reason given when a payment was declined in SKU.io. `failure`
+        is set while the latest transfer failed, was cancelled or was returned after
+        approval (`status`, `status_label`, `reason`, `failed_at`), otherwise null.
+        `account_id` and `account_name` are the Mercury account the payment comes
+        from.
+
+
         **Filters:** each column below can be filtered with `filter[{column}.{operator}]=value`,
         or combined into an AND/OR tree passed as base64-encoded JSON in `filter_groups`.
         Text operators: is, is_not, contains, does_not_contain, starts_with, ends_with,
@@ -222254,6 +222261,16 @@ paths:
                                 type: integer
                               name:
                                 type: string
+                        review_note:
+                          type: string
+                          nullable: true
+                        account_id:
+                          type: string
+                        account_name:
+                          type: string
+                        failure:
+                          type: string
+                          nullable: true
                   first_page_url:
                     type: string
                   from:
@@ -222292,6 +222309,10 @@ paths:
                       name: Avery Approver
                     - id: 15
                       name: Sam Controller
+                    review_note: null
+                    account_id: acc_1
+                    account_name: Ops Checking ••4421
+                    failure: null
                   first_page_url: https://sku.test/api/mercury/payment-requests?page=1
                   from: 1
                   last_page: 1
@@ -222653,8 +222674,8 @@ paths:
       summary: Decline Mercury Payment Request
       description: 'For connections that approve payments in SKU.io: declines a request
         that is awaiting approval in SKU.io. Nothing is sent to Mercury and the bills
-        become payable again. The user who created the payment may decline (withdraw)
-        it.
+        become payable again. An approver can decline any payment; everyone else can
+        only decline (withdraw) a payment they created, and gets `403` for any other.
 
 
         :::info[Required scope: `accounting:write`]
@@ -222663,6 +222684,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        **Body:** `reason` (optional, string, max 500): what to change before resubmitting.
+        It is returned as `review_note` and shown to whoever pays the document next.
 
 
         **Authentication:** Requires Bearer token and either permission to pay with
@@ -222674,7 +222699,15 @@ paths:
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.'
       requestBody:
-        content: {}
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              example:
+                reason: Pay by wire, not ACH
       parameters:
       - name: request
         in: path
@@ -222748,6 +222781,15 @@ paths:
                         type: integer
                       initiated_by_name:
                         type: string
+                      review_note:
+                        type: string
+                      account_id:
+                        type: string
+                      account_name:
+                        type: string
+                      failure:
+                        type: string
+                        nullable: true
                   message:
                     type: string
                 example:
@@ -222775,6 +222817,10 @@ paths:
                     reviewed_at: '2026-10-11T01:44:12.000000Z'
                     initiated_by: 1
                     initiated_by_name: Administrator
+                    review_note: Pay by wire, not ACH
+                    account_id: acc_1
+                    account_name: Ops Checking ••4421
+                    failure: null
                   message: Payment declined.
         '403':
           description: Forbidden
@@ -222787,18 +222833,19 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  code:
-                    type: string
-                  message:
-                    type: string
-                example:
-                  error: cost_visibility
-                  code: cost_visibility
-                  message: This page shows what products cost. Ask an admin for the
-                    "See costs and margins" permission.
+              examples:
+                example-0:
+                  summary: 403 Not your payment
+                  value:
+                    message: Only an approver or the person who sent this payment
+                      can decline it.
+                example-1:
+                  summary: 403 Your role can't see costs
+                  value:
+                    error: cost_visibility
+                    code: cost_visibility
+                    message: This page shows what products cost. Ask an admin for
+                      the "See costs and margins" permission.
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1481159,11 +1481206,23 @@ paths:
         Request body: `sales_orders` (array, min 1) and optional `continue_on_error`
         (boolean). Each sales order accepts: group_key, id, action (create|update|blocked),
         sales_order_number, order_date, customer{id,email,name,company,phone}, sales_channel{id}
-        (required), sub_sales_channel, store, currency, shipping_method, requested_shipping_method,
-        customer_po_number, ship_by_date, deliver_by_date, hold_until_date, tags,
-        order_discount_amount, order_discount_rate, shipping_amount, shipping_address,
-        billing_address, and lines[] {sku, product_id, product_name, description,
-        quantity, unit_price, discount, tax_rate, warehouse_id, nominal_code_id}.
+        (required unless the order carries `errors`), sub_sales_channel, store, currency,
+        shipping_method, requested_shipping_method, customer_po_number, ship_by_date,
+        deliver_by_date, hold_until_date, tags, order_discount_amount, order_discount_rate,
+        shipping_amount, shipping_address, billing_address, and lines[] {sku, product_id,
+        product_name, description, quantity, unit_price, discount, tax_rate, warehouse_id,
+        nominal_code_id}. `errors` and `refused_line_errors` are also accepted.
+
+
+        **What the preview refused is not created:** send back the `errors` array
+        the Validate Import endpoint returned for each sales order. A sales order
+        with `errors` is refused. Lines with their own `errors` are dropped and the
+        rest import; when every line of a new sales order was refused, the sales order
+        is refused too. If you remove refused lines before sending, pass their messages
+        in `refused_line_errors` (array of strings) so the reason can be reported.
+        A new sales order needs at least one line; an update may omit lines to change
+        header fields only. With `continue_on_error` set to true, refused sales orders
+        are listed under `skipped` with the reason; otherwise the whole import fails.
 
 
         `hold_until_date` (YYYY-MM-DD) sets the earliest ship date — the order is
@@ -1526435,6 +1526494,16 @@ paths:
         continue_on_error (default false): when true, each credit is imported in its
         own transaction and failures are collected into ''skipped''. When false, the
         entire import runs in one transaction.
+
+
+        **What the preview refused is not created:** send back the `errors` array
+        the Validate Import endpoint returned for each credit. A credit with `errors`
+        is refused. Lines with their own `errors` are dropped and the rest import;
+        when every line of a new credit was refused, the credit is refused too. If
+        you remove refused lines before sending, pass their messages in `refused_line_errors`
+        (array of strings) so the reason can be reported. With `continue_on_error`
+        set to true, refused credits are listed under `skipped` with the reason; otherwise
+        the whole import fails.
 
 
         Returns 201 when any credit was created, otherwise 200.
@@ -2125984,6 +2126053,16 @@ paths:
         any failure rolls everything back.
 
 
+        **What the preview refused is not created:** send back the `errors` array
+        the Validate Import endpoint returned for each credit. A credit with `errors`
+        is refused. Lines with their own `errors` are dropped and the rest import;
+        when every line of a new credit was refused, the credit is refused too. If
+        you remove refused lines before sending, pass their messages in `refused_line_errors`
+        (array of strings) so the reason can be reported. With `continue_on_error`
+        set to true, refused credits are listed under `skipped` with the reason; otherwise
+        the whole import fails.
+
+
         A per-user lock serializes concurrent imports.
 
 
@@ -2127016,6 +2127095,12 @@ paths:
         (the value actually in force) and `proportional_apply_source` (`deposit`,
         `supplier`, `term` or `global` — which step of the deposit → supplier → payment
         term → account chain decided it).
+
+
+        Each entry in `payments` lists its `proofs`: the files showing the money was
+        sent. For a payment made with Mercury, SKU.io files a payment confirmation
+        PDF there (`is_generated` true, `source_url` opens the transaction in Mercury).
+        Download one with **Download Vendor Deposit Attachment**.
 
 
         **Approval policy:**
@@ -2131728,8 +2131813,10 @@ paths:
         supplier reference (PI #), amount paid, payment date and payment reference
         — bank/account numbers are never included. Selected deposit attachments (e.g.
         the wire confirmation uploaded with category `payment_proof`) are attached
-        to the email. Stamps `remittance_sent_at` on the deposit and returns the full
-        updated deposit resource.
+        to the email. The wording comes from your **Vendor Deposit Remittance Advice**
+        email template (Settings → Email Templates); switching that template off stops
+        these emails with a `422`. Stamps `remittance_sent_at` on the deposit and
+        returns the full updated deposit resource.
 
 
         **Validation:**
@@ -2131738,7 +2131825,8 @@ paths:
 
         - `cc` (optional, array of emails)
 
-        - `subject` (required, string, max 255)
+        - `subject` (optional, string, max 255) — left out, the subject of your email
+        template is used
 
         - `note` (optional, string, max 2000) — included in the email body
 
@@ -2131956,6 +2132044,11 @@ paths:
                       advice was not sent; remittance_sent_at was not updated and
                       the failure is recorded on the record (remittance_status = failed,
                       remittance_error).
+                example-2:
+                  summary: 422 Email Switched Off
+                  value:
+                    error: The Vendor Deposit remittance email is switched off in
+                      Settings → Email Templates.
             application/json:
               schema:
                 type: object
@@ -2133297,7 +2133390,9 @@ paths:
       tags:
       - Vendor Deposits
       summary: List Vendor Deposit Attachments
-      description: 'List all attachments on a vendor deposit.
+      description: 'List all attachments on a vendor deposit. `payment_id` names the
+        payment a proof belongs to; `is_generated` is true for files SKU.io filed
+        itself, and `source_url` links to where the file came from.
 
 
         :::info[Required scope: `accounting:read`]
@@ -2133319,6 +2133414,66 @@ paths:
         required: true
         description: The vendor deposit ID.
       responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        original_filename:
+                          type: string
+                        mime_type:
+                          type: string
+                        size:
+                          type: integer
+                        description:
+                          type: string
+                        category:
+                          type: string
+                        category_label:
+                          type: string
+                        payment_id:
+                          type: integer
+                        is_generated:
+                          type: boolean
+                        source_url:
+                          type: string
+                        uploaded_by:
+                          type: string
+                          nullable: true
+                        uploader_name:
+                          type: string
+                          nullable: true
+                        created_at:
+                          type: string
+                example:
+                  data:
+                  - id: 31
+                    original_filename: Mercury payment confirmation VD-00019.pdf
+                    mime_type: application/pdf
+                    size: 48211
+                    description: Generated by SKU.io from the Mercury transaction
+                    category: payment_proof
+                    category_label: Payment Proof
+                    payment_id: 402
+                    is_generated: true
+                    source_url: https://app.mercury.com/transactions/0aeaf2d6-c3f8-11f1-9154-9f58f2fedbc9
+                    uploaded_by: null
+                    uploader_name: null
+                    created_at: '2026-11-20T17:04:11+00:00'
         '403':
           description: Forbidden
           headers:
@@ -2133430,7 +2133585,8 @@ paths:
       tags:
       - Vendor Deposits
       summary: Download Vendor Deposit Attachment
-      description: 'Download the original attachment file.
+      description: 'Download the original attachment file. With `inline=1` a PDF or
+        picture is sent to open in the browser.
 
 
         :::info[Required scope: `accounting:read`]

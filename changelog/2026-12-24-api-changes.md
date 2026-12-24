@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-24
-description: This release includes 133 additions, 1 change.
+description: This release includes 133 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-24
 ---
 
-This release includes 133 additions, 1 change.
+This release includes 133 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -133,5 +133,9 @@ _…plus 33 more (see the API reference)._
 ### Purchase Orders
 - `PUT /api/purchase-orders/{purchase_order}/submit` — Submit PO to Supplier
   - new response code(s): `409`
+
+### Vendor Deposits
+- `GET /api/vendor-deposits/{vendorDepositId}/attachments` — List Vendor Deposit Attachments
+  - new response code(s): `200`
 
 _Spec version 1.0.0 → 1.0.0._
