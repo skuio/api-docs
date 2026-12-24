@@ -51169,6 +51169,8 @@ paths:
                                 type: string
                               status:
                                 type: string
+                              currency_code:
+                                type: string
                               link_basis:
                                 type: string
                       totals:
@@ -51204,6 +51206,7 @@ paths:
                         type: CURRENT
                         class: ASSET
                         status: ACTIVE
+                        currency_code: USD
                         link_basis: code
                     totals:
                       total_debit: '44545.4100'
@@ -51797,6 +51800,12 @@ paths:
         conflicts with the GL account''s type; the request is rejected with 422 on
         `acknowledge_type_mismatch` until confirmed.
 
+        - `acknowledge_currency_mismatch` (optional, boolean) — required `true` when
+        the provider account is in another currency than your SKU.io base currency;
+        the request is rejected with 422 on `acknowledge_currency_mismatch` until
+        confirmed. Checked for QuickBooks Online accounts whose currency has been
+        imported and for Xero bank accounts (Xero gives no currency for other accounts).
+
 
         **Guardrails (422):** the provider account must exist; Xero inventory-type
         accounts are never linkable; the account mapped as Inventory Control only
@@ -51822,10 +51831,13 @@ paths:
                   type: integer
                 acknowledge_type_mismatch:
                   type: boolean
+                acknowledge_currency_mismatch:
+                  type: boolean
               example:
                 provider: qbo
                 provider_account_id: 123
                 acknowledge_type_mismatch: false
+                acknowledge_currency_mismatch: false
       parameters:
       - name: nominalCode
         in: path
@@ -51889,6 +51901,8 @@ paths:
                                 type: string
                               status:
                                 type: string
+                              currency_code:
+                                type: string
                               link_basis:
                                 type: string
                       totals:
@@ -51924,6 +51938,7 @@ paths:
                         type: Cost of Goods Sold
                         class: Expense
                         status: ACTIVE
+                        currency_code: USD
                         link_basis: mapping
                     totals:
                       total_debit: '1250.00'
@@ -51965,27 +51980,31 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 — classification mismatch not acknowledged
+                  value:
+                    message: That is a Liability-class account in the provider, but
+                      '5000 Cost of Goods Sold' is Expense-class in SKU. Linking them
+                      sends every posting on this account there. Confirm the mismatch
+                      to proceed.
+                    errors:
                       acknowledge_type_mismatch:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: That is a Liability-class account in the provider, but
-                    '5000 Cost of Goods Sold' is Expense-class in SKU. Linking them
-                    sends every posting on this account there. Confirm the mismatch
-                    to proceed.
-                  errors:
-                    acknowledge_type_mismatch:
-                    - That is a Liability-class account in the provider, but '5000
-                      Cost of Goods Sold' is Expense-class in SKU. Linking them sends
-                      every posting on this account there. Confirm the mismatch to
-                      proceed.
+                      - That is a Liability-class account in the provider, but '5000
+                        Cost of Goods Sold' is Expense-class in SKU. Linking them
+                        sends every posting on this account there. Confirm the mismatch
+                        to proceed.
+                example-1:
+                  summary: 422 — currency mismatch not acknowledged
+                  value:
+                    message: That account is in USD in the provider, but '1450 Inventory
+                      In Transit' posts in CAD. The provider can refuse entries that
+                      use both currencies. Confirm the currency to proceed.
+                    errors:
+                      acknowledge_currency_mismatch:
+                      - That account is in USD in the provider, but '1450 Inventory
+                        In Transit' posts in CAD. The provider can refuse entries
+                        that use both currencies. Confirm the currency to proceed.
         '429': *id001
         '401': *id002
         '404': *id003
@@ -330538,7 +330557,13 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `cost`. Sorting, filtering or choosing columns by a cost field gets
-        `403` with `code: cost_visibility` for those users.'
+        `403` with `code: cost_visibility` for those users.
+
+
+        `packages`: one entry per tracking number, with `status` `sent` (on the eBay
+        order), `pending` or `failed`, and eBay''s reason in `error` when it refused
+        the number. `submitted_to_sales_channel_at` is set only once every package
+        is on eBay.'
       parameters:
       - name: integrationInstance
         in: path
@@ -330576,6 +330601,18 @@ paths:
                           type: string
                         tracking_number:
                           type: string
+                        packages:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              tracking_number:
+                                type: string
+                              status:
+                                type: string
+                              error:
+                                type: string
+                                nullable: true
                         cost:
                           type: number
                         fulfilled_at:
@@ -330651,6 +330688,10 @@ paths:
                     fulfillment_type: warehouse
                     status: fulfilled
                     tracking_number: '9400111899223197428490'
+                    packages:
+                    - tracking_number: '9400111899223197428490'
+                      status: pending
+                      error: null
                     cost: 7.45
                     fulfilled_at: '2026-07-01T16:20:00+00:00'
                     submitted_to_sales_channel_at: null
@@ -330698,8 +330739,9 @@ paths:
       - eBay
       summary: List Pending eBay Fulfillments
       description: 'List fulfilled shipments that are waiting to be submitted to eBay
-        (not yet pushed, order not cancelled, and not pickup-type). These are the
-        fulfillments the automatic sync will submit next.
+        (not yet pushed, order not cancelled, and not pickup-type). A fulfillment
+        is submitted when it ships; one stays here when eBay refused a package or
+        could not be reached, until it is submitted again.
 
 
         :::info[Required scope: `integrations:read`]
@@ -330718,7 +330760,13 @@ paths:
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `cost`. Sorting, filtering or choosing columns by a cost field gets
-        `403` with `code: cost_visibility` for those users.'
+        `403` with `code: cost_visibility` for those users.
+
+
+        `packages`: one entry per tracking number, with `status` `sent` (on the eBay
+        order), `pending` or `failed`, and eBay''s reason in `error` when it refused
+        the number. `submitted_to_sales_channel_at` is set only once every package
+        is on eBay.'
       parameters:
       - name: integrationInstance
         in: path
@@ -330756,6 +330804,18 @@ paths:
                           type: string
                         tracking_number:
                           type: string
+                        packages:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              tracking_number:
+                                type: string
+                              status:
+                                type: string
+                              error:
+                                type: string
+                                nullable: true
                         cost:
                           type: number
                         fulfilled_at:
@@ -330831,6 +330891,10 @@ paths:
                     fulfillment_type: warehouse
                     status: fulfilled
                     tracking_number: '9400111899223197428490'
+                    packages:
+                    - tracking_number: '9400111899223197428490'
+                      status: pending
+                      error: null
                     cost: 7.45
                     fulfilled_at: '2026-07-01T16:20:00+00:00'
                     submitted_to_sales_channel_at: null
@@ -330877,9 +330941,8 @@ paths:
       tags:
       - eBay
       summary: Get eBay Fulfillment Stats
-      description: 'Get fulfillment submission statistics for the integration instance:
-        how many fulfillments are pending submission to eBay and the automatic submission
-        schedule.
+      description: 'Get how many fulfillments of the integration instance are pending
+        submission to eBay.
 
 
         :::info[Required scope: `integrations:read`]
@@ -330913,23 +330976,9 @@ paths:
                     properties:
                       pending_sync_count:
                         type: integer
-                      sync_schedule:
-                        type: object
-                        properties:
-                          interval:
-                            type: integer
-                          unit:
-                            type: string
-                          description:
-                            type: string
                 example:
                   data:
                     pending_sync_count: 4
-                    sync_schedule:
-                      interval: 10
-                      unit: minutes
-                      description: Fulfillments are automatically synced every 10
-                        minutes
         '429': *id001
         '401': *id002
         '403': *id005
@@ -494752,11 +494801,12 @@ paths:
         - offers (object|null): `{remote, local, at_home_number, changed_outside,
         checked_at}` — offers created from the home listing, listings native to the
         marketplace, offers still at the home-marketplace number, offers whose price
-        was changed outside SKU.io, and when offers were last read. Null on the home
-        row.
+        was changed outside SKU.io within a day of a push that is no longer in flight,
+        and when offers were last read. Null on the home row.
 
-        - bil_confirmed_at, bil_confirmed_by (string|null): when and by whom SKU.io
-        took the marketplace over from BIL
+        - bil_override_acknowledged_at, bil_override_acknowledged_by (string|null):
+        when and by whom SKU.io took the marketplace over, acknowledging that BIL
+        keeps running and SKU.io''s price overrides it
 
         - dry_run_required (boolean): the next live run prices this marketplace as
         a preview only
@@ -494867,10 +494917,10 @@ paths:
                         offers:
                           type: string
                           nullable: true
-                        bil_confirmed_at:
+                        bil_override_acknowledged_at:
                           type: string
                           nullable: true
-                        bil_confirmed_by:
+                        bil_override_acknowledged_by:
                           type: string
                           nullable: true
                         dry_run_required:
@@ -494926,8 +494976,8 @@ paths:
                       max_delta_pct: 25
                       max_delta_action: skip_listing
                     offers: null
-                    bil_confirmed_at: null
-                    bil_confirmed_by: null
+                    bil_override_acknowledged_at: null
+                    bil_override_acknowledged_by: null
                     dry_run_required: false
                     first_live_push_at: null
                     seller_central_bil_url: https://sellercentral.amazon.com/global-selling/listings/connect
@@ -494968,8 +495018,8 @@ paths:
                       at_home_number: 0
                       changed_outside: 2
                       checked_at: '2026-10-29T07:15:41+00:00'
-                    bil_confirmed_at: '2026-10-27T15:42:10+00:00'
-                    bil_confirmed_by: Dana Whitfield
+                    bil_override_acknowledged_at: '2026-10-27T15:42:10+00:00'
+                    bil_override_acknowledged_by: Dana Whitfield
                     dry_run_required: false
                     first_live_push_at: '2026-10-28T09:00:12+00:00'
                     seller_central_bil_url: https://sellercentral.amazon.com/global-selling/listings/connect
@@ -495010,8 +495060,8 @@ paths:
                       at_home_number: 37
                       changed_outside: 0
                       checked_at: '2026-10-29T07:15:41+00:00'
-                    bil_confirmed_at: null
-                    bil_confirmed_by: null
+                    bil_override_acknowledged_at: null
+                    bil_override_acknowledged_by: null
                     dry_run_required: false
                     first_live_push_at: null
                     seller_central_bil_url: https://sellercentral.amazon.com/global-selling/listings/connect
@@ -495077,13 +495127,14 @@ paths:
 
         - owner (string): `sku` (SKU.io prices this marketplace) or `channel` (Amazon
         BIL prices it). Handing back to `channel` keeps the rule, so taking the marketplace
-        over again restores it; turn BIL price sync back on in Seller Central, or
-        the offers keep their last SKU.io price.
+        over again restores it; offers keep their last SKU.io price until BIL next
+        applies its rule (after a home price change, or when the connection is re-saved
+        in Seller Central).
 
-        - bil_price_sync_off_confirmed (boolean): required as `true` when changing
-        owner from `channel` to `sku` — confirms that BIL price sync is off for this
-        marketplace in Seller Central. Without it the two would overwrite each other''s
-        prices.
+        - bil_override_acknowledged (boolean): required as `true` when changing owner
+        from `channel` to `sku` — acknowledges that BIL keeps running for this marketplace
+        and SKU.io''s price overrides it. BIL may briefly re-apply its own price after
+        a home price change; SKU.io sends its price again on its next push.
 
         - require_dry_run_first (boolean, default true): when taking a marketplace
         over, make its next live run a preview only. Ignored otherwise.
@@ -495126,7 +495177,7 @@ paths:
         the marketplace''s run); `skip_listing` is accepted for `skip`
 
 
-        Taking a marketplace over records who confirmed BIL was off and when. Changing
+        Taking a marketplace over records who acknowledged this and when. Changing
         the rule of a marketplace SKU.io already prices makes its next live run a
         preview again, because the earlier preview no longer vouches for the new prices.
 
@@ -495137,7 +495188,7 @@ paths:
 
 
         Returns 422 for the home marketplace, a country the account does not sell
-        in, a missing BIL confirmation, or an invalid rule; 404 for a sales channel
+        in, a missing BIL acknowledgement, or an invalid rule; 404 for a sales channel
         that is not Amazon.
 
         - amazon_allowed_price (object|null): Amazon min/max for this marketplace,
@@ -495160,7 +495211,7 @@ paths:
               properties:
                 owner:
                   type: string
-                bil_price_sync_off_confirmed:
+                bil_override_acknowledged:
                   type: boolean
                 require_dry_run_first:
                   type: boolean
@@ -495220,7 +495271,7 @@ paths:
                       type: string
               example:
                 owner: sku
-                bil_price_sync_off_confirmed: true
+                bil_override_acknowledged: true
                 require_dry_run_first: true
                 price_from_tier_ids: null
                 method: convert
@@ -495315,8 +495366,8 @@ paths:
                         at_home_number: 0
                         changed_outside: 2
                         checked_at: '2026-10-29T07:15:41+00:00'
-                      bil_confirmed_at: '2026-10-29T14:03:27+00:00'
-                      bil_confirmed_by: Dana Whitfield
+                      bil_override_acknowledged_at: '2026-10-29T14:03:27+00:00'
+                      bil_override_acknowledged_by: Dana Whitfield
                       dry_run_required: true
                       first_live_push_at: null
                       seller_central_bil_url: https://sellercentral.amazon.com/global-selling/listings/connect
@@ -495362,14 +495413,14 @@ paths:
                         at_home_number: 37
                         changed_outside: 0
                         checked_at: '2026-10-29T07:15:41+00:00'
-                      bil_confirmed_at: null
-                      bil_confirmed_by: null
+                      bil_override_acknowledged_at: null
+                      bil_override_acknowledged_by: null
                       dry_run_required: false
                       first_live_push_at: null
                       seller_central_bil_url: https://sellercentral.amazon.com/global-selling/listings/connect
-                    message: Amazon.com.mx is priced by Amazon BIL. Turn BIL price
-                      sync back on in Seller Central, or the offers keep their last
-                      SKU.io price.
+                    message: Amazon.com.mx is priced by Amazon BIL again. Offers keep
+                      their last SKU.io price until BIL next applies its rule; re-save
+                      the connection in Seller Central to apply it now.
         '404':
           description: Not Found
           headers:
@@ -495400,12 +495451,14 @@ paths:
                 type: object
               examples:
                 example-0:
-                  summary: 422 BIL Confirmation Missing
+                  summary: 422 BIL Acknowledgement Missing
                   value:
-                    message: Confirm BIL price sync is off for Amazon.ca.
+                    message: Confirm that Build International Listings keeps running
+                      on Amazon.ca and SKU.io's price overrides it.
                     errors:
-                      bil_price_sync_off_confirmed:
-                      - Confirm BIL price sync is off for Amazon.ca.
+                      bil_override_acknowledged:
+                      - Confirm that Build International Listings keeps running on
+                        Amazon.ca and SKU.io's price overrides it.
                 example-1:
                   summary: 422 Home Marketplace
                   value:
@@ -707660,7 +707713,8 @@ paths:
       tags:
       - TikTok Shop
       summary: Refresh Single Order
-      description: 'Re-syncs a single order by TikTok order ID.
+      description: 'Re-syncs a single order from TikTok Shop by its TikTok order ID
+        and returns the updated order. The call waits for TikTok Shop to answer.
 
 
         :::info[Required scope: `integrations:write`]
@@ -707676,12 +707730,12 @@ paths:
         - `uniqueId` (required, string) — the TikTok order ID to refresh.
 
 
-        Note: TikTok Shop''s API does not currently support fetching a single order
-        by ID, so this dispatches a 30-day a background job as a workaround. The targeted
-        order will be re-synced as part of that window.
+        Returns `{ data, message }`, where `data` is the order as Get Order returns
+        it.
 
 
-        Returns `{ data: { tracked_job_log_id }, message }`.'
+        When TikTok Shop refuses the request, the response is `502` with `code: tiktok_refresh_failed`
+        and TikTok''s own explanation in `message`.'
       requestBody:
         content:
           application/json:
@@ -707700,6 +707754,20 @@ paths:
         required: true
         description: The integration instance ID.
       responses:
+        '502':
+          description: Bad Gateway
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  code: tiktok_refresh_failed
+                  message: 'Failed to refresh order from TikTok Shop: Access denied.'
         '200':
           content:
             application/json:
@@ -707709,14 +707777,29 @@ paths:
                   data:
                     type: object
                     properties:
-                      tracked_job_log_id:
+                      id:
                         type: integer
+                      integration_instance_id:
+                        type: integer
+                      tiktok_order_id:
+                        type: string
+                      status:
+                        type: string
+                      currency:
+                        type: string
+                      total_amount:
+                        type: number
                   message:
                     type: string
                 example:
                   data:
-                    tracked_job_log_id: 4522
-                  message: Order refresh queued.
+                    id: 1204
+                    integration_instance_id: 12
+                    tiktok_order_id: '576461413038489876'
+                    status: AWAITING_SHIPMENT
+                    currency: USD
+                    total_amount: 48.5
+                  message: Order refreshed.
           description: Successful response
         '429': *id001
         '401': *id002
@@ -1369531,8 +1369614,11 @@ paths:
         (relative path that opens the draft in SKU.io), `error` (why it failed, or
         what to do for a manual network — a failure names the reason when it is safe
         to show and the next step, e.g. "Could not create the FBT draft. Retry, or
-        create it on TikTok Shop → FBT → Inbound plans."), `lines_count`, `units`,
-        and `hold` (whether source stock was held). `options`: what was chosen for
+        create it on TikTok Shop → FBT → Inbound plans."), `lines_count` and `units`
+        (for a `manual` group with nothing created: the lines'' current quantities,
+        without lines skipped since), and `hold` (whether source stock was to be held;
+        a `failed` or `manual` group with nothing created holds none, its lines stay
+        open to edit, and a retry holds it again). `options`: what was chosen for
         the group (draft_name, append_to_draft_id, listing_skus). `shortage`: why
         the group''s stock could not be held — per product: product_id, sku, line_id,
         warehouse_id, planned and available units. `skipped_lines`: lines the network
@@ -1370254,8 +1370340,10 @@ paths:
 
         Body fields (all optional):
 
-        - draft_id (integer): retry only this failed group. Omit to retry every failed
-        group of the plan.
+        - draft_id (integer): retry only this group: a failed one, or a `manual` one
+        nothing was made from yet (no network draft, no follow-up transfer). Omit
+        to retry every failed group of the plan; manual groups are retried only by
+        id.
 
         - hold (boolean): false drafts without holding source stock; omit to hold
         as the failed group did.
@@ -1371336,8 +1371424,9 @@ paths:
       summary: Create Send Plan Follow-up Warehouse Transfer
       description: 'Follow a manual draft group with a draft warehouse transfer from
         its source to the network''s warehouse (default) or another of your warehouses
-        that feeds it. The planner''s stock hold moves onto the transfer lines and
-        is released when the transfer is opened.
+        that feeds it. When the group was drafted with `hold`, its units (at the lines''
+        quantities now) are held on the transfer lines, and released when the transfer
+        is opened.
 
 
         :::info[Required scope: `send-plans:write`]
@@ -1500123,7 +1500212,12 @@ paths:
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `cost`, `price_delta`, `shipbob_billed_freight`, `shipbob_estimated_freight`.
         Sorting, filtering or choosing columns by a cost field gets `403` with `code:
-        cost_visibility` for those users.'
+        cost_visibility` for those users.
+
+
+        `ebay_packages`: for a fulfillment sent to eBay, one entry per tracking number
+        with `status` `sent` (on the eBay order), `pending` or `failed`, and eBay''s
+        reason in `error` when it refused the number; null otherwise.'
       parameters:
       - name: salesOrderFulfillment
         in: path
@@ -1500160,6 +1500254,9 @@ paths:
                         type: string
                       cost:
                         type: string
+                      ebay_packages:
+                        type: string
+                        nullable: true
                       etsy_tracking_edit:
                         type: string
                         nullable: true
@@ -1500255,6 +1500352,7 @@ paths:
                     fulfillment_type: shipstation
                     tracking_number: 1Z999AA10123456784
                     cost: '12.50'
+                    ebay_packages: null
                     etsy_tracking_edit: null
                     fulfilled_at: '2024-01-18T14:00:00.000000Z'
                     sales_order:
@@ -1501455,7 +1501553,12 @@ paths:
 
         **Required permission:** `fulfillment_orders.submit` (Fulfillment Orders →
         Submit & sync) and `fulfillment_orders.index` (Fulfillment Orders → View).
-        A token also needs its `orders` scope; the owner needs these role permissions.'
+        A token also needs its `orders` scope; the owner needs these role permissions.
+
+
+        eBay: the shipment is submitted again in this request instead of waiting,
+        with the same answers as Submit to Sales Channel (422 when eBay refuses a
+        package).'
       requestBody:
         content: {}
       parameters:
@@ -1501565,7 +1501668,13 @@ paths:
 
         **Required permission:** `fulfillment_orders.submit` (Fulfillment Orders →
         Submit & sync) and `fulfillment_orders.index` (Fulfillment Orders → View).
-        A token also needs its `orders` scope; the owner needs these role permissions.'
+        A token also needs its `orders` scope; the owner needs these role permissions.
+
+
+        eBay: every package of the shipment that the eBay order does not have yet
+        is sent in this request. 200 only when eBay has them all; a refusal is a 422
+        that names the tracking number and eBay''s reason, and the shipment stays
+        pending. Packages eBay already has are never sent twice.'
       requestBody:
         content: {}
       parameters:
@@ -1501645,6 +1501754,12 @@ paths:
                     message: 'Failed to create DELIVERED event: GraphQL error creating
                       fulfillment event: Access denied for fulfillmentEventCreate
                       field. Required access: `write_fulfillments` access scope.'
+                example-2:
+                  summary: 422 eBay refused a package
+                  value:
+                    message: 'eBay did not accept the shipment: 1Z999AA10123456784:
+                      eBay rejected the fulfillment: Invalid shipment tracking number
+                      or carrier'
         '429': *id001
         '401': *id002
         '404': *id003
