@@ -85,7 +85,7 @@ jobs:
     name: ${{ needs.place.outputs.gcp == 'true' && 'Build (GCP spot)' || 'Build' }}
     needs: place
     runs-on: ${{ needs.place.outputs.runner || 'ubuntu-latest' }}
-    timeout-minutes: 150
+    timeout-minutes: 240
     # Only on a spot VM, whose loss build-retry covers.
     continue-on-error: ${{ needs.place.outputs.gcp == 'true' }}
     # A spot build publishes the site itself, then saves the webpack cache:
@@ -103,13 +103,15 @@ jobs:
       #   2026-07-07 — OOM at Node's default ~4 GB (4,700 operations) → 6 GB
       #   2026-07-30 — OOM at 6 GB past 5,071 operations → 10 GB
       #   2026-11-15 — OOM at 10 GB with 8,050 operations → 12 GB
+      #   2026-12-25 — OOM at 12 GB on the fallback runner, 12,227 API pages
+      #                → 20 GB there, with swap (low-memory in build-site)
       # Static-page rendering no longer runs on this heap: since 2026-12-08 it
       # runs in worker threads (future.faster.ssgWorkerThreads in
       # docusaurus.config.ts), which took it from 47 min to 7 min but lifts the
       # whole build's peak to ~32 GB on 16 cores. That is why the build runs
       # on a 64 GB spot VM. On the 16 GB fallback runner the worker pool is
-      # switched off again (SSG_WORKERS, below), which is the old 80-110 min
-      # build that sometimes starves the runner, but it does finish.
+      # switched off again (SSG_WORKERS, below) and the build runs partly from
+      # swap: over two hours, hence the 240-minute timeout.
       #
       # Don't re-try the other `faster` flags (swc, rspack) without measuring:
       # on 2026-07-30 every variant used MORE memory than Babel/Terser
@@ -121,8 +123,8 @@ jobs:
       # 24 GB heap on the 64 GB spot VM: the first spot deploy (2026-12-09,
       # run 48228137797) died of "JavaScript heap out of memory" at the 12 GB
       # cap during the cold client compile, with ~30 GB of the VM still free.
-      # The 16 GB fallback runner (build-retry) keeps 12 GB.
-      NODE_OPTIONS: ${{ needs.place.outputs.gcp == 'true' && '--max-old-space-size=24576' || '--max-old-space-size=12288' }}
+      # The 16 GB fallback runner gets 20 GB, backed by swap (see build-site).
+      NODE_OPTIONS: ${{ needs.place.outputs.gcp == 'true' && '--max-old-space-size=24576' || '--max-old-space-size=20480' }}
       SSG_WORKERS: ${{ needs.place.outputs.gcp == 'true' && 'on' || 'off' }}
       # llms-txt HTML->Markdown on every core (patches/@signalwire+…). Off on
       # the 16 GB fallback runner, like SSG_WORKERS.
@@ -130,6 +132,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-site
+        with:
+          low-memory: ${{ needs.place.outputs.gcp != 'true' }}
       # Reached whenever the runner survives the job. An empty `finished`
       # therefore means the runner was lost (spot preemption). Recorded before
       # the publish, so a failed publish never reads as a failed build.
@@ -186,9 +190,9 @@ jobs:
     needs: [place, build]
     if: ${{ !cancelled() && needs.place.outputs.gcp == 'true' && needs.build.outputs.passed != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     env:
-      NODE_OPTIONS: --max-old-space-size=12288
+      NODE_OPTIONS: --max-old-space-size=20480
       SSG_WORKERS: 'off'
     steps:
       - name: The build failed on the spot runner
@@ -199,6 +203,8 @@ jobs:
       - run: echo "::warning::the spot runner ${{ needs.place.outputs.vm }} was lost; rebuilding on ubuntu-latest."
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-site
+        with:
+          low-memory: 'true'
       - uses: actions/cache/save@v4
         continue-on-error: true
         with:
