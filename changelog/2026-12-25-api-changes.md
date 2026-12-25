@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-25
-description: This release includes 68 additions, 1 change.
+description: This release includes 70 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-25
 ---
 
-This release includes 68 additions, 1 change.
+This release includes 70 additions, 1 change.
 
 <!-- truncate -->
 
@@ -15,6 +15,8 @@ This release includes 68 additions, 1 change.
 ## Added
 
 ### Inventory Intelligence
+- `GET /api/inventory-forecasting/promo-calendar` — List Promo Calendar Windows
+- `GET /api/inventory-forecasting/promo-calendar/stockouts` — List Promo Calendar Stockouts
 - `GET /api/inventory-forecasting/stock-targets` — Get Stock Targets
 - `PUT /api/inventory-forecasting/stock-targets` — Update Stock Targets
 - `POST /api/inventory-forecasting/stock-targets/previews` — Start Stock Target Preview
