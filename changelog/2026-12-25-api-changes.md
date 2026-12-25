@@ -1,18 +1,24 @@
 ---
 title: API changes — 2026-12-25
-description: This release includes 70 additions, 1 change.
+description: This release includes 74 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-25
 ---
 
-This release includes 70 additions, 1 change.
+This release includes 74 additions, 1 change.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Inbound Freight
+- `POST /api/container-fill/preview` — Preview Container Fill for Unsaved Lines
+- `GET /api/purchase-orders/{purchase_order}/container-fill` — Get Purchase Order Container Fill
+- `POST /api/purchase-orders/{purchase_order}/container-fill/apply` — Apply Container Fill to Purchase Order
+- `POST /api/purchase-orders/{purchase_order}/container-fill/suggest` — Suggest Units to Fill Containers
 
 ### Inventory Intelligence
 - `GET /api/inventory-forecasting/promo-calendar` — List Promo Calendar Windows
