@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-25
-description: This release includes 8 additions, 1 change.
+description: This release includes 65 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-25
 ---
 
-This release includes 8 additions, 1 change.
+This release includes 65 additions, 1 change.
 
 <!-- truncate -->
 
@@ -14,8 +14,19 @@ This release includes 8 additions, 1 change.
 
 ## Added
 
+### Inventory Intelligence
+- `GET /api/inventory-forecasting/stock-targets` — Get Stock Targets
+- `PUT /api/inventory-forecasting/stock-targets` — Update Stock Targets
+- `POST /api/inventory-forecasting/stock-targets/previews` — Start Stock Target Preview
+- `GET /api/inventory-forecasting/stock-targets/previews/{preview}` — Get Stock Target Preview
+- `GET /api/inventory-forecasting/stock-targets/previews/{preview}/lines` — List Stock Target Preview Lines
+
 ### Purchase Order Shipments
 - `POST /api/inbound-shipments/receive/{trackedJobLog}/lot-documents` — Attach Lot Document to Background Receive
+
+### Purchase Orders
+- `PUT /api/purchase-orders/{purchaseOrder}/draft-edit` — Edit Draft Purchase Order
+- `POST /api/purchase-orders/{purchaseOrder}/draft-edit/preview` — Preview Draft Purchase Order Edit
 
 ### Ready to Send
 - `GET /api/my-work/batch` — Count Shipments by Ship Date
@@ -27,6 +38,58 @@ This release includes 8 additions, 1 change.
 
 ### Sales Orders
 - `PUT /api/sales-orders/{salesOrder}/release-available-on-hold-date` — Update Sales Order Hold-Date Release
+
+### ShipMonk
+- `POST /api/shipmonk` — Create ShipMonk Connection
+- `POST /api/shipmonk/test-connection` — Test ShipMonk Credentials
+- `DELETE /api/shipmonk/{integrationInstance}` — Delete ShipMonk Connection
+- `GET /api/shipmonk/{integrationInstance}` — Get ShipMonk Connection
+- `PUT /api/shipmonk/{integrationInstance}` — Update ShipMonk Connection
+- `GET /api/shipmonk/{integrationInstance}/activity-log` — List ShipMonk Activity
+- `GET /api/shipmonk/{integrationInstance}/dashboard` — Get ShipMonk Dashboard
+- `GET /api/shipmonk/{integrationInstance}/orders` — List ShipMonk Orders
+- `POST /api/shipmonk/{integrationInstance}/orders/sync` — Sync ShipMonk Orders
+- `GET /api/shipmonk/{integrationInstance}/orders/{orderId}` — Get ShipMonk Order
+- `GET /api/shipmonk/{integrationInstance}/orders/{orderId}/raw` — Get Live ShipMonk Order
+- `POST /api/shipmonk/{integrationInstance}/orders/{orderId}/refresh` — Refresh ShipMonk Order
+- `POST /api/shipmonk/{integrationInstance}/orders/{orderId}/simulate-ship` — Simulate ShipMonk Shipment
+- `GET /api/shipmonk/{integrationInstance}/products` — List ShipMonk Products
+- `POST /api/shipmonk/{integrationInstance}/products/push` — Push Products to ShipMonk
+- `GET /api/shipmonk/{integrationInstance}/products/pushable` — List Pushable Products
+- `POST /api/shipmonk/{integrationInstance}/products/sync` — Sync ShipMonk Products
+- `GET /api/shipmonk/{integrationInstance}/products/{productId}` — Get ShipMonk Product
+- `GET /api/shipmonk/{integrationInstance}/receivings` — List ShipMonk Receivings
+- `POST /api/shipmonk/{integrationInstance}/receivings/sync` — Sync ShipMonk Receivings
+- `GET /api/shipmonk/{integrationInstance}/receivings/{receivingId}` — Get ShipMonk Receiving
+- `GET /api/shipmonk/{integrationInstance}/receivings/{receivingId}/raw` — Get Live ShipMonk Receiving
+- `POST /api/shipmonk/{integrationInstance}/receivings/{receivingId}/refresh` — Refresh ShipMonk Receiving
+- `POST /api/shipmonk/{integrationInstance}/receivings/{receivingId}/simulate-receive` — Simulate ShipMonk Receipt
+- `GET /api/shipmonk/{integrationInstance}/returns` — List ShipMonk Returns
+- `POST /api/shipmonk/{integrationInstance}/returns/sync` — Sync ShipMonk Returns
+- `GET /api/shipmonk/{integrationInstance}/returns/{returnId}` — Get ShipMonk Return
+- `GET /api/shipmonk/{integrationInstance}/returns/{returnId}/raw` — Get Live ShipMonk Return
+- `POST /api/shipmonk/{integrationInstance}/returns/{returnId}/refresh` — Refresh ShipMonk Return
+- `GET /api/shipmonk/{integrationInstance}/shipments` — List ShipMonk Shipments
+- `POST /api/shipmonk/{integrationInstance}/shipments/sync` — Sync ShipMonk Shipments
+- `GET /api/shipmonk/{integrationInstance}/shipments/{shipmentId}` — Get ShipMonk Shipment
+- `GET /api/shipmonk/{integrationInstance}/shipping-method-mappings` — List ShipMonk Shipping Method Mappings
+- `POST /api/shipmonk/{integrationInstance}/shipping-method-mappings/auto-match` — Auto-Match ShipMonk Shipping Methods
+- `PUT /api/shipmonk/{integrationInstance}/shipping-method-mappings/bulk` — Bulk Map ShipMonk Shipping Methods
+- `GET /api/shipmonk/{integrationInstance}/shipping-method-mappings/export` — Export ShipMonk Shipping Method Mappings
+- `PUT /api/shipmonk/{integrationInstance}/shipping-method-mappings/{shippingMethod}` — Update ShipMonk Shipping Method Mapping
+- `POST /api/shipmonk/{integrationInstance}/test-connection` — Test ShipMonk Connection
+- `GET /api/shipmonk/{integrationInstance}/warehouses` — List ShipMonk Warehouses
+- `POST /api/shipmonk/{integrationInstance}/warehouses/sync` — Sync ShipMonk Warehouses
+- `PUT /api/shipmonk/{integrationInstance}/warehouses/{warehouseId}/map` — Map ShipMonk Warehouse
+- `GET /api/shipmonk/{integrationInstance}/webhook-events` — List ShipMonk Webhook Events
+- `GET /api/shipmonk/{integrationInstance}/webhook-events/{eventId}` — Get ShipMonk Webhook Event
+- `POST /api/shipmonk/{integrationInstance}/webhook-events/{eventId}/reprocess` — Reprocess ShipMonk Webhook Event
+- `GET /api/shipmonk/{integrationInstance}/webhooks` — Get ShipMonk Webhook Setup
+- `POST /api/shipmonk/{integrationInstance}/webhooks/rotate-secret` — Rotate ShipMonk Webhook Secret
+- `POST /webhooks/shipmonk/{webhookToken}/order-status` — Receive Order Status Change
+- `POST /webhooks/shipmonk/{webhookToken}/receiving-status` — Receive Receiving Status Change
+- `POST /webhooks/shipmonk/{webhookToken}/return-status` — Receive Return Status Change
+- `POST /webhooks/shipmonk/{webhookToken}/shipment` — Receive Shipment Notification
 
 ## Changed
 
