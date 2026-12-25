@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-25
-description: This release includes 65 additions, 1 change.
+description: This release includes 68 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-25
 ---
 
-This release includes 65 additions, 1 change.
+This release includes 68 additions, 1 change.
 
 <!-- truncate -->
 
@@ -20,6 +20,11 @@ This release includes 65 additions, 1 change.
 - `POST /api/inventory-forecasting/stock-targets/previews` — Start Stock Target Preview
 - `GET /api/inventory-forecasting/stock-targets/previews/{preview}` — Get Stock Target Preview
 - `GET /api/inventory-forecasting/stock-targets/previews/{preview}/lines` — List Stock Target Preview Lines
+
+### Products to Buy
+- `GET /api/my-work/buy` — List Suppliers to Buy From
+- `GET /api/my-work/buy/suppliers/{supplier}` — Get What to Buy From a Supplier
+- `GET /api/my-work/buy/suppliers/{supplier}/products` — Search a Supplier's Products to Buy
 
 ### Purchase Order Shipments
 - `POST /api/inbound-shipments/receive/{trackedJobLog}/lot-documents` — Attach Lot Document to Background Receive
