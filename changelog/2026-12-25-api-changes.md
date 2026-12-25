@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-25
-description: This release includes 74 additions, 1 change.
+description: This release includes 80 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-25
 ---
 
-This release includes 74 additions, 1 change.
+This release includes 80 additions, 1 change.
 
 <!-- truncate -->
 
@@ -29,6 +29,9 @@ This release includes 74 additions, 1 change.
 - `GET /api/inventory-forecasting/stock-targets/previews/{preview}` — Get Stock Target Preview
 - `GET /api/inventory-forecasting/stock-targets/previews/{preview}/lines` — List Stock Target Preview Lines
 
+### Product Lifecycle
+- `POST /api/v2/product-lifecycle/states/{state}/use-built-in` — Use Built-in Lifecycle State
+
 ### Products to Buy
 - `GET /api/my-work/buy` — List Suppliers to Buy From
 - `GET /api/my-work/buy/suppliers/{supplier}` — Get What to Buy From a Supplier
@@ -40,6 +43,10 @@ This release includes 74 additions, 1 change.
 ### Purchase Orders
 - `PUT /api/purchase-orders/{purchaseOrder}/draft-edit` — Edit Draft Purchase Order
 - `POST /api/purchase-orders/{purchaseOrder}/draft-edit/preview` — Preview Draft Purchase Order Edit
+- `GET /api/purchase-orders/{purchase_order}/supplier-reply-proposals` — List Supplier Reply Proposals
+- `POST /api/purchase-orders/{purchase_order}/supplier-reply-proposals` — Read Supplier Reply
+- `POST /api/purchase-orders/{purchase_order}/supplier-reply-proposals/{proposal}/accept` — Accept Supplier Reply Proposal
+- `POST /api/purchase-orders/{purchase_order}/supplier-reply-proposals/{proposal}/dismiss` — Dismiss Supplier Reply Proposal
 
 ### Ready to Send
 - `GET /api/my-work/batch` — Count Shipments by Ship Date
@@ -48,6 +55,9 @@ This release includes 74 additions, 1 change.
 - `GET /api/my-work/ship` — List Shipments Ready to Send
 - `POST /api/my-work/ship/send` — Send Shipments to a Warehouse
 - `GET /api/my-work/ship/sent` — List Shipments I Sent Today
+
+### Reporting
+- `GET /api/reporting/inventory-planning/status-summary` — Get Stock Status Counts and Reorder Value
 
 ### Sales Orders
 - `PUT /api/sales-orders/{salesOrder}/release-available-on-hold-date` — Update Sales Order Hold-Date Release

@@ -378408,6 +378408,32 @@ paths:
         date.
 
 
+        **Stock status:** each row says whether to order more and how soon, and why.
+
+        - `stock_status` (string|null): `out_of_stock` (none available), `overdue`
+        (an order placed today arrives after the stock runs out), `at_risk` (order
+        within 7 days), `reorder` (order, but not urgent), `healthy` or `overstock`
+        (more than twice the target stock days, or stock with no sales in 90 days).
+        Null for bundles, kits and matrix products.
+
+        - `stock_status_label`, `stock_status_reason` (string|null): its name, and
+        one sentence that says why.
+
+        - `order_by_date` is set on every row to order that sells and has a stockout
+        date. A product that is not reordered (Paused, Discontinued) never has one.
+
+        - A product with incoming stock is judged on available plus incoming stock,
+        except that no available stock is always `out_of_stock`.
+
+
+        Sort with `sort=stock_status` (most urgent first) or `sort=order_by_date`,
+        and filter with the `stock_status` column in `filter_groups` (`is`, `is_one_of`,
+        `is_not`, `is_not_one_of`). `at_risk_now` (`is` `true`) keeps the products
+        that run out before an order placed today arrives, are out of stock while
+        they sell, or must be ordered within 7 days: the products behind `at_risk_skus`
+        in the summary.
+
+
         **Supplier closures:** when the row''s default supplier has a supplier closure
         (e.g. a Chinese New Year factory shutdown), the replenishment numbers account
         for it. Inbound cutoffs never apply here because the report has no destination
@@ -378435,11 +378461,10 @@ paths:
 
         - `order_by_date` (date|null) — the latest date an order can go out and still
         land by the projected stockout date (today + `days_until_stockout`), after
-        closures. Null when the product has no sales or no lead time, or the tenant
-        has no closures.
+        closures. Null when nothing needs ordering, or when the product has no sales.
 
         - `order_by_overdue` (boolean) — true when even an order placed today lands
-        after the projected stockout; `order_by_date` is then today.
+        after the projected stockout.
 
         - `order_by_reason` (string|null) — why closures pulled `order_by_date` earlier
         than "stockout date − lead time"; null when they did not.
@@ -378637,6 +378662,12 @@ paths:
                           type: number
                         days_until_stockout:
                           type: number
+                        stock_status:
+                          type: string
+                        stock_status_label:
+                          type: string
+                        stock_status_reason:
+                          type: string
                         stockout_risk:
                           type: string
                         stockout_risk_color:
@@ -378863,6 +378894,10 @@ paths:
                     demand_trend_confidence: high
                     days_of_stock: 100.0
                     days_until_stockout: 133.3
+                    stock_status: reorder
+                    stock_status_label: Reorder
+                    stock_status_reason: Order by 12/10/2026 to avoid running out
+                      on 02/23/2027.
                     stockout_risk: high
                     stockout_risk_color: error
                     abc_classification: A
@@ -379095,6 +379130,19 @@ paths:
         only.
 
 
+        stock_status_counts: products in each stock status, over the whole report:
+        `out_of_stock`, `overdue`, `at_risk`, `reorder`, `healthy`, `overstock`. See
+        Get Inventory Planning Report for what each means.
+
+
+        at_risk_skus: products that sell, are still reordered and are out of stock,
+        overdue or at risk.
+
+
+        total_revenue_at_risk: sales expected to be lost before an order placed today
+        arrives. Products already out of stock count for their whole lead time.
+
+
         Days of stock / days until stockout are floored at 0: a product oversold into
         negative availability reports 0 days, not a negative number.
 
@@ -379145,24 +379193,54 @@ paths:
                   data:
                     type: object
                     properties:
-                      total_products:
+                      total_skus:
                         type: integer
                       needs_reorder_count:
                         type: integer
-                      high_risk:
+                      stock_status_counts:
+                        type: object
+                        properties:
+                          out_of_stock:
+                            type: integer
+                          overdue:
+                            type: integer
+                          at_risk:
+                            type: integer
+                          reorder:
+                            type: integer
+                          healthy:
+                            type: integer
+                          overstock:
+                            type: integer
+                      at_risk_skus:
                         type: integer
-                      medium_risk:
-                        type: integer
-                      low_risk:
-                        type: integer
-                      out_of_stock:
-                        type: integer
-                      dead_stock:
-                        type: integer
+                      total_available_qty:
+                        type: number
+                      total_inbound_qty:
+                        type: number
                       total_stock_value:
                         type: number
-                      total_reorder_cost:
+                      total_inbound_value:
                         type: number
+                      total_revenue_at_risk:
+                        type: number
+                      total_overstock_value:
+                        type: number
+                      total_dead_stock_value:
+                        type: number
+                      dead_stock_skus:
+                        type: integer
+                      avg_days_of_stock:
+                        type: number
+                      abc_breakdown:
+                        type: object
+                        properties:
+                          A:
+                            type: integer
+                          B:
+                            type: integer
+                          C:
+                            type: integer
                       supplier_consolidation:
                         type: array
                         items:
@@ -379198,6 +379276,32 @@ paths:
                               type: string
                             containers:
                               type: integer
+                      supplier_consolidation_totals:
+                        type: object
+                        properties:
+                          item_count:
+                            type: integer
+                          total_reorder_cost:
+                            type: number
+                          total_reorder_landed_cost:
+                            type: number
+                          total_reorder_cbm:
+                            type: number
+                          container_fill_pct:
+                            type: number
+                          total_reorder_weight_kg:
+                            type: number
+                          unmeasured_count:
+                            type: integer
+                          container_type:
+                            type: object
+                            properties:
+                              name:
+                                type: string
+                              usable_volume_m3:
+                                type: number
+                              max_payload_kg:
+                                type: number
                       ready_at_supplier:
                         type: object
                         properties:
@@ -379227,15 +379331,29 @@ paths:
                             type: string
                 example:
                   data:
-                    total_products: 342
-                    needs_reorder_count: 10
-                    high_risk: 12
-                    medium_risk: 28
-                    low_risk: 302
-                    out_of_stock: 5
-                    dead_stock: 8
+                    total_skus: 342
+                    needs_reorder_count: 34
+                    stock_status_counts:
+                      out_of_stock: 5
+                      overdue: 4
+                      at_risk: 7
+                      reorder: 18
+                      healthy: 286
+                      overstock: 22
+                    at_risk_skus: 16
+                    total_available_qty: 18250.0
+                    total_inbound_qty: 3400.0
                     total_stock_value: 125400.0
-                    total_reorder_cost: 38200.0
+                    total_inbound_value: 27100.0
+                    total_revenue_at_risk: 9850.0
+                    total_overstock_value: 11200.0
+                    total_dead_stock_value: 4300.0
+                    dead_stock_skus: 8
+                    avg_days_of_stock: 48.5
+                    abc_breakdown:
+                      A: 40
+                      B: 92
+                      C: 210
                     supplier_consolidation:
                     - supplier_id: 31
                       supplier_name: Harbour Woodworks
@@ -379255,6 +379373,18 @@ paths:
                       weight_fill_pct: 53.2
                       limiting_factor: volume
                       containers: 1
+                    supplier_consolidation_totals:
+                      item_count: 4
+                      total_reorder_cost: 18200.0
+                      total_reorder_landed_cost: 20310.0
+                      total_reorder_cbm: 55.2
+                      container_fill_pct: 81.5
+                      total_reorder_weight_kg: 14200.0
+                      unmeasured_count: 1
+                      container_type:
+                        name: 40 ft container
+                        usable_volume_m3: 67.7
+                        max_payload_kg: 26700.0
                     ready_at_supplier:
                       configured: true
                       slug: production-complete
@@ -379273,6 +379403,124 @@ paths:
         '403': *id005
       x-required-scope: reports:read
       operationId: get-api-reporting-inventory-planning-summary
+  /api/reporting/inventory-planning/status-summary:
+    get:
+      tags:
+      - Reporting
+      summary: Get Stock Status Counts and Reorder Value
+      description: 'How many products are in each stock status, and what it would
+        cost to place every suggested order.
+
+
+        :::info[Required scope: `reports:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token
+
+
+        Takes the same filters as Get Inventory Planning Report. `counts` leaves out
+        a filter that picks statuses for the whole list (`stock_status` is, or is
+        one of), so the other statuses keep their numbers while one is selected. Any
+        other `stock_status` condition, such as is not, or one inside an OR group,
+        counts as usual. `reorder_value` follows every filter.
+
+
+        - `counts`: products per status: `out_of_stock`, `overdue`, `at_risk`, `reorder`,
+        `healthy`, `overstock`. Bundles, kits and matrix products have no status and
+        are not counted.
+
+        - `reorder_value.total`: the suggested quantities (full cases or purchase
+        units) at the supplier''s price, or at average cost when there is no price.
+        Amounts are in your base currency.
+
+        - `reorder_value.urgent`: the part of it that is out of stock, overdue or
+        at risk.
+
+        - `reorder_value.sku_count`: products to order.
+
+        - `reorder_value.no_supplier_sku_count` and `no_supplier_value`: the products
+        to order that have no default supplier, and their part of the total.
+
+
+        Products in a lifecycle state that is not reordered (Paused, Discontinued)
+        never count in the reorder value. Pre-launch products do.
+
+
+        **Costs and margins:** `reorder_value` is null for users whose role lacks
+        the **See costs and margins** permission (`costs.view`).'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      counts:
+                        type: object
+                        properties:
+                          out_of_stock:
+                            type: integer
+                          overdue:
+                            type: integer
+                          at_risk:
+                            type: integer
+                          reorder:
+                            type: integer
+                          healthy:
+                            type: integer
+                          overstock:
+                            type: integer
+                      reorder_value:
+                        type: object
+                        properties:
+                          total:
+                            type: number
+                          urgent:
+                            type: number
+                          sku_count:
+                            type: integer
+                          no_supplier_sku_count:
+                            type: integer
+                          no_supplier_value:
+                            type: number
+                  status:
+                    type: string
+                example:
+                  data:
+                    counts:
+                      out_of_stock: 5
+                      overdue: 4
+                      at_risk: 7
+                      reorder: 18
+                      healthy: 286
+                      overstock: 22
+                    reorder_value:
+                      total: 38200.0
+                      urgent: 14650.0
+                      sku_count: 34
+                      no_supplier_sku_count: 3
+                      no_supplier_value: 820.0
+                  status: success
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: reports:read
+      operationId: get-api-reporting-inventory-planning-status-summary
   /api/reporting/inventory-planning/export:
     get:
       tags:
@@ -453268,9 +453516,9 @@ paths:
 
 
         Filters: filter[source], filter[supplier_id], filter[warehouse_id], filter[brand_id],
-        filter[status] (each accepts a single value or comma-separated list), filter[needs_action]
-        (1 = only lines that still need an order), filter[search] (SKU or product
-        name).
+        filter[status], filter[stock_status] (each accepts a single value or comma-separated
+        list), filter[needs_action] (1 = only lines that still need an order), filter[search]
+        (SKU or product name).
 
 
         Ordering: group_by = source (default; make, buy, transfer, unsourced) | supplier
@@ -453284,6 +453532,13 @@ paths:
         `order_by_reason` explains when a supplier closure or inbound cutoff pulled
         `order_by_date` earlier (null otherwise). A `driven_by` part of type `closure`
         ({quantity, names, days}) counts the extra units bought to cover a closure.
+
+
+        **Stock status:** `stock_status` (`out_of_stock`, `overdue`, `at_risk`, `reorder`,
+        `healthy`, `overstock`), `stock_status_label` and `stock_status_reason` say
+        whether to order and why, by the same rule as Get Inventory Planning Report.
+        The status is null for bundles, kits and matrix products. The reason is null
+        on plans saved before the status existed.
 
 
         **Purchase units:** a buy line for a product its supplier sells in a purchase
@@ -453463,6 +453718,12 @@ paths:
                           type: string
                         status:
                           type: string
+                        stock_status:
+                          type: string
+                        stock_status_label:
+                          type: string
+                        stock_status_reason:
+                          type: string
                         driven_by:
                           type: array
                           items:
@@ -453573,6 +453834,10 @@ paths:
                     days_of_cover: null
                     order_by_date: '2026-10-10'
                     status: stockout_risk
+                    stock_status: at_risk
+                    stock_status_label: At risk
+                    stock_status_reason: Order by 10/10/2026 to avoid running out
+                      on 10/24/2026.
                     driven_by:
                     - type: dependent
                       parent_product_id: 12
@@ -1176068,6 +1176333,15 @@ paths:
         `filter[search]` also matches the type path.
 
 
+        **Planning status:** `planning_status` (object|null) says whether to order
+        more and how soon, over all warehouses, by the same rule as the inventory
+        planning report: `status` (`out_of_stock`, `overdue`, `at_risk`, `reorder`,
+        `healthy`, `overstock`), `label`, `reason` (one sentence) and `order_by_date`.
+        Null for bundles, kits, matrix products and archived products. Filter with
+        `filter[planning_status]`. It is not the same as `filter[stock_status]`, which
+        only tells in stock from out of stock.
+
+
         **Bundle figures:** for products of type `bundle` (which hold no stock of
         their own), `bundle_sets_possible` is the number of complete sets the component
         stock can make, counted per warehouse and summed (in each warehouse, the lowest
@@ -1176407,6 +1176681,17 @@ paths:
                           type: number
                         average_cost:
                           type: number
+                        planning_status:
+                          type: object
+                          properties:
+                            status:
+                              type: string
+                            label:
+                              type: string
+                            reason:
+                              type: string
+                            order_by_date:
+                              type: string
                         cost_per_weight:
                           type: number
                         per_weight_unit:
@@ -1176745,6 +1177030,11 @@ paths:
                     density_basis: null
                     unit_cost: 5.5
                     average_cost: 5.75
+                    planning_status:
+                      status: reorder
+                      label: Reorder
+                      reason: Order by 01/18/2027 to avoid running out on 02/17/2027.
+                      order_by_date: '2027-01-18'
                     cost_per_weight: 4.7917
                     per_weight_unit: lb
                     is_variation: false
@@ -1178205,6 +1178495,13 @@ paths:
         the product publishes into on each sales channel; see Channel Categories.
 
 
+        **Planning status:** `planning_status` (object|null) says whether to order
+        more and how soon, over all warehouses, by the same rule as the inventory
+        planning report: `status` (`out_of_stock`, `overdue`, `at_risk`, `reorder`,
+        `healthy`, `overstock`), `label`, `reason` (one sentence) and `order_by_date`.
+        Null for bundles, kits, matrix products and archived products.
+
+
         **Lifecycle fields:**
 
         - `lifecycle_state` (string): the product''s lifecycle state key — `active`,
@@ -1178390,6 +1178687,17 @@ paths:
                         type: number
                       average_cost:
                         type: number
+                      planning_status:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                          label:
+                            type: string
+                          reason:
+                            type: string
+                          order_by_date:
+                            type: string
                       is_variation:
                         type: boolean
                       is_dropshippable:
@@ -1178731,6 +1179039,11 @@ paths:
                     density_basis: null
                     unit_cost: 5.5
                     average_cost: 5.75
+                    planning_status:
+                      status: reorder
+                      label: Reorder
+                      reason: Order by 01/18/2027 to avoid running out on 02/17/2027.
+                      order_by_date: '2027-01-18'
                     is_variation: false
                     is_dropshippable: false
                     is_lot_tracked: true
@@ -1202048,7 +1202361,7 @@ paths:
       tags:
       - Product Lifecycle
       summary: List Lifecycle States
-      description: 'Every lifecycle state (the three system states plus any custom
+      description: 'Every lifecycle state (the five built-in states plus any custom
         ones), each with its product count and its resolved policy for every business
         process. The response also carries `reasons` (the lifecycle reasons a change
         can record, as {value, label}) and `colors` (the colours a state may use)
@@ -1202064,18 +1202377,20 @@ paths:
 
 
         State fields: key (stable identifier used in URLs and on products), label,
-        description, color, is_system (true for active, phasing_out and discontinued,
-        which cannot be deleted), sort_order, product_count (products currently in
-        the state), auto_return (null, or {after_days, to_state}: products move back
-        automatically after that many days), and policies — one entry per business
-        process with process, label, help, value (current), value_label, default_value
-        (the system default for this state), and allowed_values [{value, label}].
+        description, color, is_system (true for the built-in states active, pre_launch,
+        paused, phasing_out and discontinued, which cannot be deleted), can_use_built_in
+        (true when a state you made uses the key pre_launch or paused; see Use Built-in
+        Lifecycle State), sort_order, product_count (products currently in the state),
+        auto_return (null, or {after_days, to_state}: products move back automatically
+        after that many days), and policies — one entry per business process with
+        process, label, help, value (current), value_label, default_value (the system
+        default for this state), and allowed_values [{value, label}].
 
 
         Business processes and their allowed values:
 
         - demand_planning (Demand planning & reorder suggestions): enabled, capped,
-        excluded
+        forecast_only (keeps its forecast, suggests no order), excluded
 
         - mrp (MRP planned orders): enabled, capped, excluded
 
@@ -1203114,8 +1203429,10 @@ paths:
         \ to Phasing out automatically: phasing out needs a reason and a discontinue\
         \ date. Return to another state, then phase products out by hand.\")\n\nState\
         \ fields: key (stable identifier used in URLs and on products), label, description,\
-        \ color, is_system (true for active, phasing_out and discontinued, which cannot\
-        \ be deleted), sort_order, product_count (products currently in the state),\
+        \ color, is_system (true for the built-in states active, pre_launch, paused,\
+        \ phasing_out and discontinued, which cannot be deleted), can_use_built_in\
+        \ (true when a state you made uses the key pre_launch or paused; see Use Built-in\
+        \ Lifecycle State), sort_order, product_count (products currently in the state),\
         \ auto_return (null, or {after_days, to_state}: products move back automatically\
         \ after that many days), and policies — one entry per business process with\
         \ process, label, help, value (current), value_label, default_value (the system\
@@ -1203496,11 +1203813,13 @@ paths:
         \ \"A state cannot return to Phasing out automatically: phasing out needs\
         \ a reason and a discontinue date. Return to another state, then phase products\
         \ out by hand.\")\n\nState fields: key (stable identifier used in URLs and\
-        \ on products), label, description, color, is_system (true for active, phasing_out\
-        \ and discontinued, which cannot be deleted), sort_order, product_count (products\
-        \ currently in the state), auto_return (null, or {after_days, to_state}: products\
-        \ move back automatically after that many days), and policies — one entry\
-        \ per business process with process, label, help, value (current), value_label,\
+        \ on products), label, description, color, is_system (true for the built-in\
+        \ states active, pre_launch, paused, phasing_out and discontinued, which cannot\
+        \ be deleted), can_use_built_in (true when a state you made uses the key pre_launch\
+        \ or paused; see Use Built-in Lifecycle State), sort_order, product_count\
+        \ (products currently in the state), auto_return (null, or {after_days, to_state}:\
+        \ products move back automatically after that many days), and policies — one\
+        \ entry per business process with process, label, help, value (current), value_label,\
         \ default_value (the system default for this state), and allowed_values [{value,\
         \ label}].\n\nRequires a Bearer token with the `products` read/write scope\
         \ and the `settings.update` permission."
@@ -1204194,12 +1204513,14 @@ paths:
 
 
         State fields: key (stable identifier used in URLs and on products), label,
-        description, color, is_system (true for active, phasing_out and discontinued,
-        which cannot be deleted), sort_order, product_count (products currently in
-        the state), auto_return (null, or {after_days, to_state}: products move back
-        automatically after that many days), and policies — one entry per business
-        process with process, label, help, value (current), value_label, default_value
-        (the system default for this state), and allowed_values [{value, label}].
+        description, color, is_system (true for the built-in states active, pre_launch,
+        paused, phasing_out and discontinued, which cannot be deleted), can_use_built_in
+        (true when a state you made uses the key pre_launch or paused; see Use Built-in
+        Lifecycle State), sort_order, product_count (products currently in the state),
+        auto_return (null, or {after_days, to_state}: products move back automatically
+        after that many days), and policies — one entry per business process with
+        process, label, help, value (current), value_label, default_value (the system
+        default for this state), and allowed_values [{value, label}].
 
 
         Requires a Bearer token with the `products` read/write scope and the `settings.update`
@@ -1204575,12 +1204896,14 @@ paths:
 
 
         State fields: key (stable identifier used in URLs and on products), label,
-        description, color, is_system (true for active, phasing_out and discontinued,
-        which cannot be deleted), sort_order, product_count (products currently in
-        the state), auto_return (null, or {after_days, to_state}: products move back
-        automatically after that many days), and policies — one entry per business
-        process with process, label, help, value (current), value_label, default_value
-        (the system default for this state), and allowed_values [{value, label}].
+        description, color, is_system (true for the built-in states active, pre_launch,
+        paused, phasing_out and discontinued, which cannot be deleted), can_use_built_in
+        (true when a state you made uses the key pre_launch or paused; see Use Built-in
+        Lifecycle State), sort_order, product_count (products currently in the state),
+        auto_return (null, or {after_days, to_state}: products move back automatically
+        after that many days), and policies — one entry per business process with
+        process, label, help, value (current), value_label, default_value (the system
+        default for this state), and allowed_values [{value, label}].
 
 
         Requires a Bearer token with the `products` read/write scope and the `settings.update`
@@ -1204916,6 +1205239,223 @@ paths:
         '404': *id003
       x-required-scope: products:write
       operationId: post-api-v2-product-lifecycle-states-state-policies-reset
+  /api/v2/product-lifecycle/states/{state}/use-built-in:
+    post:
+      tags:
+      - Product Lifecycle
+      summary: Use Built-in Lifecycle State
+      description: 'Replace a state you made under the key `pre_launch` or `paused`
+        with the built-in state. Its products stay in it, and its name, colour and
+        policies become the built-in ones.
+
+
+        :::info[Required scope: `products:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Only for a state where `can_use_built_in` is true in List Lifecycle States;
+        any other answers `422`. Until you do this, your own state keeps working exactly
+        as you set it up.
+
+
+        When products are in the state, a background job re-applies the policies and
+        its id is returned as `tracked_job_id`; null otherwise. No body.
+
+
+        Authentication: Requires a Bearer token with the `products` read/write scope
+        and the `settings.update` permission.
+
+
+        The example shows four of the policies; the response has one entry per business
+        process.'
+      requestBody:
+        content: {}
+      parameters:
+      - name: state
+        in: path
+        schema:
+          type: string
+        required: true
+        description: '`pre_launch` or `paused`'
+        example: paused
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+                      label:
+                        type: string
+                      description:
+                        type: string
+                      color:
+                        type: string
+                      is_system:
+                        type: boolean
+                      has_custom_name:
+                        type: boolean
+                      sort_order:
+                        type: integer
+                      product_count:
+                        type: integer
+                      auto_return:
+                        type: string
+                        nullable: true
+                      policies:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            process:
+                              type: string
+                            label:
+                              type: string
+                            help:
+                              type: string
+                            value:
+                              type: string
+                            value_label:
+                              type: string
+                            default_value:
+                              type: string
+                            allowed_values:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  value:
+                                    type: string
+                                  label:
+                                    type: string
+                      can_use_built_in:
+                        type: boolean
+                  message:
+                    type: string
+                  tracked_job_id:
+                    type: integer
+                  status:
+                    type: string
+                example:
+                  data:
+                    key: paused
+                    label: Paused
+                    description: Still selling, but not reordered for now. Its forecast
+                      is kept, so buying picks up where it left off when it returns
+                      to Active.
+                    color: purple
+                    is_system: true
+                    has_custom_name: false
+                    sort_order: 15
+                    product_count: 12
+                    auto_return: null
+                    policies:
+                    - process: demand_planning
+                      label: Demand planning & reorder suggestions
+                      help: Whether demand planning, the unified plan, inventory-planning
+                        reorder columns and open-to-buy include it. "Capped" plans
+                        only up to the discontinue date.
+                      value: forecast_only
+                      value_label: Forecast, don't reorder
+                      default_value: forecast_only
+                      allowed_values:
+                      - value: enabled
+                        label: Enabled
+                      - value: capped
+                        label: Capped to discontinue date
+                      - value: forecast_only
+                        label: Forecast, don't reorder
+                      - value: excluded
+                        label: Excluded
+                    - process: low_stock_alerts
+                      label: Low-stock alerts
+                      help: Low-stock alerts and the low-stock items list.
+                      value: 'off'
+                      value_label: 'Off'
+                      default_value: 'off'
+                      allowed_values:
+                      - value: enabled
+                        label: Enabled
+                      - value: 'off'
+                        label: 'Off'
+                    - process: po_creation
+                      label: Adding to purchase orders
+                      help: Adding it to a new or existing purchase order, by hand,
+                        by API or by automatic PO creation.
+                      value: warn
+                      value_label: Warn
+                      default_value: warn
+                      allowed_values:
+                      - value: enabled
+                        label: Enabled
+                      - value: warn
+                        label: Enabled with warning
+                      - value: block
+                        label: Blocked
+                    - process: portal_visibility
+                      label: B2B portal
+                      help: Whether B2B portal customers can see and order it.
+                      value: visible
+                      value_label: Visible
+                      default_value: visible
+                      allowed_values:
+                      - value: visible
+                        label: Visible
+                      - value: visible_in_stock
+                        label: Visible while in stock
+                      - value: hidden
+                        label: Hidden
+                    can_use_built_in: false
+                  message: Now using the built-in state.
+                  tracked_job_id: 88214
+                  status: success
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      state:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: There is no built-in version of this state.
+                  errors:
+                    state:
+                    - There is no built-in version of this state.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: products:write
+      operationId: post-api-v2-product-lifecycle-states-state-use-built-in
   /api/v2/products/{product}/lifecycle:
     get:
       tags:
@@ -1697834,6 +1698374,997 @@ paths:
         '422': *id004
       x-required-scope: purchase-orders:write
       operationId: post-api-purchase-orders-purchase-order-supplier-responses-response-approve
+  /api/purchase-orders/{purchase_order}/supplier-reply-proposals:
+    get:
+      tags:
+      - Purchase Orders
+      summary: List Supplier Reply Proposals
+      description: 'What AI read in the supplier''s email replies to this purchase
+        order, newest first, and the decision on each. Nothing on the purchase order
+        changes until a proposal is accepted.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `status` is `reading`, `open`, `accepted`, `dismissed`, `superseded` (a newer
+        reply came in) or `failed`. `conclusion` is `confirmed`, `changes`, `question`,
+        `refused` or `unclear`, and null until the reply is read. `current_*_date`
+        is what the order has now, `sent_*_date` what the supplier received. `can_reply`
+        is false once the order belongs to another supplier. `lines[]` holds only
+        the lines the supplier would change. `stale` is `resent`, `answered`, `newer_reply`,
+        `other_supplier` or `closed` when the purchase order moved on after the reply
+        was read. `attempt` says which reading this is: send it back when you accept
+        or dismiss. For a user who may not see costs `is_text_hidden` is true and
+        every text (`summary`, `quote`, `message`, `supplier_reference`, `from_address`,
+        `lines[].name`, `lines[].quote`) and cost is null; `has_price_change` still
+        says that a price changes. `promotion_unit_cost` is what a promotion makes
+        of the price once the proposed quantity is applied, or null.
+
+
+        `can_read` says whether AI reads replies in this workspace (it needs an AI
+        key and the switch in the AI settings). `unread_reply_id` is the newest supplier
+        email that was never read, to send to Read Supplier Reply.
+
+
+        **Requires permission:** `purchase_orders.show`'
+      parameters:
+      - name: purchase_order
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '739'
+        description: The purchase order ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        vendor_communication_id:
+                          type: integer
+                        thread_id:
+                          type: integer
+                        attempt:
+                          type: integer
+                        status:
+                          type: string
+                        conclusion:
+                          type: string
+                        is_text_hidden:
+                          type: boolean
+                        summary:
+                          type: string
+                        quote:
+                          type: string
+                        message:
+                          type: string
+                        from_address:
+                          type: string
+                        received_at:
+                          type: string
+                        supplier_reference:
+                          type: string
+                        reason_code:
+                          type: string
+                          nullable: true
+                        edited_since_sent:
+                          type: boolean
+                        currency_code:
+                          type: string
+                        sent_ship_date:
+                          type: string
+                          nullable: true
+                        sent_arrival_date:
+                          type: string
+                        current_ship_date:
+                          type: string
+                          nullable: true
+                        current_arrival_date:
+                          type: string
+                        can_reply:
+                          type: boolean
+                        ship_date:
+                          type: string
+                          nullable: true
+                        arrival_date:
+                          type: string
+                        lines:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              line_id:
+                                type: integer
+                              product_id:
+                                type: integer
+                              sku:
+                                type: string
+                              supplier_sku:
+                                type: string
+                              name:
+                                type: string
+                              unit:
+                                type: string
+                                nullable: true
+                              ordered_quantity:
+                                type: integer
+                              quantity:
+                                type: integer
+                              ordered_unit_cost:
+                                type: integer
+                              unit_cost:
+                                type: number
+                              has_price_change:
+                                type: boolean
+                              has_promotion_price:
+                                type: boolean
+                              promotion_unit_cost:
+                                type: string
+                                nullable: true
+                              date:
+                                type: string
+                                nullable: true
+                              reason_code:
+                                type: string
+                              quote:
+                                type: string
+                        warnings:
+                          type: array
+                        stale:
+                          type: string
+                          nullable: true
+                        decided_by:
+                          type: string
+                          nullable: true
+                        decided_at:
+                          type: string
+                          nullable: true
+                  can_read:
+                    type: boolean
+                  unread_reply_id:
+                    type: string
+                    nullable: true
+                example:
+                  data:
+                  - id: 12
+                    vendor_communication_id: 318
+                    thread_id: 44
+                    attempt: 1
+                    status: open
+                    conclusion: changes
+                    is_text_hidden: false
+                    summary: 80 of 100 blue hoses at 5.50, arriving January 20.
+                    quote: We can only do 80 of the blue hoses, price is now 5.50.
+                      New ETA January 20.
+                    message: 'Hi,
+
+
+                      We can only do 80 of the blue hoses, price is now 5.50. New
+                      ETA January 20.
+
+
+                      Maria'
+                    from_address: maria@harborhose.example
+                    received_at: '2026-12-24T18:12:00+00:00'
+                    supplier_reference: SO-5531
+                    reason_code: null
+                    edited_since_sent: false
+                    currency_code: USD
+                    sent_ship_date: null
+                    sent_arrival_date: '2027-01-12'
+                    current_ship_date: null
+                    current_arrival_date: '2027-01-12'
+                    can_reply: true
+                    ship_date: null
+                    arrival_date: '2027-01-20'
+                    lines:
+                    - line_id: 7
+                      product_id: 1042
+                      sku: HOSE-BLU
+                      supplier_sku: HB-25
+                      name: Blue hose 25 ft
+                      unit: null
+                      ordered_quantity: 100
+                      quantity: 80
+                      ordered_unit_cost: 5
+                      unit_cost: 5.5
+                      has_price_change: true
+                      has_promotion_price: false
+                      promotion_unit_cost: null
+                      date: null
+                      reason_code: out_of_stock
+                      quote: We can only do 80 of the blue hoses
+                    warnings: []
+                    stale: null
+                    decided_by: null
+                    decided_at: null
+                  can_read: true
+                  unread_reply_id: null
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: User does not have the right permissions.
+        '429': *id001
+        '401': *id002
+        '404': *id003
+      x-required-scope: purchase-orders:read
+      operationId: get-api-purchase-orders-purchase-order-supplier-reply-proposals
+    post:
+      tags:
+      - Purchase Orders
+      summary: Read Supplier Reply
+      description: 'Have AI read one supplier email again, or for the first time.
+        The reading runs in the background: the answer is the proposal with status
+        `reading`; list the proposals to see the result. Limited to 30 requests a
+        minute.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `vendor_communication_id` (required): the id of an inbound email on this
+        purchase order.
+
+
+        **Requires permission:** `purchase_orders.update`'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                vendor_communication_id:
+                  type: integer
+              example:
+                vendor_communication_id: 318
+      parameters:
+      - name: purchase_order
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '739'
+        description: The purchase order ID.
+      responses:
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      vendor_communication_id:
+                        type: integer
+                      thread_id:
+                        type: integer
+                      attempt:
+                        type: integer
+                      status:
+                        type: string
+                      conclusion:
+                        type: string
+                        nullable: true
+                      is_text_hidden:
+                        type: boolean
+                      summary:
+                        type: string
+                        nullable: true
+                      quote:
+                        type: string
+                        nullable: true
+                      message:
+                        type: string
+                      from_address:
+                        type: string
+                      received_at:
+                        type: string
+                      supplier_reference:
+                        type: string
+                        nullable: true
+                      reason_code:
+                        type: string
+                        nullable: true
+                      edited_since_sent:
+                        type: boolean
+                      currency_code:
+                        type: string
+                      sent_ship_date:
+                        type: string
+                        nullable: true
+                      sent_arrival_date:
+                        type: string
+                      current_ship_date:
+                        type: string
+                        nullable: true
+                      current_arrival_date:
+                        type: string
+                      can_reply:
+                        type: boolean
+                      ship_date:
+                        type: string
+                        nullable: true
+                      arrival_date:
+                        type: string
+                        nullable: true
+                      lines:
+                        type: array
+                      warnings:
+                        type: array
+                      stale:
+                        type: string
+                        nullable: true
+                      decided_by:
+                        type: string
+                        nullable: true
+                      decided_at:
+                        type: string
+                        nullable: true
+                example:
+                  data:
+                    id: 12
+                    vendor_communication_id: 318
+                    thread_id: 44
+                    attempt: 1
+                    status: reading
+                    conclusion: null
+                    is_text_hidden: false
+                    summary: null
+                    quote: null
+                    message: 'Hi,
+
+
+                      We can only do 80 of the blue hoses, price is now 5.50. New
+                      ETA January 20.
+
+
+                      Maria'
+                    from_address: maria@harborhose.example
+                    received_at: '2026-12-24T18:12:00+00:00'
+                    supplier_reference: null
+                    reason_code: null
+                    edited_since_sent: false
+                    currency_code: USD
+                    sent_ship_date: null
+                    sent_arrival_date: '2027-01-12'
+                    current_ship_date: null
+                    current_arrival_date: '2027-01-12'
+                    can_reply: true
+                    ship_date: null
+                    arrival_date: null
+                    lines: []
+                    warnings: []
+                    stale: null
+                    decided_by: null
+                    decided_at: null
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: supplier_reply_not_decidable
+                  message: The supplier has written again since. Read the newest reply
+                    instead.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: ai_disabled
+                  message: AI does not read supplier replies in this workspace.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-purchase-orders-purchase-order-supplier-reply-proposals
+  /api/purchase-orders/{purchase_order}/supplier-reply-proposals/{proposal}/accept:
+    post:
+      tags:
+      - Purchase Orders
+      summary: Accept Supplier Reply Proposal
+      description: 'Record the reply as the supplier''s response and apply the chosen
+        changes to the purchase order, through the same path as Approve Supplier Response
+        (purchase order approval rules included). A confirmed reply marks the order
+        confirmed; a refused one records it as declined.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `attempt` (required): the `attempt` of the proposal you are deciding on.
+
+        - `line_ids`: the proposed lines to apply. Leave it out to apply all; an empty
+        list applies none.
+
+        - `apply_ship_date`, `apply_arrival_date`: default true.
+
+        - `resend`: email the updated purchase order to the supplier. Default false.
+        Needs the permission to submit a purchase order.
+
+        - `promotion_unit_costs`: the `promotion_unit_cost` of each line as the list
+        returned it, by line id. When a promotion would now give a line another price
+        than that (or than its present price, when left out), nothing is changed and
+        the answer is 422.
+
+        - `currency_code`: the `currency_code` the list returned. Promotion lines
+        are refused when the order has another currency by now.
+
+
+        `applied` counts what changed and `skipped` lists what could not be applied.
+        A proposal that was already decided, or read again, or whose purchase order
+        was sent again or answered since, is refused with 409.
+
+
+        **Requires permission:** `purchase_orders.update`'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attempt:
+                  type: integer
+                line_ids:
+                  type: array
+                  items:
+                    type: integer
+                apply_ship_date:
+                  type: boolean
+                apply_arrival_date:
+                  type: boolean
+                resend:
+                  type: boolean
+              example:
+                attempt: 1
+                line_ids:
+                - 7
+                apply_ship_date: true
+                apply_arrival_date: true
+                resend: false
+      parameters:
+      - name: purchase_order
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '739'
+        description: The purchase order ID.
+      - name: proposal
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '12'
+        description: The proposal ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      vendor_communication_id:
+                        type: integer
+                      thread_id:
+                        type: integer
+                      attempt:
+                        type: integer
+                      status:
+                        type: string
+                      conclusion:
+                        type: string
+                      is_text_hidden:
+                        type: boolean
+                      summary:
+                        type: string
+                      quote:
+                        type: string
+                      message:
+                        type: string
+                      from_address:
+                        type: string
+                      received_at:
+                        type: string
+                      supplier_reference:
+                        type: string
+                      reason_code:
+                        type: string
+                        nullable: true
+                      edited_since_sent:
+                        type: boolean
+                      currency_code:
+                        type: string
+                      sent_ship_date:
+                        type: string
+                        nullable: true
+                      sent_arrival_date:
+                        type: string
+                      current_ship_date:
+                        type: string
+                        nullable: true
+                      current_arrival_date:
+                        type: string
+                      can_reply:
+                        type: boolean
+                      ship_date:
+                        type: string
+                        nullable: true
+                      arrival_date:
+                        type: string
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            line_id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            sku:
+                              type: string
+                            supplier_sku:
+                              type: string
+                            name:
+                              type: string
+                            unit:
+                              type: string
+                              nullable: true
+                            ordered_quantity:
+                              type: integer
+                            quantity:
+                              type: integer
+                            ordered_unit_cost:
+                              type: integer
+                            unit_cost:
+                              type: number
+                            has_price_change:
+                              type: boolean
+                            has_promotion_price:
+                              type: boolean
+                            promotion_unit_cost:
+                              type: string
+                              nullable: true
+                            date:
+                              type: string
+                              nullable: true
+                            reason_code:
+                              type: string
+                            quote:
+                              type: string
+                      warnings:
+                        type: array
+                      stale:
+                        type: string
+                        nullable: true
+                      decided_by:
+                        type: string
+                      decided_at:
+                        type: string
+                  applied:
+                    type: integer
+                  skipped:
+                    type: array
+                  resent:
+                    type: boolean
+                example:
+                  data:
+                    id: 12
+                    vendor_communication_id: 318
+                    thread_id: 44
+                    attempt: 1
+                    status: accepted
+                    conclusion: changes
+                    is_text_hidden: false
+                    summary: 80 of 100 blue hoses at 5.50, arriving January 20.
+                    quote: We can only do 80 of the blue hoses, price is now 5.50.
+                      New ETA January 20.
+                    message: 'Hi,
+
+
+                      We can only do 80 of the blue hoses, price is now 5.50. New
+                      ETA January 20.
+
+
+                      Maria'
+                    from_address: maria@harborhose.example
+                    received_at: '2026-12-24T18:12:00+00:00'
+                    supplier_reference: SO-5531
+                    reason_code: null
+                    edited_since_sent: false
+                    currency_code: USD
+                    sent_ship_date: null
+                    sent_arrival_date: '2027-01-12'
+                    current_ship_date: null
+                    current_arrival_date: '2027-01-12'
+                    can_reply: true
+                    ship_date: null
+                    arrival_date: '2027-01-20'
+                    lines:
+                    - line_id: 7
+                      product_id: 1042
+                      sku: HOSE-BLU
+                      supplier_sku: HB-25
+                      name: Blue hose 25 ft
+                      unit: null
+                      ordered_quantity: 100
+                      quantity: 80
+                      ordered_unit_cost: 5
+                      unit_cost: 5.5
+                      has_price_change: true
+                      has_promotion_price: false
+                      promotion_unit_cost: null
+                      date: null
+                      reason_code: out_of_stock
+                      quote: We can only do 80 of the blue hoses
+                    warnings: []
+                    stale: null
+                    decided_by: Sam Lee
+                    decided_at: '2026-12-24T19:02:00+00:00'
+                  applied: 2
+                  skipped: []
+                  resent: false
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: supplier_reply_not_decidable
+                  message: This reply was already handled.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: purchase-orders:write
+      operationId: post-api-purchase-orders-purchase-order-supplier-reply-proposals-proposal-accept
+  /api/purchase-orders/{purchase_order}/supplier-reply-proposals/{proposal}/dismiss:
+    post:
+      tags:
+      - Purchase Orders
+      summary: Dismiss Supplier Reply Proposal
+      description: 'Reject a proposal, or mark a question as handled. The purchase
+        order does not change. A proposal that was already decided or read again is
+        refused with 409.
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `attempt` (required): the `attempt` of the proposal you are deciding on.
+
+
+        **Requires permission:** `purchase_orders.update`'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attempt:
+                  type: integer
+              example:
+                attempt: 1
+      parameters:
+      - name: purchase_order
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '739'
+        description: The purchase order ID.
+      - name: proposal
+        in: path
+        schema:
+          type: integer
+        required: true
+        example: '12'
+        description: The proposal ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      vendor_communication_id:
+                        type: integer
+                      thread_id:
+                        type: integer
+                      attempt:
+                        type: integer
+                      status:
+                        type: string
+                      conclusion:
+                        type: string
+                      is_text_hidden:
+                        type: boolean
+                      summary:
+                        type: string
+                      quote:
+                        type: string
+                      message:
+                        type: string
+                      from_address:
+                        type: string
+                      received_at:
+                        type: string
+                      supplier_reference:
+                        type: string
+                      reason_code:
+                        type: string
+                        nullable: true
+                      edited_since_sent:
+                        type: boolean
+                      currency_code:
+                        type: string
+                      sent_ship_date:
+                        type: string
+                        nullable: true
+                      sent_arrival_date:
+                        type: string
+                      current_ship_date:
+                        type: string
+                        nullable: true
+                      current_arrival_date:
+                        type: string
+                      can_reply:
+                        type: boolean
+                      ship_date:
+                        type: string
+                        nullable: true
+                      arrival_date:
+                        type: string
+                      lines:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            line_id:
+                              type: integer
+                            product_id:
+                              type: integer
+                            sku:
+                              type: string
+                            supplier_sku:
+                              type: string
+                            name:
+                              type: string
+                            unit:
+                              type: string
+                              nullable: true
+                            ordered_quantity:
+                              type: integer
+                            quantity:
+                              type: integer
+                            ordered_unit_cost:
+                              type: integer
+                            unit_cost:
+                              type: number
+                            has_price_change:
+                              type: boolean
+                            has_promotion_price:
+                              type: boolean
+                            promotion_unit_cost:
+                              type: string
+                              nullable: true
+                            date:
+                              type: string
+                              nullable: true
+                            reason_code:
+                              type: string
+                            quote:
+                              type: string
+                      warnings:
+                        type: array
+                      stale:
+                        type: string
+                        nullable: true
+                      decided_by:
+                        type: string
+                      decided_at:
+                        type: string
+                example:
+                  data:
+                    id: 12
+                    vendor_communication_id: 318
+                    thread_id: 44
+                    attempt: 1
+                    status: dismissed
+                    conclusion: changes
+                    is_text_hidden: false
+                    summary: 80 of 100 blue hoses at 5.50, arriving January 20.
+                    quote: We can only do 80 of the blue hoses, price is now 5.50.
+                      New ETA January 20.
+                    message: 'Hi,
+
+
+                      We can only do 80 of the blue hoses, price is now 5.50. New
+                      ETA January 20.
+
+
+                      Maria'
+                    from_address: maria@harborhose.example
+                    received_at: '2026-12-24T18:12:00+00:00'
+                    supplier_reference: SO-5531
+                    reason_code: null
+                    edited_since_sent: false
+                    currency_code: USD
+                    sent_ship_date: null
+                    sent_arrival_date: '2027-01-12'
+                    current_ship_date: null
+                    current_arrival_date: '2027-01-12'
+                    can_reply: true
+                    ship_date: null
+                    arrival_date: '2027-01-20'
+                    lines:
+                    - line_id: 7
+                      product_id: 1042
+                      sku: HOSE-BLU
+                      supplier_sku: HB-25
+                      name: Blue hose 25 ft
+                      unit: null
+                      ordered_quantity: 100
+                      quantity: 80
+                      ordered_unit_cost: 5
+                      unit_cost: 5.5
+                      has_price_change: true
+                      has_promotion_price: false
+                      promotion_unit_cost: null
+                      date: null
+                      reason_code: out_of_stock
+                      quote: We can only do 80 of the blue hoses
+                    warnings: []
+                    stale: null
+                    decided_by: Sam Lee
+                    decided_at: '2026-12-24T19:02:00+00:00'
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: supplier_reply_not_decidable
+                  message: This reply was already handled.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+        '422': *id004
+      x-required-scope: purchase-orders:write
+      operationId: post-api-purchase-orders-purchase-order-supplier-reply-proposals-proposal-dismiss
   /api/purchase-orders/{purchase_order}/duty-estimates:
     get:
       tags:
@@ -1699568,6 +1701099,14 @@ paths:
         in `skipped` with a reason.
 
 
+        - `stock_status`, `stock_status_label`, `stock_status_reason` and `order_by_date`
+        say how soon to order and why, by the same rule as the inventory planning
+        report.
+
+        - A product whose lifecycle state is not reordered (Paused, Discontinued)
+        gets a `suggested_quantity` of 0. You can still order it.
+
+
         Requires the create purchase orders permission and the `purchase-orders` scope.
 
 
@@ -1699670,6 +1701209,14 @@ paths:
                                     type: string
                                   last_ordered_at:
                                     type: string
+                                  stock_status:
+                                    type: string
+                                  stock_status_label:
+                                    type: string
+                                  stock_status_reason:
+                                    type: string
+                                  order_by_date:
+                                    type: string
                                   suggested_quantity:
                                     type: integer
                                   quantity:
@@ -1699725,6 +1701272,11 @@ paths:
                         last_purchase_order_id: 881
                         last_purchase_order_number: PO-00881
                         last_ordered_at: '2026-08-14'
+                        stock_status: overdue
+                        stock_status_label: Overdue
+                        stock_status_reason: Runs out 09/26/2026, but an order placed
+                          today arrives 10/24/2026.
+                        order_by_date: '2026-08-27'
                         suggested_quantity: 36
                         quantity: 36
                         quantity_source: suggestion
@@ -1873917,7 +1875469,7 @@ paths:
         and left out for users who may not see costs.
 
         - `skipped`: items left as they are, with a `reason`: `no_sales`, `phasing_out`,
-        `on_hold`, `not_measured`, `locked`, `shelf_life` or `storage_limit`.
+        `not_reordered`, `on_hold`, `not_measured`, `locked`, `shelf_life` or `storage_limit`.
 
         - `storage`: how full each limited warehouse or storage type becomes. `percent_per_unit`
         is what one added unit of a line takes, by line `key`; `unmeasured_products`
@@ -1874843,7 +1876395,7 @@ paths:
         and left out for users who may not see costs.
 
         - `skipped`: items left as they are, with a `reason`: `no_sales`, `phasing_out`,
-        `on_hold`, `not_measured`, `locked`, `shelf_life` or `storage_limit`.
+        `not_reordered`, `on_hold`, `not_measured`, `locked`, `shelf_life` or `storage_limit`.
 
         - `storage`: how full each limited warehouse or storage type becomes. `percent_per_unit`
         is what one added unit of a line takes, by line `key`; `unmeasured_products`
