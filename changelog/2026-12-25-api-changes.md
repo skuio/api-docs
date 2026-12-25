@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-25
-description: This release includes 204 additions, 2216 changes.
+description: This release includes 205 additions, 2216 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-25
 ---
 
-This release includes 204 additions, 2216 changes.
+This release includes 205 additions, 2216 changes.
 
 <!-- truncate -->
 
@@ -138,7 +138,7 @@ This release includes 204 additions, 2216 changes.
 - `GET /api/v2/supply-map` — Get Supply Map
 - `GET /api/v2/supply-map/products-without-supplier` — List Products Without A Supplier
 
-_…plus 104 more (see the API reference)._
+_…plus 105 more (see the API reference)._
 
 ## Changed
 
