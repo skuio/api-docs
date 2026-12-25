@@ -326,6 +326,7 @@ tags:
 - name: Document Inbox
 - name: Documents
 - name: Fulfillment Orders
+- name: Ready to Send
 - name: Label Batches
 - name: SCAN Forms
 - name: Line Decorations
@@ -1514639,7 +1514640,14 @@ paths:
         Returns 422 (`payment` error) for a payment recorded from a connected Digitail
         clinic (reference `digitail:…`): it follows the invoice in Digitail. Once
         the clinic is disconnected its orders are manual orders and their payments
-        can be changed, so change it there.'
+        can be changed, so change it there.
+
+
+        **Overpayments kept as customer credit:** on accounts connected to Xero, the
+        amount paid above the order total is held as a customer credit, and deleting
+        the payment deletes that credit too. Returns 422 (`payment` error) while that
+        credit has been applied or refunded. Unapply the credit or delete its refund
+        first.'
       parameters:
       - name: salesOrderId
         in: path
@@ -1750431,6 +1750439,12 @@ paths:
         - Pass `?async=0` to force the legacy synchronous response (200 with the receipt
         resource).
 
+        - Pass `?async=auto` to receive synchronously below the receipt-line threshold
+        (default 50 lines) and in the background at or above it. On a 202, send any
+        lot compliance documents (certificates of analysis) to **Attach Lot Document
+        to Background Receive**; they are filed against the lots the receive creates
+        once it finishes.
+
         - The async path is only taken when the payload is ad-hoc eligible: requires
         `purchase_order_id`, and rejects any payload that includes `unexpected_items`
         or negative `receipt_lines[].quantity`. An explicit `inbound_shipment_id`
@@ -1750960,6 +1750974,163 @@ paths:
         '401': *id002
       x-required-scope: purchase-orders:write
       operationId: post-api-inbound-shipments-receive
+  /api/inbound-shipments/receive/{trackedJobLog}/lot-documents:
+    post:
+      tags:
+      - Purchase Order Shipments
+      summary: Attach Lot Document to Background Receive
+      description: 'Attach a lot compliance document (for example a certificate of
+        analysis) to a purchase order receive that is running in the background (a
+        202 from Receive Shipment).
+
+
+        :::info[Required scope: `purchase-orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token and the inventory quality-management
+        permission. Only the user who started the receive may attach documents to
+        it.
+
+
+        The lot does not exist until the receive finishes, so the document is held
+        and then linked to the lot the receive created with the same batch number.
+        If that batch landed as several lots, the one document is linked to all of
+        them. A document for a batch the receive did not create is discarded and reported
+        as a failure on the tracked job log (`results.lot_documents.failures`).
+
+
+        Response `data.status`:
+
+        - deferred: held until the receive finishes
+
+        - filed: the receive had already finished; linked to the lot now
+
+        - failed: nothing to file it against (see `message`)
+
+
+        Errors: 404 when the id is not a purchase order receive, 403 when it was started
+        by someone else, 422 when the receive failed or was cancelled (upload from
+        the lot instead) or on validation errors.'
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  description: Required. The document (max 20 MB).
+                  format: binary
+                batch_number:
+                  type: string
+                  description: Required. Batch number of the lot the document belongs
+                    to, as sent in receipt_lines[].lots[].batch_number (max 128).
+                    Matched case-insensitively.
+                  example: B240817
+                document_type:
+                  type: string
+                  description: Required. One of the lot document types (see List Lot
+                    Document Types).
+                  example: coa
+                description:
+                  type: string
+                  description: Optional, max 2000.
+                  example: Supplier COA for batch B240817
+                issued_at:
+                  type: string
+                  description: Optional, Y-m-d.
+                  example: '2026-11-01'
+                expires_at:
+                  type: string
+                  description: Optional, Y-m-d, on or after issued_at.
+                  example: '2027-11-01'
+                issuer:
+                  type: string
+                  description: Optional, max 255.
+                  example: Northbridge Analytical
+                reference:
+                  type: string
+                  description: Optional, max 255.
+                  example: L-99213
+      parameters:
+      - name: trackedJobLog
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The tracked_job_log_id returned by the 202 receive response.
+        example: '9182'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 Deferred Until Receive Finishes
+                  value:
+                    status: success
+                    data:
+                      status: deferred
+                      file_name: coa-B240817.pdf
+                      batch_number: B240817
+                      document_id: 5512
+                      message: null
+                example-1:
+                  summary: 200 Filed (Receive Already Finished)
+                  value:
+                    status: success
+                    data:
+                      status: filed
+                      file_name: coa-B240817.pdf
+                      batch_number: B240817
+                      document_id: 5512
+                      message: null
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 422 Receive Did Not Finish
+                  value:
+                    status: failure
+                    message: The receive did not finish, so there is no lot to file
+                      coa-B240817.pdf against. Upload it from the lot's Documents
+                      tab once the stock is received.
+                example-1:
+                  summary: 422 Validation Error
+                  value:
+                    message: A document can only be filed against a lot with a batch
+                      number.
+                    errors:
+                      batch_number:
+                      - A document can only be filed against a lot with a batch number.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: purchase-orders:write
+      operationId: post-api-inbound-shipments-receive-trackedjoblog-lot-documents
   /api/inbound-shipments/receive-without-po:
     post:
       tags:
@@ -1755337,7 +1755508,15 @@ paths:
         \ keyed by the receipt line (`receipt_lines.{i}.inbound_shipment_line_id`),\
         \ each entry `{message, code: \"ProductLifecycleReceivingWarning\", data:\
         \ {product_id}}`.\n\n**Requires permission:** `purchase_orders.receive`\n\n\
-        **Costs and margins:** For users whose role lacks the **See costs and margins**\
+        Large receives:\n- From the account's receipt-line threshold (default 50 lines)\
+        \ up, a receive whose lines all belong to one purchase order (one line per\
+        \ purchase order line, on a planned shipment) runs in the background instead\
+        \ and answers 202 Accepted with `data.tracked_job_log_id`. Follow progress\
+        \ with the tracked job log endpoints; the receipt lands on this shipment when\
+        \ the job completes. Receives spanning several purchase orders, or on a shipment\
+        \ created by an earlier receive, stay synchronous.\n- 409 Conflict while a\
+        \ background receive of the same purchase order is still running.\n\n**Costs\
+        \ and margins:** For users whose role lacks the **See costs and margins**\
         \ permission (`costs.view`), these fields come back empty (`null`, or `[]`\
         \ for a list): `total_cost`.\n\n**Maker's lot rule:** when the product, or\
         \ the company default, requires the maker's lot, a line with a blank lot is\
@@ -1755557,6 +1755736,32 @@ paths:
                       code: ProductLifecycleReceivingWarning
                       data:
                         product_id: 1042
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
+                  status:
+                    type: string
+                example:
+                  message: Receiving started — track progress in the job tray
+                  data:
+                    tracked_job_log_id: 9182
+                  status: success
         '403':
           description: Forbidden
           headers:
@@ -1755584,6 +1755789,26 @@ paths:
                   error: insufficient_permission
                   required_permissions:
                   - purchase_orders.receive
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  status: failure
+                  message: A receive is already in progress for this purchase order.
+                    Track progress in the job tray.
         '422':
           description: Unprocessable Entity
           headers:
@@ -1792757,6 +1792982,1010 @@ paths:
         '422': *id004
       x-required-scope: orders:write
       operationId: post-api-v2-check-templates-sales-fulfillment-template-unarchive
+  /api/my-work/ship:
+    get:
+      tags:
+      - Ready to Send
+      summary: List Shipments Ready to Send
+      description: 'Lists the unsent shipments the signed-in person can send to a
+        warehouse now, and the ones that can''t go yet with the reason. A person limited
+        to certain warehouses only gets those warehouses. Merged shipments appear
+        once, under their first fulfillment order.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Uses the person''s saved settings for order and warehouses. With `preview=1`
+        it uses the settings in the query instead and saves nothing.
+
+
+        **Query parameters (only read with `preview=1`):**
+
+        - `sort` (required with preview): `oldest`, `ship_by` or `value`.
+
+        - `warehouse_ids[]` (optional, integer): only these warehouses. Leave it out
+        for all.
+
+        - `send_style` (required with preview): `all` or `one`.
+
+        - `card_size` (required with preview): `large` or `compact`.
+
+        - `group_by` (required with preview): `none`, `shipping_method` or `warehouse`.
+
+        - `parts[]` (optional): the blocks shown, in order. `ready` and `blocked`
+        are always needed; `sent` is optional.
+
+
+        **Response fields:**
+
+        - `ready` (up to 200) and `blocked` (up to 20): shipments. `id` is the fulfillment
+        order to pass to Send Shipments to a Warehouse.
+
+        - `blocked[].code`: `rejected`, `part_stock`, `no_stock`, `order_on_hold`,
+        `channel_hold`, `duplicate_hold`, `cutover_hold`, `wave_hold`, `shipping_method`,
+        `shipping_address`, `warehouse_address`, `not_sent_from_here`, `submit_rule`
+        or `already_sent`; `reason` says it in words.
+
+        - `blocked_count`: how many can''t go yet, including those not listed.
+
+        - `waiting_for_stock`: shipments with nothing in stock, counted but not listed.
+
+        - `has_more`: more shipments exist than are listed.
+
+
+        **Required permission:** `fulfillment_orders.index` (Fulfillment Orders →
+        View). A token also needs its `orders` scope. My Work must be turned on in
+        Settings › Features; while it is off the answer is 403 with code `feature_disabled`.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      ready:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sales_order_id:
+                              type: integer
+                            order_numbers:
+                              type: array
+                              items:
+                                type: string
+                            customer:
+                              type: string
+                            title:
+                              type: string
+                            image:
+                              type: string
+                            products:
+                              type: integer
+                            units:
+                              type: integer
+                            shipping_method:
+                              type: string
+                            warehouse_id:
+                              type: integer
+                            warehouse:
+                              type: string
+                            order_date:
+                              type: string
+                            ship_by:
+                              type: string
+                            code:
+                              type: string
+                              nullable: true
+                            reason:
+                              type: string
+                              nullable: true
+                            action_label:
+                              type: string
+                              nullable: true
+                            action_path:
+                              type: string
+                              nullable: true
+                      blocked:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sales_order_id:
+                              type: integer
+                            order_numbers:
+                              type: array
+                              items:
+                                type: string
+                            customer:
+                              type: string
+                            title:
+                              type: string
+                            image:
+                              type: string
+                            products:
+                              type: integer
+                            units:
+                              type: integer
+                            shipping_method:
+                              type: string
+                              nullable: true
+                            warehouse_id:
+                              type: integer
+                            warehouse:
+                              type: string
+                            order_date:
+                              type: string
+                            ship_by:
+                              type: string
+                            code:
+                              type: string
+                            reason:
+                              type: string
+                            action_label:
+                              type: string
+                            action_path:
+                              type: string
+                      blocked_count:
+                        type: integer
+                      waiting_for_stock:
+                        type: integer
+                      has_more:
+                        type: boolean
+                example:
+                  data:
+                    ready:
+                    - id: 4821
+                      sales_order_id: 10482
+                      order_numbers:
+                      - SO-10482
+                      customer: Dana Whitfield
+                      title: Canvas Tote, Natural
+                      image: https://example.com/images/tote-natural.jpg
+                      products: 1
+                      units: 2
+                      shipping_method: Ground
+                      warehouse_id: 3
+                      warehouse: Main Warehouse
+                      order_date: '2026-12-21T16:05:00+00:00'
+                      ship_by: '2026-12-28T00:00:00+00:00'
+                      code: null
+                      reason: null
+                      action_label: null
+                      action_path: null
+                    blocked:
+                    - id: 4822
+                      sales_order_id: 10483
+                      order_numbers:
+                      - SO-10483
+                      customer: Lee Marsh
+                      title: Canvas Tote, Natural
+                      image: https://example.com/images/tote-natural.jpg
+                      products: 1
+                      units: 2
+                      shipping_method: null
+                      warehouse_id: 3
+                      warehouse: Main Warehouse
+                      order_date: '2026-12-21T16:05:00+00:00'
+                      ship_by: '2026-12-28T00:00:00+00:00'
+                      code: shipping_method
+                      reason: This order has no shipping method.
+                      action_label: Choose shipping
+                      action_path: /orders/sales-orders/10483
+                    blocked_count: 1
+                    waiting_for_stock: 4
+                    has_more: false
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                example:
+                  message: My Work isn't turned on for this account. An admin can
+                    turn on My Work in Settings › Features.
+                  code: feature_disabled
+        '429': *id001
+        '401': *id002
+      x-required-scope: orders:read
+      operationId: get-api-my-work-ship
+  /api/my-work/ship/send:
+    post:
+      tags:
+      - Ready to Send
+      summary: Send Shipments to a Warehouse
+      description: 'Sends exactly the listed shipments to their warehouses. Each one
+        is checked again first; one that can''t go is skipped with the reason and
+        the rest are still sent. Sending a shipment that already went does not send
+        it twice.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Up to 20 are sent in the request. More than 20 are sent in the background:
+        the answer is 202 with `tracked_job_log_id`.
+
+
+        **Request body fields:**
+
+        - `ids` (required, array of 1 to 200 distinct integers): fulfillment order
+        IDs from List Shipments Ready to Send. For a merged shipment, its one ID sends
+        every order in it.
+
+
+        **Response fields:**
+
+        - `sent`: the IDs that went.
+
+        - `skipped`: `id`, `order_number`, `code` and `reason` for each that did not.
+
+
+        **Required permission:** `fulfillment_orders.index` (Fulfillment Orders →
+        View) and `fulfillment_orders.submit` (Fulfillment Orders → Submit & sync).
+        A token also needs its `orders` scope. My Work must be turned on in Settings
+        › Features; while it is off the answer is 403 with code `feature_disabled`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                ids:
+                - 4821
+                - 4822
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      queued:
+                        type: boolean
+                      sent:
+                        type: array
+                        items:
+                          type: integer
+                      skipped:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            order_number:
+                              type: string
+                            code:
+                              type: string
+                            reason:
+                              type: string
+                example:
+                  data:
+                    queued: false
+                    sent:
+                    - 4821
+                    skipped:
+                    - id: 4822
+                      order_number: SO-10483
+                      code: shipping_method
+                      reason: This order has no shipping method.
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      queued:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                example:
+                  data:
+                    queued: true
+                    tracked_job_log_id: 9134
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                example:
+                  message: My Work isn't turned on for this account. An admin can
+                    turn on My Work in Settings › Features.
+                  code: feature_disabled
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      ids:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Choose at least one shipment to send.
+                  errors:
+                    ids:
+                    - Choose at least one shipment to send.
+        '429': *id001
+        '401': *id002
+      x-required-scope: orders:write
+      operationId: post-api-my-work-ship-send
+  /api/my-work/ship/sent:
+    get:
+      tags:
+      - Ready to Send
+      summary: List Shipments I Sent Today
+      description: 'Lists the shipments the signed-in person sent in the last 24 hours,
+        up to 200.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        No query parameters.
+
+
+        **Response fields:**
+
+        - `status`: the fulfillment order''s request status while it is open, otherwise
+        its own status.
+
+        - `can_ask_to_cancel`: whether the warehouse can still be asked to cancel
+        it, with Cancel Fulfillment Order.
+
+
+        **Required permission:** `fulfillment_orders.index` (Fulfillment Orders →
+        View). A token also needs its `orders` scope. My Work must be turned on in
+        Settings › Features; while it is off the answer is 403 with code `feature_disabled`.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        sales_order_id:
+                          type: integer
+                        order_number:
+                          type: string
+                        warehouse:
+                          type: string
+                        sent_at:
+                          type: string
+                        status:
+                          type: string
+                        can_ask_to_cancel:
+                          type: boolean
+                example:
+                  data:
+                  - id: 4790
+                    sales_order_id: 10455
+                    order_number: SO-10455
+                    warehouse: Main Warehouse
+                    sent_at: '2026-12-24T15:12:09+00:00'
+                    status: submitted
+                    can_ask_to_cancel: true
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                example:
+                  message: My Work isn't turned on for this account. An admin can
+                    turn on My Work in Settings › Features.
+                  code: feature_disabled
+        '429': *id001
+        '401': *id002
+      x-required-scope: orders:read
+      operationId: get-api-my-work-ship-sent
+  /api/my-work/batch:
+    get:
+      tags:
+      - Ready to Send
+      summary: Count Shipments by Ship Date
+      description: 'Counts the unsent shipments the signed-in person can see, by ship
+        date. Dates are calendar days in the account''s time zone, today and later.
+        The ship date is the order''s own; without one, the promised ship date is
+        used.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Response fields:**
+
+        - `days`: each date with shipments, earliest first.
+
+        - `past`: shipments dated before today.
+
+        - `stand_in`: shipments dated two years ahead or more, which usually means
+        nobody set a real date.
+
+        - `undated`: shipments without a date.
+
+
+        These are totals only. Whether each shipment can go is checked by List Shipments
+        for a Ship Date.
+
+
+        **Required permission:** `fulfillment_orders.index` (Fulfillment Orders →
+        View). A token also needs its `orders` scope. My Work must be turned on in
+        Settings › Features; while it is off the answer is 403 with code `feature_disabled`.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      days:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            date:
+                              type: string
+                            shipments:
+                              type: integer
+                      past:
+                        type: integer
+                      stand_in:
+                        type: integer
+                      undated:
+                        type: integer
+                example:
+                  data:
+                    days:
+                    - date: '2026-12-28'
+                      shipments: 785
+                    - date: '2026-12-29'
+                      shipments: 214
+                    past: 12
+                    stand_in: 3
+                    undated: 5
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                example:
+                  message: My Work isn't turned on for this account. An admin can
+                    turn on My Work in Settings › Features.
+                  code: feature_disabled
+        '429': *id001
+        '401': *id002
+      x-required-scope: orders:read
+      operationId: get-api-my-work-batch
+  /api/my-work/batch/shipments:
+    get:
+      tags:
+      - Ready to Send
+      summary: List Shipments for a Ship Date
+      description: 'Checks the unsent shipments of one ship date, up to 100 at a time,
+        and says which can go to a warehouse now and which can''t yet, with the reason.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Query parameters:**
+
+        - `date` (YYYY-MM-DD) or `group` (`past`, `stand_in` or `undated`): one of
+        them is required, never both.
+
+        - `after` (optional, integer, default 0): the `next` value of the previous
+        answer.
+
+
+        **Response fields:**
+
+        - `ready` and `blocked`: shipments, with the same fields as in List Shipments
+        Ready to Send. Merged shipments appear once.
+
+        - `products`: what is in `ready`, with units and the `id` of each shipment
+        that includes the product.
+
+        - `checked`: how many shipments this answer covers.
+
+        - `next`: pass it as `after` to read on; null after the last part.
+
+
+        **Required permission:** `fulfillment_orders.index` (Fulfillment Orders →
+        View). A token also needs its `orders` scope. My Work must be turned on in
+        Settings › Features; while it is off the answer is 403 with code `feature_disabled`.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      ready:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sales_order_id:
+                              type: integer
+                            order_numbers:
+                              type: array
+                              items:
+                                type: string
+                            customer:
+                              type: string
+                            title:
+                              type: string
+                            image:
+                              type: string
+                            products:
+                              type: integer
+                            units:
+                              type: integer
+                            shipping_method:
+                              type: string
+                            warehouse_id:
+                              type: integer
+                            warehouse:
+                              type: string
+                            order_date:
+                              type: string
+                            ship_by:
+                              type: string
+                            code:
+                              type: string
+                              nullable: true
+                            reason:
+                              type: string
+                              nullable: true
+                            action_label:
+                              type: string
+                              nullable: true
+                            action_path:
+                              type: string
+                              nullable: true
+                      blocked:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sales_order_id:
+                              type: integer
+                            order_numbers:
+                              type: array
+                              items:
+                                type: string
+                            customer:
+                              type: string
+                            title:
+                              type: string
+                            image:
+                              type: string
+                            products:
+                              type: integer
+                            units:
+                              type: integer
+                            shipping_method:
+                              type: string
+                              nullable: true
+                            warehouse_id:
+                              type: integer
+                            warehouse:
+                              type: string
+                            order_date:
+                              type: string
+                            ship_by:
+                              type: string
+                            code:
+                              type: string
+                            reason:
+                              type: string
+                            action_label:
+                              type: string
+                            action_path:
+                              type: string
+                      products:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            product_id:
+                              type: integer
+                            name:
+                              type: string
+                            units:
+                              type: integer
+                            shipments:
+                              type: array
+                              items:
+                                type: integer
+                      checked:
+                        type: integer
+                      next:
+                        type: string
+                        nullable: true
+                example:
+                  data:
+                    ready:
+                    - id: 4821
+                      sales_order_id: 10482
+                      order_numbers:
+                      - SO-10482
+                      customer: Dana Whitfield
+                      title: Canvas Tote, Natural
+                      image: https://example.com/images/tote-natural.jpg
+                      products: 1
+                      units: 2
+                      shipping_method: Ground
+                      warehouse_id: 3
+                      warehouse: Main Warehouse
+                      order_date: '2026-12-21T16:05:00+00:00'
+                      ship_by: '2026-12-28T00:00:00+00:00'
+                      code: null
+                      reason: null
+                      action_label: null
+                      action_path: null
+                    blocked:
+                    - id: 4822
+                      sales_order_id: 10483
+                      order_numbers:
+                      - SO-10483
+                      customer: Lee Marsh
+                      title: Canvas Tote, Natural
+                      image: https://example.com/images/tote-natural.jpg
+                      products: 1
+                      units: 2
+                      shipping_method: null
+                      warehouse_id: 3
+                      warehouse: Main Warehouse
+                      order_date: '2026-12-21T16:05:00+00:00'
+                      ship_by: '2026-12-28T00:00:00+00:00'
+                      code: shipping_method
+                      reason: This order has no shipping method.
+                      action_label: Choose shipping
+                      action_path: /orders/sales-orders/10483
+                    products:
+                    - product_id: 4821
+                      name: Canvas Tote, Natural
+                      units: 2
+                      shipments:
+                      - 4821
+                    checked: 2
+                    next: null
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The date field is required when group is not present.
+                  errors:
+                    date:
+                    - The date field is required when group is not present.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:read
+      operationId: get-api-my-work-batch-shipments
+  /api/my-work/batch/move:
+    post:
+      tags:
+      - Ready to Send
+      summary: Move Shipments to Another Ship Date
+      description: 'Gives the sales orders behind these shipments another ship date.
+        It never sends anything to a warehouse, also when the new date is today.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Up to 10 shipments are moved in this request. More are moved in a tracked
+        job, and the answer is 202 with its `tracked_job_log_id`. A shipment that
+        was sent in the meantime, or that the person can''t see, is left as it is.
+
+
+        **Body:**
+
+        - `ids` (required, 1 to 200 integers): fulfillment order ids.
+
+        - `date` (required, YYYY-MM-DD): today or later, and less than two years ahead.
+
+
+        **Response fields:**
+
+        - `queued`: whether a job does the work.
+
+        - `moved`: the ids of the sales orders that got the new date.
+
+        - `skipped`: the ones that did not, with `id`, `order_number`, `code` and
+        `reason`.
+
+
+        **Required permission:** `fulfillment_orders.index` and `sales_orders.update`
+        (Sales Orders → Edit). A token also needs its `orders` scope. My Work must
+        be turned on in Settings › Features; while it is off the answer is 403 with
+        code `feature_disabled`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                date:
+                  type: string
+              example:
+                ids:
+                - 70211
+                - 70215
+                date: '2026-12-30'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      queued:
+                        type: boolean
+                      moved:
+                        type: array
+                        items:
+                          type: integer
+                      skipped:
+                        type: array
+                example:
+                  data:
+                    queued: false
+                    moved:
+                    - 90412
+                    - 90418
+                    skipped: []
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      queued:
+                        type: boolean
+                      tracked_job_log_id:
+                        type: integer
+                example:
+                  data:
+                    queued: true
+                    tracked_job_log_id: 51877
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The date field must be a date after or equal to today.
+                  errors:
+                    date:
+                    - The date field must be a date after or equal to today.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:write
+      operationId: post-api-my-work-batch-move
   /api/shipping-label-batches:
     get:
       tags:
@@ -2184962,6 +2186191,7 @@ x-tagGroups:
   - Document Inbox
   - Documents
   - Fulfillment Orders
+  - Ready to Send
   - Label Batches
   - SCAN Forms
   - Line Decorations
