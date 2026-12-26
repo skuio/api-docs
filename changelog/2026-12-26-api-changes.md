@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 54 additions, 11 changes.
+description: This release includes 54 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 54 additions, 11 changes.
+This release includes 54 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -88,11 +88,31 @@ This release includes 54 additions, 11 changes.
 
 ## Changed
 
+### Adjustments & Transfers
+- `PUT /api/inventory-adjustments/{inventory_adjustment}` — Update Inventory Adjustment
+  - new response code(s): `400`
+
 ### Amazon
 - `POST /api/amazon/unified/settlement-type-mappings/import` — Import Type Mappings
   - new response code(s): `400`
 - `POST /api/amazon/{integrationInstance}/finances/settlement-data/type-mappings/import` — Import Settlement Types
   - new response code(s): `400`
+
+### Customers
+- `POST /api/customers/{customer}/store-credit` — Issue Store Credit
+  - new response code(s): `409`
+
+### Gift Cards
+- `POST /api/gift-cards` — Issue Gift Card
+  - new response code(s): `409`
+- `POST /api/gift-cards/{giftCard}/reload` — Reload Gift Card
+  - new response code(s): `409`
+
+### House Accounts
+- `POST /api/customers/{customer}/house-account/charge` — Charge House Account
+  - new response code(s): `409`
+- `POST /api/customers/{customer}/house-account/pay` — Record House Account Payment
+  - new response code(s): `409`
 
 ### Ledger (Accounting v2)
 - `GET /api/ledger/accounts/{nominalCode}/lines` — List Account Lines
