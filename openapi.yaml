@@ -166688,6 +166688,10 @@ paths:
         be reassigned to the primary: sales orders (sales_orders), sales credits (sales_credits),
         customer SKU mappings (customer_sku_mappings), order document extractions
         (sales_order_ocr_extractions), and linked QuickBooks customer records (qbo_customers).
+        `portal_access` says what happens to the B2B Portal access of the secondary
+        customer''s buyers: `moves` (the primary was never enrolled and takes the
+        access over), `stops` (the primary''s own portal account is not active, so
+        they lose access) or null (nothing changes).
 
 
         :::info[Required scope: `customers:write`]
@@ -166756,6 +166760,8 @@ paths:
                             type: integer
                           qbo_customers:
                             type: integer
+                      portal_access:
+                        type: string
                 example:
                   data:
                     fk_moves:
@@ -166764,6 +166770,7 @@ paths:
                       customer_sku_mappings: 0
                       sales_order_ocr_extractions: 1
                       qbo_customers: 1
+                    portal_access: moves
         '422':
           description: Unprocessable Entity
           headers:
@@ -1263269,8 +1263276,8 @@ paths:
       tags:
       - Products
       summary: Bulk Delete Products
-      description: 'Bulk delete multiple products. For large datasets, deletion is
-        processed in the background via a queue.
+      description: 'Bulk delete multiple products. Products still in use (orders,
+        stock, purchases) are kept as they are.
 
 
         :::info[Required scope: `products:write`]
@@ -1263279,6 +1263286,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Up to 30 products are deleted at once, and `warnings` names the ones that
+        were kept. More than 30 are deleted in the background: `data.tracked_job_log_id`
+        is the job to follow with the tracked job endpoints, and its results group
+        the kept products by reason.
 
 
         Authentication: Requires Bearer token.
@@ -1263322,6 +1263335,9 @@ paths:
                 example-1:
                   summary: 200 Queued
                   value:
+                    data:
+                      tracked_job_log_id: 4521
+                      total: 250
                     message: Added to the Queue, it will be process shortly
                     status: success
         '429': *id001
@@ -1281834,7 +1281850,10 @@ paths:
 
         **Several legal entities:** `filter[legal_entity_id]` (one id or a comma list)
         says whose component stock counts. Left out, the stock of every legal entity
-        the user may see counts. An account with one legal entity sees no change.'
+        the user may see counts. An account with one legal entity sees no change.
+        In a warehouse that legal entities share, each one''s components are counted
+        apart, because one company''s components cannot complete another''s set: `warehouses[]`
+        then has an entry per legal entity, with `legal_entity_id` and `legal_entity`.'
       parameters:
       - name: filter[legal_entity_id]
         in: query
@@ -1399083,6 +1399102,10 @@ paths:
         - reason (required, string): put_away, relocation or replenishment
 
         - notes (optional, string)
+
+        - operation_id (optional, UUID): a move sent again with the same id and body
+        is done once and answered with the first result; the same id with another
+        body returns 409 `operation_id_reused`
 
         - lines (required, array, min 1)
 
@@ -1898457,7 +1898480,7 @@ paths:
                 type: string
                 example: application/json
           content:
-            application/json:
+            text/plain:
               schema:
                 type: object
                 properties:
@@ -1898469,6 +1898492,41 @@ paths:
                   status: failure
                   message: A receive is already in progress for this purchase order.
                     Track progress in the job tray.
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  result:
+                    type: object
+                    properties:
+                      status:
+                        type: integer
+                      body:
+                        type: object
+                        properties:
+                          message:
+                            type: string
+                          data:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                          status:
+                            type: string
+                example:
+                  code: operation_id_reused
+                  message: This operation id was already used for something else.
+                  result:
+                    status: 200
+                    body:
+                      message: Items received successfully.
+                      data:
+                        id: 42
+                      status: success
         '422':
           description: Unprocessable Entity
           headers:
@@ -1898477,9 +1898535,9 @@ paths:
                 type: string
                 example: application/json
           content:
-            application/json:
+            text/plain:
               schema:
-                type: object
+                type: string
               examples:
                 example-0:
                   summary: 422 Validation Error
@@ -1898512,6 +1898570,28 @@ paths:
                       - Each shipment of Northfield US gets its own line and price
                         on this order, and that is not done yet. Open the order again
                         in a moment, then receive what arrived.
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      receipt_lines_stale:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: 'This shipment changed after your screen loaded: WIDGET-001
+                    now has 50 of 100 expected received. Nothing was received from
+                    your screen. Check the quantities, then receive again.'
+                  errors:
+                    receipt_lines_stale:
+                    - 'This shipment changed after your screen loaded: WIDGET-001
+                      now has 50 of 100 expected received. Nothing was received from
+                      your screen. Check the quantities, then receive again.'
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1918736,6 +1918816,11 @@ paths:
         the order closes; null otherwise.
 
 
+        `nothing_left_to_label` (boolean): true when every unit has shipped or is
+        on a shipment still on its way, so a label is refused; false for an order
+        shipped in part, whose label covers the remaining units.
+
+
         `label_purchase_available` (boolean): true when the order can buy a shipping
         label with Get Fulfillment Order Label Rates and Buy Fulfillment Order Label
         — it is open, ships from your own warehouse (manual), and a label account
@@ -1919428,6 +1919513,11 @@ paths:
         again). A waiting_* or order_changed order is held and is not sent to the
         warehouse until it is ready; sending means it was released but the warehouse
         has not accepted it yet; sent means the warehouse accepted it.
+
+
+        `nothing_left_to_label` (boolean): true when every unit has shipped or is
+        on a shipment still on its way, so a label is refused; false for an order
+        shipped in part, whose label covers the remaining units.
 
 
         `label_purchase_available` (boolean): true when the order can buy a shipping
