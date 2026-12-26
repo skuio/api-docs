@@ -503647,6 +503647,17 @@ paths:
         appears in the schedule''s run history — GET /api/inventory-forecasting/schedules/{schedule}/runs.
 
 
+        Body (optional):
+
+        - preview (boolean): with `true` the forecast is calculated and nothing is
+        ordered. The default is `false`: a schedule that creates purchase orders then
+        creates them. A preview may start while a run of the schedule is still in
+        progress.
+
+
+        The run is recorded under the user who started it.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1277034,16 +1277045,16 @@ paths:
         - `movement` — a real inventory movement. Carries `id`, `type`, `quantity`,
         `reference`, and the ledger `running_balance`.
 
-        - `channel_debt` — a sales order line the sales channel fulfilled while the
-        warehouse had no stock. No inventory movement exists for these units, so the
-        row never changes `running_balance`. Carries `sales_order_id`, `sales_order_line_id`,
-        the gross owed `quantity` (negative), `outstanding_quantity` (gross minus
-        active allocations), and `is_covered`.
+        - `channel_debt` — a movement for units that shipped while the warehouse had
+        no stock, whoever shipped them. No stock was taken, so the row never changes
+        `running_balance`. Carries `sales_order_id`, `sales_order_line_id`, `quantity`
+        (negative; a positive quantity is an earlier shipment''s units that stock
+        has since settled), `outstanding_quantity` (units of the row still owed, 0
+        on a positive row), and `is_covered`.
 
 
         Every row also carries `implied_physical_balance` — the ledger running balance
-        minus cumulative channel debt so far, i.e. the physical stock level implied
-        once channel-shipped-but-never-deducted units are counted.
+        minus the units shipped without stock and still owed at that point.
 
 
         Channel-debt rows are only interleaved when `inventory_status` is `active`
@@ -1277051,9 +1277062,10 @@ paths:
 
 
         Summary fields: `movement_count` counts movement rows only; `channel_debt_count`,
-        `channel_debt_units` (gross), `channel_debt_outstanding_units`, and `channel_debt_order_count`
+        `channel_debt_units` and `channel_debt_outstanding_units` (both the units
+        still owed), and `channel_debt_order_count` (orders that still owe units)
         describe the debt; `implied_physical_closing_balance` = `closing_balance`
-        minus gross channel debt.
+        minus the units still owed.
 
 
         Authentication: Requires Bearer token.
@@ -1277274,11 +1277286,10 @@ paths:
         :::
 
 
-        When channel-debt events exist (units the sales channel fulfilled with no
-        stock, so no movement exists), two extra columns are appended: Channel Debt
-        (the debt quantity, kept separate so Qty In minus Qty Out still reconciles
-        to the closing balance) and Implied Physical Balance (ledger balance minus
-        cumulative channel debt).
+        When units shipped without stock, two extra columns are appended: Fulfillment
+        Debt (the units shipped without stock, negative when stock settled them, kept
+        separate so Qty In minus Qty Out still reconciles to the closing balance)
+        and Implied Physical Balance (ledger balance minus the units still owed).
 
 
         Authentication: Requires Bearer token.
@@ -1277334,8 +1277345,9 @@ paths:
       - Products
       summary: Get Product Fulfillment Debt Summary
       description: 'Get the channel fulfillment-debt summary for a product — units
-        the sales channel shipped that have never been deducted from inventory (no
-        inventory movements exist for them), with a per-warehouse breakdown.
+        that shipped before stock arrived and are still owed, with a per-warehouse
+        breakdown. `outstanding_units` is what is still owed; `total_units` is what
+        the same shipments left without stock in the first place.
 
 
         :::info[Required scope: `products:read`]
@@ -1277349,6 +1277361,13 @@ paths:
         `total_units` is the gross owed quantity; `outstanding_units` nets out active
         allocations (planned / awaiting receipt / allocated) that will settle automatically
         when stock arrives. `first_date` / `last_date` bound the affected order dates.
+
+
+        `outstanding_by_source` splits `outstanding_units` by what caused the debt,
+        in total and per warehouse: `operator_elected` (a person shipped without stock),
+        `channel_forced` (a sales channel shipped it), `repair` (a data repair), `dated_before_receipt`
+        (shipped on a date before the stock was received) and `stock_removed` (the
+        stock was taken away afterwards).
 
 
         Pass `warehouse_id` to scope the summary (and the breakdown) to a single warehouse.
@@ -1277389,6 +1277408,19 @@ paths:
                         type: integer
                       outstanding_units:
                         type: integer
+                      outstanding_by_source:
+                        type: object
+                        properties:
+                          operator_elected:
+                            type: number
+                          channel_forced:
+                            type: number
+                          repair:
+                            type: number
+                          dated_before_receipt:
+                            type: number
+                          stock_removed:
+                            type: number
                       order_count:
                         type: integer
                       line_count:
@@ -1277410,6 +1277442,19 @@ paths:
                               type: integer
                             outstanding_units:
                               type: integer
+                            outstanding_by_source:
+                              type: object
+                              properties:
+                                operator_elected:
+                                  type: number
+                                channel_forced:
+                                  type: number
+                                repair:
+                                  type: number
+                                dated_before_receipt:
+                                  type: number
+                                stock_removed:
+                                  type: number
                             order_count:
                               type: integer
                             line_count:
@@ -1277418,6 +1277463,12 @@ paths:
                   data:
                     total_units: 19
                     outstanding_units: 19
+                    outstanding_by_source:
+                      operator_elected: 0.0
+                      channel_forced: 19.0
+                      repair: 0.0
+                      dated_before_receipt: 0.0
+                      stock_removed: 0.0
                     order_count: 18
                     line_count: 18
                     first_date: '2026-08-11T19:48:31+00:00'
@@ -1277427,6 +1277478,12 @@ paths:
                       warehouse_name: Main Warehouse
                       units: 19
                       outstanding_units: 19
+                      outstanding_by_source:
+                        operator_elected: 0.0
+                        channel_forced: 19.0
+                        repair: 0.0
+                        dated_before_receipt: 0.0
+                        stock_removed: 0.0
                       order_count: 18
                       line_count: 18
         '422':
@@ -1282217,25 +1282274,30 @@ paths:
         \ is_lot_tracked, never_ship_below_zero, channel_launch_mode) use 'set_true'\
         \ / 'set_false'. Numeric/pricing/supplier_pricing also accept 'increase_by_amount',\
         \ 'decrease_by_amount', 'increase_by_percent', 'decrease_by_percent'.\n  -\
-        \ value (nullable): New value\n  - tier_id (nullable, integer): Required for\
-        \ 'pricing' (references product_pricing_tiers) and 'supplier_pricing' (references\
-        \ supplier_pricing_tiers). Validation routes to the correct table based on\
-        \ the sibling 'field' value.\n  - attribute_id (nullable, integer): Required\
-        \ for attribute field changes\n  - supplier_id (nullable, integer): Required\
-        \ for supplier field changes\n\nLot tracking:\n- is_lot_tracked with 'set_true'\
-        \ switches lot tracking on for every selected product. A product that has\
-        \ no lot_tracking_method yet receives the tenant default from the Serial &\
-        \ Lot Tracking settings; a method the product already has is kept.\n- lot_tracking_method\
-        \ with 'set' and value fifo | fefo changes the consumption order; 'clear'\
-        \ removes it. Any other value returns 422.\n\n**Requires permission:** `products.update`\n\
-        \n`release_date`: `set` takes a YYYY-MM-DD value (a `set` with no value is\
-        \ rejected with 422); use the `clear` operation to remove the date.\n\n**Stock\
-        \ rules:** `never_ship_below_zero` set_true blocks the product from ever shipping\
-        \ below zero, whatever the warehouse or company inventory debt setting; set_false\
-        \ returns it to following that setting. `channel_launch_mode` set_true/set_false\
-        \ switches launch mode (set_false also clears its end date). `channel_launch_mode_until`:\
-        \ `set` takes the last day as YYYY-MM-DD (a `set` with no value is rejected\
-        \ with 422); `clear` keeps launch mode on until it is switched off.\n\n**Account\
+        \ value (nullable): New value. Number, pricing and supplier_pricing fields\
+        \ need one unless the operation is 'clear': an empty value is refused with\
+        \ 422 (\"Enter a number, or choose Clear to empty this field.\"), never saved\
+        \ as 0. Send numbers without letters or thousands separators (1250.50); with\
+        \ 'set' they must be 0 or more. country_of_origin takes a two-letter country\
+        \ code, like US.\n  - tier_id (nullable, integer): Required for 'pricing'\
+        \ (references product_pricing_tiers) and 'supplier_pricing' (references supplier_pricing_tiers).\
+        \ Validation routes to the correct table based on the sibling 'field' value.\n\
+        \  - attribute_id (nullable, integer): Required for attribute field changes\n\
+        \  - supplier_id (nullable, integer): Required for supplier field changes\n\
+        \nLot tracking:\n- is_lot_tracked with 'set_true' switches lot tracking on\
+        \ for every selected product. A product that has no lot_tracking_method yet\
+        \ receives the tenant default from the Serial & Lot Tracking settings; a method\
+        \ the product already has is kept.\n- lot_tracking_method with 'set' and value\
+        \ fifo | fefo changes the consumption order; 'clear' removes it. Any other\
+        \ value returns 422.\n\n**Requires permission:** `products.update`\n\n`release_date`:\
+        \ `set` takes a YYYY-MM-DD value (a `set` with no value is rejected with 422);\
+        \ use the `clear` operation to remove the date.\n\n**Stock rules:** `never_ship_below_zero`\
+        \ set_true blocks the product from ever shipping below zero, whatever the\
+        \ warehouse or company inventory debt setting; set_false returns it to following\
+        \ that setting. `channel_launch_mode` set_true/set_false switches launch mode\
+        \ (set_false also clears its end date). `channel_launch_mode_until`: `set`\
+        \ takes the last day as YYYY-MM-DD (a `set` with no value is rejected with\
+        \ 422); `clear` keeps launch mode on until it is switched off.\n\n**Account\
         \ overrides:** changing any of the product's own accounts — `sales_nominal_code_id`,\
         \ `cogs_nominal_code_id`, `inventory_nominal_code_id`, `inventory_in_transit_nominal_code_id`,\
         \ `accrued_purchases_nominal_code_id`, `discount_nominal_code_id` — needs\
@@ -1282534,6 +1282596,10 @@ paths:
         clears the hazmat description; a product left hazardous must have a UN number,
         proper shipping name and hazard class, from this request or already stored,
         or it is reported in `failures`.
+
+
+        Costs, prices, weights and sizes must be 0 or more, otherwise the request
+        is refused with 422.
 
 
         **Costs and margins:** When a user without the **See costs and margins** permission
@@ -1309219,19 +1309285,22 @@ paths:
         \ trigger_label, trigger_params), price_tiers (id, name — the tiers the plan\
         \ prices; the default tier when none were chosen), integration_instances (id,\
         \ name) and projected_markdown_value (the markdown cost of the open and applied\
-        \ suggestions, in the plan's currency).\n\nRequires a Bearer token with the\
-        \ `products` read/write scope and the `products.manage_pricing` permission.\n\
-        \n**Final sale:** `final_sale` (boolean, default `false`). When `true`, the\
-        \ plan's products are final sale while the plan runs: every sales order line\
-        \ created for them meanwhile is marked final sale (`is_final_sale`), recorded\
-        \ when the line is created, so ending the plan or removing the product later\
-        \ does not change lines already sold. A product can also be marked final sale\
-        \ on its own (Set Product Final Sale). Staff returns of final-sale lines succeed\
-        \ with a `RmaFinalSaleLines` warning; customer-portal returns refuse them.\n\
-        \n**Costs and margins:** For users whose role lacks the **See costs and margins**\
-        \ permission (`costs.view`), these fields come back empty (`null`, or `[]`\
-        \ for a list): `discount_pct`, `planned_markdown_value`. When a user without\
-        \ the **See costs and margins** permission (`costs.view`) sends `reference_price_rule`,\
+        \ suggestions, in the plan's currency). stock_left (null once the plan has\
+        \ ended or sold out) gives the products and units still in stock, their value\
+        \ at today's prices, currency_code, out_of_steps (nothing will bring the price\
+        \ down further) and target_passed (the target sell-out date is behind).\n\n\
+        Requires a Bearer token with the `products` read/write scope and the `products.manage_pricing`\
+        \ permission.\n\n**Final sale:** `final_sale` (boolean, default `false`).\
+        \ When `true`, the plan's products are final sale while the plan runs: every\
+        \ sales order line created for them meanwhile is marked final sale (`is_final_sale`),\
+        \ recorded when the line is created, so ending the plan or removing the product\
+        \ later does not change lines already sold. A product can also be marked final\
+        \ sale on its own (Set Product Final Sale). Staff returns of final-sale lines\
+        \ succeed with a `RmaFinalSaleLines` warning; customer-portal returns refuse\
+        \ them.\n\n**Costs and margins:** For users whose role lacks the **See costs\
+        \ and margins** permission (`costs.view`), these fields come back empty (`null`,\
+        \ or `[]` for a list): `discount_pct`, `planned_markdown_value`. When a user\
+        \ without the **See costs and margins** permission (`costs.view`) sends `reference_price_rule`,\
         \ the field is ignored and the stored value is kept."
       requestBody:
         content:
@@ -1309460,6 +1309529,21 @@ paths:
                               type: string
                       projected_markdown_value:
                         type: number
+                      stock_left:
+                        type: object
+                        properties:
+                          products:
+                            type: integer
+                          units:
+                            type: integer
+                          value:
+                            type: number
+                          currency_code:
+                            type: string
+                          out_of_steps:
+                            type: boolean
+                          target_passed:
+                            type: boolean
                   enrolment:
                     type: object
                     properties:
@@ -1309552,6 +1309636,13 @@ paths:
                     - id: 5
                       name: Amazon US
                     projected_markdown_value: 6230.4
+                    stock_left:
+                      products: 41
+                      units: 1260
+                      value: 31740.5
+                      currency_code: USD
+                      out_of_steps: false
+                      target_passed: false
                   enrolment:
                     added: 48
                     skipped:
@@ -1309759,6 +1309850,10 @@ paths:
         trigger_params), price_tiers (id, name — the tiers the plan prices; the default
         tier when none were chosen), integration_instances (id, name) and projected_markdown_value
         (the markdown cost of the open and applied suggestions, in the plan''s currency).
+        stock_left (null once the plan has ended or sold out) gives the products and
+        units still in stock, their value at today''s prices, currency_code, out_of_steps
+        (nothing will bring the price down further) and target_passed (the target
+        sell-out date is behind).
 
 
         Requires a Bearer token with the `products` read/write scope and the `products.show`
@@ -1309918,6 +1310013,21 @@ paths:
                               type: string
                       projected_markdown_value:
                         type: number
+                      stock_left:
+                        type: object
+                        properties:
+                          products:
+                            type: integer
+                          units:
+                            type: integer
+                          value:
+                            type: number
+                          currency_code:
+                            type: string
+                          out_of_steps:
+                            type: boolean
+                          target_passed:
+                            type: boolean
                 example:
                   data:
                     id: 7
@@ -1309988,6 +1310098,13 @@ paths:
                     - id: 5
                       name: Amazon US
                     projected_markdown_value: 6230.4
+                    stock_left:
+                      products: 41
+                      units: 1260
+                      value: 31740.5
+                      currency_code: USD
+                      out_of_steps: false
+                      target_passed: false
         '404':
           description: Not Found
           headers:
@@ -1310078,20 +1310195,24 @@ paths:
         \ trigger_label, trigger_params), price_tiers (id, name — the tiers the plan\
         \ prices; the default tier when none were chosen), integration_instances (id,\
         \ name) and projected_markdown_value (the markdown cost of the open and applied\
-        \ suggestions, in the plan's currency).\n\nRequires a Bearer token with the\
-        \ `products` read/write scope and the `products.manage_pricing` permission.\n\
-        \n**Final sale:** `final_sale` (boolean, default `false`). When `true`, the\
-        \ plan's products are final sale while the plan runs: every sales order line\
-        \ created for them meanwhile is marked final sale (`is_final_sale`), recorded\
-        \ when the line is created, so ending the plan or removing the product later\
-        \ does not change lines already sold. A product can also be marked final sale\
-        \ on its own (Set Product Final Sale). Staff returns of final-sale lines succeed\
-        \ with a `RmaFinalSaleLines` warning; customer-portal returns refuse them.\n\
-        \n**Costs and margins:** For users whose role lacks the **See costs and margins**\
-        \ permission (`costs.view`), these fields come back empty (`null`, or `[]`\
-        \ for a list): `discount_pct`, `floor_value`, `reference_price_rule`. When\
-        \ a user without the **See costs and margins** permission (`costs.view`) sends\
-        \ `reference_price_rule`, the field is ignored and the stored value is kept."
+        \ suggestions, in the plan's currency). stock_left (null once the plan has\
+        \ ended or sold out) gives the products and units still in stock, their value\
+        \ at today's prices, currency_code, out_of_steps (nothing will bring the price\
+        \ down further) and target_passed (the target sell-out date is behind).\n\n\
+        Requires a Bearer token with the `products` read/write scope and the `products.manage_pricing`\
+        \ permission.\n\n**Final sale:** `final_sale` (boolean, default `false`).\
+        \ When `true`, the plan's products are final sale while the plan runs: every\
+        \ sales order line created for them meanwhile is marked final sale (`is_final_sale`),\
+        \ recorded when the line is created, so ending the plan or removing the product\
+        \ later does not change lines already sold. A product can also be marked final\
+        \ sale on its own (Set Product Final Sale). Staff returns of final-sale lines\
+        \ succeed with a `RmaFinalSaleLines` warning; customer-portal returns refuse\
+        \ them.\n\n**Costs and margins:** For users whose role lacks the **See costs\
+        \ and margins** permission (`costs.view`), these fields come back empty (`null`,\
+        \ or `[]` for a list): `discount_pct`, `floor_value`, `reference_price_rule`.\
+        \ When a user without the **See costs and margins** permission (`costs.view`)\
+        \ sends `reference_price_rule`, the field is ignored and the stored value\
+        \ is kept."
       requestBody:
         content:
           application/json:
@@ -1310298,6 +1310419,21 @@ paths:
                               type: string
                       projected_markdown_value:
                         type: number
+                      stock_left:
+                        type: object
+                        properties:
+                          products:
+                            type: integer
+                          units:
+                            type: integer
+                          value:
+                            type: number
+                          currency_code:
+                            type: string
+                          out_of_steps:
+                            type: boolean
+                          target_passed:
+                            type: boolean
                   message:
                     type: string
                 example:
@@ -1310364,6 +1310500,13 @@ paths:
                     - id: 3
                       name: Shopify — US store
                     projected_markdown_value: 6230.4
+                    stock_left:
+                      products: 41
+                      units: 1260
+                      value: 31740.5
+                      currency_code: USD
+                      out_of_steps: false
+                      target_passed: false
                   message: Clearance plan saved
         '404':
           description: Not Found
@@ -1362242,6 +1362385,12 @@ paths:
 
 
         Authentication: Requires Bearer token.
+
+
+        `lots_taken` lists the lots a stock decrease took its units from, each with
+        `fifo_layer_id`, `batch_number`, `expiry_date` and `quantity`. It is empty
+        for an increase, and for an adjustment of a legal entity the user may not
+        see.
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
@@ -1418272,6 +1418421,161 @@ paths:
         '422': *id004
       x-required-scope: inventory:write
       operationId: put-api-assemblies-assembly-unarchived
+  /api/assemblies/bulk-delete-impact:
+    post:
+      tags:
+      - Assemblies
+      summary: Preview Bulk Delete Impact
+      description: 'Read-only preview of what deleting several assemblies would do
+        to sales orders. Deleting an assembly takes the kits it built out of stock
+        again, so this returns one row per affected product: how much of the removed
+        quantity is unallocated, soft-allocated or hard-allocated, and every sales
+        order allocation and fulfillment the removal would disturb. Nothing is changed.
+        When no order is affected, `affected_allocations` is empty.
+
+
+        :::info[Required scope: `inventory:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Takes the same selection as Bulk Delete Assemblies.
+
+
+        Authentication: Requires Bearer token. Permission: inventory.manage_assemblies.
+
+
+        Request body:
+
+        - ids (array, required unless apply_to_all is true): assembly IDs
+
+        - apply_to_all (boolean, optional): if true, previews every assembly matching
+        the filters
+
+        - filters (array, optional): filter criteria when apply_to_all is true'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                ids:
+                - 42
+                - 43
+                - 44
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id:
+                          type: integer
+                        product_sku:
+                          type: string
+                        product_name:
+                          type: string
+                        shortfall_quantity:
+                          type: integer
+                        unallocated_quantity:
+                          type: integer
+                        soft_allocated_quantity:
+                          type: integer
+                        hard_allocated_quantity:
+                          type: integer
+                        affected_allocations:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              allocation_id:
+                                type: integer
+                              allocation_type:
+                                type: string
+                              sales_order_id:
+                                type: integer
+                              order_number:
+                                type: string
+                              customer_name:
+                                type: string
+                              fulfillment_id:
+                                type: string
+                                nullable: true
+                              carrier:
+                                type: string
+                                nullable: true
+                              carrier_void_supported:
+                                type: string
+                                nullable: true
+                              voidable_status:
+                                type: string
+                                nullable: true
+                              voidable_detail:
+                                type: string
+                                nullable: true
+                              quantity:
+                                type: integer
+                example:
+                  data:
+                  - product_id: 5567
+                    product_sku: WIDGET-BLUE
+                    product_name: Blue Widget
+                    shortfall_quantity: 0
+                    unallocated_quantity: 10
+                    soft_allocated_quantity: 6
+                    hard_allocated_quantity: 4
+                    affected_allocations:
+                    - allocation_id: 88201
+                      allocation_type: soft
+                      sales_order_id: 3120
+                      order_number: SO-3120
+                      customer_name: Acme Co.
+                      fulfillment_id: null
+                      carrier: null
+                      carrier_void_supported: null
+                      voidable_status: null
+                      voidable_detail: null
+                      quantity: 6
+                    - allocation_id: 88205
+                      allocation_type: hard
+                      sales_order_id: 3125
+                      order_number: SO-3125
+                      customer_name: Beta LLC
+                      fulfillment_id: 90142
+                      carrier: ups
+                      carrier_void_supported: true
+                      voidable_status: voidable
+                      voidable_detail: null
+                      quantity: 4
+                      allocation_ids:
+                      - 88205
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: inventory:write
+      operationId: post-api-assemblies-bulk-delete-impact
   /api/assemblies/archive:
     put:
       tags:
@@ -1458242,6 +1458546,819 @@ paths:
         '403': *id005
       x-required-scope: inventory:read
       operationId: get-api-v2-coa-extractions-coaextraction-file
+    post:
+      tags:
+      - Lot Compliance
+      summary: Upload COA Document Again
+      description: 'Upload the certificate again when its stored file is missing or
+        can''t be opened (multipart/form-data). Nothing is read again: the review
+        keeps its rows, corrections and lots. When the certificate is filed on a lot,
+        the upload becomes a new version of that document.
+
+
+        :::info[Required scope: `inventory:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Body:
+
+        - `file` (required): PDF, JPG, PNG or WebP, up to 20 pages and 20 MB.
+
+        - `revision` (required, integer): the `revision` you loaded.
+
+
+        `409` when the review changed since, or the reading is no longer open.
+
+
+        Needs `inventory.manage_quality`.'
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                revision:
+                  type: integer
+                  example: '6'
+      parameters:
+      - name: coaExtraction
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The coa extraction ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      status:
+                        type: string
+                      revision:
+                        type: integer
+                      source:
+                        type: string
+                      file_name:
+                        type: string
+                      mime_type:
+                        type: string
+                      document_id:
+                        type: integer
+                      file_url:
+                        type: string
+                      header:
+                        type: object
+                        properties:
+                          lab_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          lab_accreditation:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          report_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          product_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          supplier_name:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          issued_for:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          po_number:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          report_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          sample_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          manufacture_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          expiry_date:
+                            type: object
+                            properties:
+                              value:
+                                type: string
+                              confidence:
+                                type: number
+                          report_age_days:
+                            type: integer
+                          flags:
+                            type: array
+                      lots:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            lot_index:
+                              type: integer
+                            lot_number:
+                              type: string
+                            fifo_layer_id:
+                              type: integer
+                            batch_number:
+                              type: string
+                            product:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                name:
+                                  type: string
+                            match_method:
+                              type: string
+                            candidates:
+                              type: array
+                            manufacture_date:
+                              type: string
+                            expiry_date:
+                              type: string
+                            lot_manufacture_date:
+                              type: string
+                              nullable: true
+                            lot_expiry_date:
+                              type: string
+                            ignored:
+                              type: boolean
+                            mismatch_confirmed:
+                              type: boolean
+                      rows:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            row_id:
+                              type: string
+                            lot_index:
+                              type: integer
+                            page:
+                              type: integer
+                            analyte:
+                              type: object
+                              properties:
+                                value:
+                                  type: string
+                                confidence:
+                                  type: number
+                            method:
+                              type: object
+                              properties:
+                                value:
+                                  type: string
+                                confidence:
+                                  type: number
+                            spec_text:
+                              type: string
+                            result_text:
+                              type: object
+                              properties:
+                                value:
+                                  type: string
+                                confidence:
+                                  type: number
+                            unit:
+                              type: object
+                              properties:
+                                value:
+                                  type: string
+                                confidence:
+                                  type: number
+                            lab_status:
+                              type: string
+                            result_value:
+                              type: number
+                            qualifier:
+                              type: string
+                              nullable: true
+                            result_unit:
+                              type: string
+                            reported_text:
+                              type: string
+                            lab_min:
+                              type: string
+                              nullable: true
+                            lab_max:
+                              type: number
+                            specification:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                                min:
+                                  type: string
+                                  nullable: true
+                                max:
+                                  type: number
+                                expected_text:
+                                  type: string
+                                  nullable: true
+                                unit:
+                                  type: string
+                                method:
+                                  type: string
+                                is_required:
+                                  type: boolean
+                            match:
+                              type: string
+                            suggestion:
+                              type: string
+                              nullable: true
+                            verdict:
+                              type: string
+                            flags:
+                              type: array
+                            decision:
+                              type: string
+                            source_text:
+                              type: string
+                            confidence:
+                              type: number
+                            is_missing:
+                              type: boolean
+                            cleared_fields:
+                              type: array
+                            reason:
+                              type: string
+                              nullable: true
+                            suggested_specification_id:
+                              type: string
+                              nullable: true
+                      kept_results:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            fifo_layer_id:
+                              type: integer
+                            name:
+                              type: string
+                            result_value:
+                              type: string
+                              nullable: true
+                            result_text:
+                              type: string
+                            unit:
+                              type: string
+                              nullable: true
+                            passed:
+                              type: boolean
+                            captured_at:
+                              type: string
+                      specifications:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            method:
+                              type: string
+                            min:
+                              type: string
+                              nullable: true
+                            max:
+                              type: number
+                            expected_text:
+                              type: string
+                              nullable: true
+                            unit:
+                              type: string
+                            is_required:
+                              type: boolean
+                      confidence_threshold:
+                        type: number
+                      max_report_age_days:
+                        type: integer
+                      next_pending_id:
+                        type: integer
+                      flags_summary:
+                        type: object
+                        properties:
+                          red:
+                            type: integer
+                          amber:
+                            type: integer
+                          by_code:
+                            type: object
+                            properties:
+                              out_of_spec:
+                                type: integer
+                              lab_pass_spec_fail:
+                                type: integer
+                              unmapped:
+                                type: integer
+                              low_confidence:
+                                type: integer
+                      supplier:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      engine:
+                        type: string
+                      model:
+                        type: string
+                      cost_usd:
+                        type: number
+                      page_count:
+                        type: integer
+                      error_message:
+                        type: string
+                        nullable: true
+                      waiting_warning:
+                        type: string
+                        nullable: true
+                      tracked_job_log_id:
+                        type: integer
+                      accepted_by:
+                        type: string
+                        nullable: true
+                      accepted_at:
+                        type: string
+                        nullable: true
+                      rejected_at:
+                        type: string
+                        nullable: true
+                      reject_reason:
+                        type: string
+                        nullable: true
+                      reject_note:
+                        type: string
+                        nullable: true
+                      update_lot_dates:
+                        type: boolean
+                      corrections:
+                        type: array
+                      e_signature:
+                        type: string
+                        nullable: true
+                      requires_signature:
+                        type: boolean
+                      can:
+                        type: object
+                        properties:
+                          accept:
+                            type: boolean
+                          reject:
+                            type: boolean
+                          retry:
+                            type: boolean
+                      created_at:
+                        type: string
+                      updated_at:
+                        type: string
+                example:
+                  data:
+                    id: 2318
+                    status: pending_review
+                    revision: 7
+                    source: email
+                    file_name: COA-2026-04418.pdf
+                    mime_type: application/pdf
+                    document_id: 5127
+                    file_url: /api/v2/coa-extractions/2318/file
+                    header:
+                      lab_name:
+                        value: Cascade Analytical Laboratories
+                        confidence: 0.99
+                      lab_accreditation:
+                        value: ISO/IEC 17025:2017 Cert. 4128.01
+                        confidence: 0.92
+                      report_number:
+                        value: COA-2026-04418
+                        confidence: 0.98
+                      product_name:
+                        value: Ashwagandha Root Extract 10:1
+                        confidence: 0.97
+                      supplier_name:
+                        value: Northbay Botanical Ingredients
+                        confidence: 0.95
+                      issued_for:
+                        value: Acme Naturals
+                        confidence: 0.9
+                      po_number:
+                        value: PO-10388
+                        confidence: 0.93
+                      report_date:
+                        value: '2026-11-18'
+                        confidence: 0.98
+                      sample_date:
+                        value: '2026-11-11'
+                        confidence: 0.94
+                      manufacture_date:
+                        value: '2026-10-02'
+                        confidence: 0.95
+                      expiry_date:
+                        value: '2028-10-01'
+                        confidence: 0.95
+                      report_age_days: 25
+                      flags: []
+                    lots:
+                    - lot_index: 0
+                      lot_number: NB-24-1187
+                      fifo_layer_id: 10442
+                      batch_number: NB-24-1187
+                      product:
+                        id: 1504
+                        sku: ASH-EXT-101
+                        name: Ashwagandha Root Extract 10:1
+                      match_method: auto
+                      candidates: []
+                      manufacture_date: '2026-10-02'
+                      expiry_date: '2028-10-01'
+                      lot_manufacture_date: null
+                      lot_expiry_date: '2028-10-01'
+                      ignored: false
+                      mismatch_confirmed: false
+                    rows:
+                    - row_id: 0-1
+                      lot_index: 0
+                      page: 1
+                      analyte:
+                        value: Lead (Pb)
+                        confidence: 0.98
+                      method:
+                        value: ICP-MS
+                        confidence: 0.97
+                      spec_text: ≤ 0.5 ppm
+                      result_text:
+                        value: '0.21'
+                        confidence: 0.97
+                      unit:
+                        value: ppm
+                        confidence: 0.99
+                      lab_status: pass
+                      result_value: 0.21
+                      qualifier: null
+                      result_unit: ppm
+                      reported_text: 0.21 ppm
+                      lab_min: null
+                      lab_max: 0.5
+                      specification:
+                        id: 31
+                        name: Lead
+                        min: null
+                        max: 0.5
+                        expected_text: null
+                        unit: ppm
+                        method: ICP-MS
+                        is_required: true
+                      match: alias
+                      suggestion: null
+                      verdict: pass
+                      flags: []
+                      decision: pending
+                      source_text: Lead (Pb)  ICP-MS  ≤ 0.5 ppm  0.21 ppm  Pass
+                      confidence: 0.97
+                      is_missing: false
+                      cleared_fields: []
+                      reason: null
+                      suggested_specification_id: null
+                    - row_id: 0-2
+                      lot_index: 0
+                      page: 1
+                      analyte:
+                        value: Yeast and Mold
+                        confidence: 0.96
+                      method:
+                        value: AOAC 2014.05
+                        confidence: 0.93
+                      spec_text: ≤ 1,000 cfu/g
+                      result_text:
+                        value: <10
+                        confidence: 0.95
+                      unit:
+                        value: cfu/g
+                        confidence: 0.97
+                      lab_status: pass
+                      result_value: 10
+                      qualifier: lt
+                      result_unit: cfu/g
+                      reported_text: <10 cfu/g
+                      lab_min: null
+                      lab_max: 1000
+                      specification:
+                        id: 32
+                        name: Yeast & mold
+                        min: null
+                        max: 1000
+                        expected_text: null
+                        unit: cfu/g
+                        method: AOAC 2014.05
+                        is_required: true
+                      match: synonym
+                      suggestion: null
+                      verdict: pass
+                      flags: []
+                      decision: confirmed
+                      source_text: Yeast and Mold  AOAC 2014.05  ≤ 1,000 cfu/g  <10
+                        cfu/g  Pass
+                      confidence: 0.95
+                      is_missing: false
+                      cleared_fields: []
+                      reason: null
+                      suggested_specification_id: null
+                    - row_id: 0-3
+                      lot_index: 0
+                      page: 1
+                      analyte:
+                        value: Withanolides
+                        confidence: 0.99
+                      method:
+                        value: HPLC
+                        confidence: 0.98
+                      spec_text: ≥ 2.5 %
+                      result_text:
+                        value: '2.31'
+                        confidence: 0.94
+                      unit:
+                        value: '%'
+                        confidence: 0.99
+                      lab_status: pass
+                      result_value: 2.31
+                      qualifier: null
+                      result_unit: '%'
+                      reported_text: 2.31 %
+                      lab_min: 2.5
+                      lab_max: null
+                      specification:
+                        id: 33
+                        name: Withanolides
+                        min: 2.5
+                        max: null
+                        expected_text: null
+                        unit: '%'
+                        method: HPLC
+                        is_required: true
+                      match: exact
+                      suggestion: null
+                      verdict: fail
+                      flags:
+                      - code: out_of_spec
+                        severity: red
+                        message: Withanolides fails your spec (2.31 %, min 2.5 %).
+                        lot_index: null
+                      - code: lab_pass_spec_fail
+                        severity: red
+                        message: Lab says pass, fails your spec.
+                        lot_index: null
+                      decision: pending
+                      source_text: Withanolides  HPLC  ≥ 2.5 %  2.31 %  Pass
+                      confidence: 0.94
+                      is_missing: false
+                      cleared_fields: []
+                      reason: null
+                      suggested_specification_id: null
+                    - row_id: 0-4
+                      lot_index: 0
+                      page: 2
+                      analyte:
+                        value: Total Aerobic Plate Count
+                        confidence: 0.91
+                      method:
+                        value: USP <2021>
+                        confidence: 0.72
+                      spec_text: ≤ 10,000 cfu/g
+                      result_text:
+                        value: 1,200
+                        confidence: 0.81
+                      unit:
+                        value: cfu/g
+                        confidence: 0.9
+                      lab_status: pass
+                      result_value: 1200
+                      qualifier: null
+                      result_unit: cfu/g
+                      reported_text: 1,200 cfu/g
+                      lab_min: null
+                      lab_max: 10000
+                      specification: null
+                      match: unmapped
+                      suggestion: null
+                      verdict: no_standard
+                      flags:
+                      - code: unmapped
+                        severity: amber
+                        message: No spec matches "Total Aerobic Plate Count". Map
+                          it, add it as an extra result or ignore it.
+                        lot_index: null
+                      - code: low_confidence
+                        severity: amber
+                        message: 'Low confidence reading (81%): check it against the
+                          PDF.'
+                        lot_index: null
+                      decision: pending
+                      source_text: Total Aerobic Plate Count  USP <2021>  ≤ 10,000
+                        cfu/g  1,200 cfu/g  Pass
+                      confidence: 0.81
+                      is_missing: false
+                      cleared_fields: []
+                      reason: null
+                      suggested_specification_id: null
+                    kept_results:
+                    - fifo_layer_id: 10442
+                      name: Salmonella
+                      result_value: null
+                      result_text: Absent
+                      unit: null
+                      passed: true
+                      captured_at: '2026-11-20T17:05:12+00:00'
+                    specifications:
+                    - id: 31
+                      name: Lead
+                      method: ICP-MS
+                      min: null
+                      max: 0.5
+                      expected_text: null
+                      unit: ppm
+                      is_required: true
+                    - id: 32
+                      name: Yeast & mold
+                      method: AOAC 2014.05
+                      min: null
+                      max: 1000
+                      expected_text: null
+                      unit: cfu/g
+                      is_required: true
+                    - id: 33
+                      name: Withanolides
+                      method: HPLC
+                      min: 2.5
+                      max: null
+                      expected_text: null
+                      unit: '%'
+                      is_required: true
+                    confidence_threshold: 0.85
+                    max_report_age_days: 365
+                    next_pending_id: 2321
+                    flags_summary:
+                      red: 1
+                      amber: 1
+                      by_code:
+                        out_of_spec: 1
+                        lab_pass_spec_fail: 1
+                        unmapped: 1
+                        low_confidence: 1
+                    supplier:
+                      id: 37
+                      name: Northbay Botanical Ingredients
+                    product:
+                      id: 1504
+                      sku: ASH-EXT-101
+                      name: Ashwagandha Root Extract 10:1
+                    engine: claude
+                    model: claude-sonnet-4-5
+                    cost_usd: 0.0241
+                    page_count: 2
+                    error_message: null
+                    waiting_warning: null
+                    tracked_job_log_id: 88213
+                    accepted_by: null
+                    accepted_at: null
+                    rejected_at: null
+                    reject_reason: null
+                    reject_note: null
+                    update_lot_dates: false
+                    corrections: []
+                    e_signature: null
+                    requires_signature: false
+                    can:
+                      accept: true
+                      reject: true
+                      retry: false
+                    created_at: '2026-12-12T15:41:07+00:00'
+                    updated_at: '2026-12-12T15:42:31+00:00'
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Someone else changed this COA since you opened it. Reloading
+                    their version.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      file:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The certificate must be a PDF, JPG, PNG or WebP file.
+                  errors:
+                    file:
+                    - The certificate must be a PDF, JPG, PNG or WebP file.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: inventory:write
+      operationId: post-api-v2-coa-extractions-coaextraction-file
   /api/v2/fifo-layers/{fifoLayer}/documents/{document}/coa-extraction:
     post:
       tags:
@@ -1466608,7 +1467725,11 @@ paths:
         with no bound can never produce a verdict and is rejected.
 
 
-        Set `supplier_id` to override the product-wide standard for one supplier only.'
+        Set `supplier_id` to override the product-wide standard for one supplier only.
+
+
+        A product can have one row per analyte and supplier. A second one is refused
+        with 422: "This product already has a limit for Lead. Change that row instead."'
       requestBody:
         content:
           application/json:
@@ -1466780,7 +1467901,11 @@ paths:
 
         Lots already evaluated keep the verdict they were given: the standard in force
         at the time is stored with each result, so tightening a limit does not silently
-        re-judge history.'
+        re-judge history.
+
+
+        Renaming a row to an analyte the product already has a row for (same supplier)
+        is refused with 422.'
       requestBody:
         content:
           application/json:
@@ -1563495,6 +1564620,9 @@ paths:
         `refresh_purchase_uom_factor: true` to Update PO Line.
 
 
+        `conversion_factor` must be 0 or more and less than 10,000,000,000.
+
+
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `conversion_factor`, `current_factor`, `ordered_factor`.'
@@ -1626870,7 +1627998,7 @@ paths:
         substitution rules for the line''s product. Availability is scoped to the
         line''s warehouse (falls back to all warehouses when the line has none) and
         `resolves_shortfall` marks substitutes that can cover the line''s full outstanding
-        quantity.
+        quantity, given as `needed_quantity`.
 
 
         :::info[Required scope: `orders:read`]
@@ -1626947,6 +1628075,8 @@ paths:
                           type: integer
                         available_quantity_all_warehouses:
                           type: integer
+                        needed_quantity:
+                          type: integer
                         resolves_shortfall:
                           type: boolean
                   meta:
@@ -1626973,6 +1628103,7 @@ paths:
                     allow_backorder_swap: false
                     available_quantity: 184
                     available_quantity_all_warehouses: 204
+                    needed_quantity: 2
                     resolves_shortfall: true
                   meta:
                     commitment:
@@ -1649811,6 +1650942,179 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: post-api-sales-invoices-salesinvoice-notes
+  /api/sales-invoices/{salesInvoice}/notes/{noteId}:
+    put:
+      tags:
+      - Sales Invoices
+      summary: Update Sales Invoice Note
+      description: 'Change the text of an internal note (`note`, required, up to 10,000
+        characters). The note keeps its author and date; the change and the previous
+        text are recorded in the invoice''s activity log.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Requires `orders:write` and `sales_invoices.update`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+              example:
+                note: Called AP about the PO mismatch
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales invoice ID
+        example: '123'
+      - name: noteId
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Note ID
+        example: '41'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      note:
+                        type: string
+                      is_pinned:
+                        type: boolean
+                      user:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                      created_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 41
+                    note: Called AP about the PO mismatch
+                    is_pinned: false
+                    user:
+                      id: 3
+                      name: Jane Smith
+                    created_at: '2026-10-17T10:00:00.000000Z'
+                  message: Note updated.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      note:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Write a note first.
+                  errors:
+                    note:
+                    - Write a note first.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:write
+      operationId: put-api-sales-invoices-salesinvoice-notes-noteid
+    delete:
+      tags:
+      - Sales Invoices
+      summary: Delete Sales Invoice Note
+      description: 'Delete a note.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Requires `orders:write` and `sales_invoices.update`.'
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales invoice ID
+        example: '123'
+      - name: noteId
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Note ID
+        example: '41'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: Note deleted.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:write
+      operationId: delete-api-sales-invoices-salesinvoice-notes-noteid
   /api/sales-invoices/{salesInvoice}/notes/{noteId}/toggle-pin:
     put:
       tags:
@@ -1649895,61 +1651199,6 @@ paths:
         '422': *id004
       x-required-scope: orders:write
       operationId: put-api-sales-invoices-salesinvoice-notes-noteid-toggle-pin
-  /api/sales-invoices/{salesInvoice}/notes/{noteId}:
-    delete:
-      tags:
-      - Sales Invoices
-      summary: Delete Sales Invoice Note
-      description: 'Delete a note.
-
-
-        :::info[Required scope: `orders:write`]
-
-        Grant this scope to your token under [Settings → Developer → Personal Access
-        Tokens](https://app.sku.io/settings/api).
-
-        :::
-
-
-        Requires `orders:write` and `sales_invoices.update`.'
-      parameters:
-      - name: salesInvoice
-        in: path
-        schema:
-          type: integer
-        required: true
-        description: Sales invoice ID
-        example: '123'
-      - name: noteId
-        in: path
-        schema:
-          type: integer
-        required: true
-        description: Note ID
-        example: '41'
-      responses:
-        '200':
-          description: OK
-          headers:
-            Content-Type:
-              schema:
-                type: string
-                example: application/json
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                example:
-                  message: Note deleted.
-        '429': *id001
-        '401': *id002
-        '403': *id005
-        '404': *id003
-      x-required-scope: orders:write
-      operationId: delete-api-sales-invoices-salesinvoice-notes-noteid
   /api/sales-invoices/{salesInvoice}/documents:
     get:
       tags:
@@ -1812360,6 +1813609,92 @@ paths:
         '404': *id003
       x-required-scope: purchase-orders:read
       operationId: get-api-consignment-suppliers-supplier-statement
+  /api/consignment/to-settle:
+    get:
+      tags:
+      - Purchase Orders
+      summary: List Consignment Purchase Orders to Settle
+      description: 'Every consignment purchase order with sold units the supplier
+        has not been billed for yet, whether or not any of its stock is still on hand.
+        Sorted by supplier name, then purchase order.
+
+
+        :::info[Required scope: `purchase-orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `amount` is in your account''s default currency. `cost_in_supplier_currency`
+        is the same cost in `currency_code`, the currency of the purchase order, which
+        the settlement bill is raised in.
+
+
+        Authentication: Requires a Bearer token.
+
+
+        **Costs and margins:** For users whose role lacks the **See costs and margins**
+        permission (`costs.view`), `amount` and `cost_in_supplier_currency` come back
+        empty (`null`).'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        purchase_order_id:
+                          type: integer
+                        purchase_order_number:
+                          type: string
+                        supplier_id:
+                          type: integer
+                        supplier_name:
+                          type: string
+                        skus:
+                          type: array
+                          items:
+                            type: string
+                        sold_unsettled_quantity:
+                          type: integer
+                        amount:
+                          type: integer
+                        currency_code:
+                          type: string
+                        cost_in_supplier_currency:
+                          type: integer
+                example:
+                  data:
+                  - purchase_order_id: 1001
+                    purchase_order_number: PO-CONSIGN-1001
+                    supplier_id: 42
+                    supplier_name: Acme Wholesale Co.
+                    skus:
+                    - WIDGET-001
+                    - WIDGET-002
+                    sold_unsettled_quantity: 6
+                    amount: 66
+                    currency_code: EUR
+                    cost_in_supplier_currency: 60
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: purchase-orders:read
+      operationId: get-api-consignment-to-settle
   /api/consignment/settings:
     get:
       tags:
@@ -1840123,7 +1841458,8 @@ paths:
         - Standard warehouse destinations: receipts come from inbound_shipment_receipt_lines.
 
 
-        Qty match statuses: match, over_invoiced, under_invoiced.
+        Qty match statuses: match, over_invoiced, under_invoiced, not_received (billed
+        in full, nothing received yet).
 
 
         Response fields:
@@ -1906625,8 +1907961,11 @@ paths:
       - Fulfillment Orders
       summary: Get Fulfillment Order Detail
       description: 'Returns a single FulfillmentOrder with its lines and warehouse
-        eager-loaded. Each line exposes its `quantity` (the original budget) and `remaining_quantity`
-        (the over-fulfilment backstop — units still available to consume via a SalesOrderFulfillmentLine).
+        eager-loaded. `pick_list` (`id`, `number`) is the newest pick list the order
+        is on that was not canceled, or null, and `added_to_pick_list_at` is when
+        it was first put on one. Each line exposes its `quantity` (the original budget)
+        and `remaining_quantity` (the over-fulfilment backstop — units still available
+        to consume via a SalesOrderFulfillmentLine).
 
 
         :::info[Required scope: `orders:read`]
@@ -1907677,6 +1909016,8 @@ paths:
                           type: string
                         sales_order_date:
                           type: string
+                        sales_order_ship_by_date:
+                          type: string
                         customer_name:
                           type: string
                         customer_id:
@@ -1907809,6 +1909150,7 @@ paths:
                     sales_order_id: 123
                     sales_order_number: SO-0042
                     sales_order_date: '2026-06-15T00:00:00+00:00'
+                    sales_order_ship_by_date: '2026-06-18T07:00:00+00:00'
                     customer_name: Acme Retail Co.
                     customer_id: 281384
                     sales_channel_name: Shopify
@@ -1907862,6 +1909204,7 @@ paths:
                     sales_order_id: 124
                     sales_order_number: SO-0043
                     sales_order_date: '2026-06-15T00:00:00+00:00'
+                    sales_order_ship_by_date: '2026-06-18T07:00:00+00:00'
                     customer_name: Acme Retail Co.
                     customer_id: 281384
                     sales_channel_name: Shopify
@@ -1915878,6 +1917221,8 @@ paths:
                           type: string
                         sales_order_date:
                           type: string
+                        sales_order_ship_by_date:
+                          type: string
                         customer_name:
                           type: string
                         customer_id:
@@ -1916066,6 +1917411,7 @@ paths:
                     sales_order_id: 1
                     sales_order_number: SO-0001
                     sales_order_date: '2026-06-15T00:00:00+00:00'
+                    sales_order_ship_by_date: '2026-06-18T07:00:00+00:00'
                     customer_name: Acme Retail Co.
                     customer_id: 281384
                     sales_channel_name: Shopify
@@ -1954001,7 +1955347,10 @@ paths:
         by create, update, pause, resume and end), never on list rows.
 
 
-        Requires the orders:read scope and the standing_orders.show permission.'
+        Requires the orders:read scope and the standing_orders.show permission.
+
+
+        `attention_dates` lists the dates behind `needs_attention`, as YYYY-MM-DD.'
       parameters:
       - name: standingOrder
         in: path
@@ -1961070,6 +1962419,11 @@ paths:
         Authentication: Requires Bearer token. Scope: warehouses.
 
 
+        **Order links:** `orders[]` lists each order on the list with its `fulfillment_order_id`,
+        `sales_order_id` and `shipments[]` (`id`, `number`), the shipments recorded
+        since the list was completed.
+
+
         Each line includes `swapped_from_product_id` / `swapped_from_sku` when the
         order line was filled by a substitute product — the SKU the customer originally
         ordered (null otherwise).
@@ -1961120,9 +1962474,10 @@ paths:
 
 
         **Line fields:** each line also carries `fulfillment_order_id` (the fulfillment
-        order the line picks for), `order_reference` (that fulfillment order''s reference,
-        e.g. `SO-00123.1`, the one tote refusals and the pack bench name), `tote_code`
-        (the tote that order is being picked into, or null), `pick_reason` / `pick_reason_label`
+        order the line picks for), `sales_order_id` (its sales order, null on a combined
+        line), `order_reference` (that fulfillment order''s reference, e.g. `SO-00123.1`,
+        the one tote refusals and the pack bench name), `tote_code` (the tote that
+        order is being picked into, or null), `pick_reason` / `pick_reason_label`
         (why this bin was chosen: `pinned`, `preferred`, `primary_pick`, `reserve`,
         `pickable`, `shortfall`, `no_bins`, or `alternate` for a line added when another
         bin was reported empty), `alternate_of_line_id` (the line whose empty bin
@@ -2273397,62 +2274752,70 @@ paths:
         \ request returns **422** with `code` `stock_changed`. Checked only where\
         \ several legal entities keep stock in the warehouse.\n    - `serials[]` (optional,\
         \ each max 100 chars)\n    - `lot` (optional): `lot_number`, `expires_at`,\
-        \ `manufactured_at`\n    - `override_reason` (optional, max 500 chars)\n-\
-        \ `void_confirmations[]` (required when preview-demotion returned `requires_void_confirmation=true`):\n\
-        \    - `fulfillment_id` (required)\n    - `attempt_void` (required bool)\n\
-        \    - `reason` (optional, max 500 chars)\n\n  A confirmation for a fulfillment\
-        \ that holds none of the stock this movement reduces is refused with 422 —\
-        \ remove it, or void that fulfillment from its own sales order.\n\n**Response\
-        \ shape (200):**\n```\n{\n  \"data\": {\n    \"adjustment_ids\": [101, 102],\n\
-        \    \"voided_fulfillment_ids\": [9001],\n    \"skipped_fulfillments\": []\n\
-        \  },\n  \"message\": \"Receipt committed — 1 line(s).\"\n}\n```\n\n`voided_fulfillment_ids`\
-        \ lists the fulfillments whose labels were voided. `skipped_fulfillments`\
-        \ lists any confirmed fulfillment that could not be voided (already voided,\
-        \ or part of a multi-shipment merge group) as `{ fulfillment_id, kind, reason\
-        \ }` — these are skipped, not fatal.\n\n**Error (422):** Returned when hard-allocated\
-        \ fulfillments are missing from `void_confirmations` or any other `\\InvalidArgumentException`\
-        \ is thrown by the manager.\n```\n{ \"error\": \"Hard-allocated fulfillment\
-        \ #9001 requires an explicit void confirmation before committing.\" }\n```\n\
-        \n`release_backorders` (boolean, inbound only, default true): when true, the\
-        \ received stock is applied to any waiting back-orders (promoting them to\
-        \ allocated); when false, the stock is received as free inventory and the\
-        \ back-orders keep waiting.\n\n`release_sales_order_ids` (array of ints, inbound\
-        \ only, optional): granular release. Omit or null to release ALL waiting back-orders;\
-        \ pass a list of sales order ids to release only those orders' back-orders.\
-        \ Requires `release_backorders` = true.\n\n**created_lots** — the lots this\
-        \ commit created, each with its `fifo_layer_id` and `batch_number`. Returned\
-        \ for inbound directions (`receive`, `adjust_up`) only; an outbound commit\
-        \ creates no lot and returns an empty array. Use it to attach a Certificate\
-        \ of Analysis to the lot after the movement is committed, via `POST /api/v2/fifo-layers/{fifoLayer}/documents`.\n\
-        \n- `rechain_affected` (optional bool, default false) — when the entry is\
-        \ dated earlier than existing consumption in an affected product/warehouse\
-        \ pool, opt in to re-anchor those later transactions to the oldest available\
-        \ stock (true FIFO) after the save commits. Runs as a background job; pools\
-        \ in a locked accounting period or with unsupported shapes are skipped and\
-        \ reported.\n\n**Serial numbers:** for a serial-tracked product, a line may\
-        \ carry `serials` (one per unit moved). An empty list is accepted. A non-empty\
-        \ list must match the line quantity (for an inbound direction in Auto generation\
-        \ mode it may be shorter), must not repeat a serial, and on an inbound direction\
-        \ must not name a serial that already exists; on an outbound direction the\
-        \ Require exact match availability rules apply. Otherwise the request returns\
-        \ **422** with a message naming the serial. On an inbound direction, serials\
-        \ sent for a product that isn't serial-tracked return **422** on that line's\
-        \ `serials` and nothing is saved: turn on `tracks_serials` for the product\
-        \ first, or leave the serials out.\n\n`adjustment_reason` (optional, adjust_up\
-        \ / adjust_down): the code (`slug`) of an inventory adjustment reason from\
-        \ List Inventory Adjustment Reasons: built in `shrinkage`, `lost`, `stolen`,\
-        \ `damaged`, `expired`, or one you created. Only reasons people can choose\
-        \ and that are not archived are accepted. Decides which account the cost posts\
-        \ to: the reason's own account, then the inventory loss accounts, then Stock\
-        \ Adjustments, then Cost of Goods Sold.\n\n**Costs and margins:** When a user\
-        \ without the **See costs and margins** permission (`costs.view`) sends `unit_cost`,\
-        \ the field is ignored and the stored value is kept.\n\n**Site staff:** need\
-        \ the `inventory.adjust` permission (403 without it) and may only send `direction`\
-        \ `adjust_up` or `adjust_down`.\n\n**Legal entity:** `legal_entity_id` (optional)\
-        \ - the legal entity whose units move. Needed when several legal entities\
-        \ keep stock in the warehouse and nothing else names the owner: without it\
-        \ the request returns **422**. Accounts with one legal entity never send it.\
-        \ An outbound movement only touches reservations on that legal entity's units."
+        \ `manufactured_at`\n    - `warehouse_location_id` (optional): the location\
+        \ in this warehouse the units move into or out of. It must be in use, and\
+        \ an outbound line may not take more than the location holds (422 on that\
+        \ line's `warehouse_location_id`).\n    - `lot_allocation[]` (optional, `ship`\
+        \ and `adjust_down`): the lots to take the units from, each with `quantity`\
+        \ (required, above 0) and `fifo_layer_id` or `lot_number`. When it is left\
+        \ out and `lot.lot_number` is sent, the units come from that lot. A lot that\
+        \ does not hold enough is refused with 422.\n    - `override_reason` (optional,\
+        \ max 500 chars)\n- `void_confirmations[]` (required when preview-demotion\
+        \ returned `requires_void_confirmation=true`):\n    - `fulfillment_id` (required)\n\
+        \    - `attempt_void` (required bool)\n    - `reason` (optional, max 500 chars)\n\
+        \n  A confirmation for a fulfillment that holds none of the stock this movement\
+        \ reduces is refused with 422 — remove it, or void that fulfillment from its\
+        \ own sales order.\n\n**Response shape (200):**\n```\n{\n  \"data\": {\n \
+        \   \"adjustment_ids\": [101, 102],\n    \"voided_fulfillment_ids\": [9001],\n\
+        \    \"skipped_fulfillments\": []\n  },\n  \"message\": \"Receipt committed\
+        \ — 1 line(s).\"\n}\n```\n\n`voided_fulfillment_ids` lists the fulfillments\
+        \ whose labels were voided. `skipped_fulfillments` lists any confirmed fulfillment\
+        \ that could not be voided (already voided, or part of a multi-shipment merge\
+        \ group) as `{ fulfillment_id, kind, reason }` — these are skipped, not fatal.\n\
+        \n**Error (422):** Returned when hard-allocated fulfillments are missing from\
+        \ `void_confirmations` or any other `\\InvalidArgumentException` is thrown\
+        \ by the manager.\n```\n{ \"error\": \"Hard-allocated fulfillment #9001 requires\
+        \ an explicit void confirmation before committing.\" }\n```\n\n`release_backorders`\
+        \ (boolean, inbound only, default true): when true, the received stock is\
+        \ applied to any waiting back-orders (promoting them to allocated); when false,\
+        \ the stock is received as free inventory and the back-orders keep waiting.\n\
+        \n`release_sales_order_ids` (array of ints, inbound only, optional): granular\
+        \ release. Omit or null to release ALL waiting back-orders; pass a list of\
+        \ sales order ids to release only those orders' back-orders. Requires `release_backorders`\
+        \ = true.\n\n**created_lots** — the lots this commit created, each with its\
+        \ `fifo_layer_id` and `batch_number`. Returned for inbound directions (`receive`,\
+        \ `adjust_up`) only; an outbound commit creates no lot and returns an empty\
+        \ array. Use it to attach a Certificate of Analysis to the lot after the movement\
+        \ is committed, via `POST /api/v2/fifo-layers/{fifoLayer}/documents`.\n\n\
+        - `rechain_affected` (optional bool, default false) — when the entry is dated\
+        \ earlier than existing consumption in an affected product/warehouse pool,\
+        \ opt in to re-anchor those later transactions to the oldest available stock\
+        \ (true FIFO) after the save commits. Runs as a background job; pools in a\
+        \ locked accounting period or with unsupported shapes are skipped and reported.\n\
+        \n**Serial numbers:** for a serial-tracked product, a line may carry `serials`\
+        \ (one per unit moved). An empty list is accepted. A non-empty list must match\
+        \ the line quantity (for an inbound direction in Auto generation mode it may\
+        \ be shorter), must not repeat a serial, and on an inbound direction must\
+        \ not name a serial that already exists; on an outbound direction the Require\
+        \ exact match availability rules apply. Otherwise the request returns **422**\
+        \ with a message naming the serial. On an inbound direction, serials sent\
+        \ for a product that isn't serial-tracked return **422** on that line's `serials`\
+        \ and nothing is saved: turn on `tracks_serials` for the product first, or\
+        \ leave the serials out.\n\n`adjustment_reason` (optional, adjust_up / adjust_down):\
+        \ the code (`slug`) of an inventory adjustment reason from List Inventory\
+        \ Adjustment Reasons: built in `shrinkage`, `lost`, `stolen`, `damaged`, `expired`,\
+        \ or one you created. Only reasons people can choose and that are not archived\
+        \ are accepted. Decides which account the cost posts to: the reason's own\
+        \ account, then the inventory loss accounts, then Stock Adjustments, then\
+        \ Cost of Goods Sold.\n\n**Costs and margins:** When a user without the **See\
+        \ costs and margins** permission (`costs.view`) sends `unit_cost`, the field\
+        \ is ignored and the stored value is kept.\n\n**Site staff:** need the `inventory.adjust`\
+        \ permission (403 without it) and may only send `direction` `adjust_up` or\
+        \ `adjust_down`.\n\n**Legal entity:** `legal_entity_id` (optional) - the legal\
+        \ entity whose units move. Needed when several legal entities keep stock in\
+        \ the warehouse and nothing else names the owner: without it the request returns\
+        \ **422**. Accounts with one legal entity never send it. An outbound movement\
+        \ only touches reservations on that legal entity's units."
       requestBody:
         content:
           application/json:
@@ -2295881,6 +2297244,11 @@ paths:
         :::
 
 
+        All amounts are in your account''s default currency. Deposits in other currencies
+        are converted at their own rate before they are added up. `currency_code`
+        names the currency.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.'
@@ -2295932,6 +2297300,14 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Each row is in the deposit''s own currency (`currency_code`), with the same
+        amounts in your account''s default currency as `amount_in_tenant_currency`,
+        `amount_paid_in_tenant_currency`, `amount_applied_in_tenant_currency` and
+        `amount_refunded_in_tenant_currency`. The totals are in your account''s default
+        currency, named by `totals.currency_code`. `totals.by_currency` gives the
+        same totals once per currency, in that currency.
 
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
@@ -2297656,6 +2299032,11 @@ paths:
         :::
 
 
+        Open orders without a payment schedule are not in any stage. `unscheduled`
+        says how many of them still have money owed (`po_count`) and how much (`outstanding_in_tenant_currency`);
+        list them with `GET /api/vendor-deposits/po-by-shipping-stage/unscheduled`.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.'
@@ -2297697,6 +2299078,13 @@ paths:
                         type: integer
                       total_outstanding_in_tenant_currency:
                         type: integer
+                      unscheduled:
+                        type: object
+                        properties:
+                          po_count:
+                            type: integer
+                          outstanding_in_tenant_currency:
+                            type: integer
                 example:
                   data:
                     stages:
@@ -2297723,6 +2299111,9 @@ paths:
                         outstanding_in_tenant_currency: 3500
                     total_po_count: 1
                     total_outstanding_in_tenant_currency: 3500
+                    unscheduled:
+                      po_count: 2
+                      outstanding_in_tenant_currency: 5150
         '403':
           description: Forbidden
           headers:
@@ -2297750,6 +2299141,162 @@ paths:
         '401': *id002
       x-required-scope: accounting:read
       operationId: get-api-vendor-deposits-po-by-shipping-stage
+  /api/vendor-deposits/po-by-shipping-stage/unscheduled:
+    get:
+      tags:
+      - Vendor Deposits
+      summary: List Purchase Orders Without a Payment Schedule
+      description: 'Open purchase orders with money still owed that have no payment
+        schedule, so Get Purchase Orders by Shipping Stage leaves them out of its
+        stages. Largest amount first, in pages.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `outstanding_in_tenant_currency` is the order''s total less its deposits and
+        bills, in your account''s default currency.
+
+
+        **Costs and margins:** Only users whose role has the **See costs and margins**
+        permission (`costs.view`) can use this endpoint. Other users get `403` with
+        `code: cost_visibility`.'
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+        example: '1'
+        description: Page number (default 1).
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+        description: 1 to 100, default 10
+        example: '10'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_page:
+                    type: integer
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        purchase_order_id:
+                          type: integer
+                        purchase_order_number:
+                          type: string
+                        supplier_id:
+                          type: integer
+                        supplier_name:
+                          type: string
+                        order_status:
+                          type: string
+                        order_status_label:
+                          type: string
+                        shipment_status:
+                          type: string
+                        shipment_status_label:
+                          type: string
+                        outstanding_in_tenant_currency:
+                          type: integer
+                  first_page_url:
+                    type: string
+                  from:
+                    type: integer
+                  last_page:
+                    type: integer
+                  last_page_url:
+                    type: string
+                  next_page_url:
+                    type: string
+                    nullable: true
+                  path:
+                    type: string
+                  per_page:
+                    type: integer
+                  prev_page_url:
+                    type: string
+                    nullable: true
+                  to:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  current_page: 1
+                  data:
+                  - purchase_order_id: 322
+                    purchase_order_number: PO-000322
+                    supplier_id: 7
+                    supplier_name: Acme Components Ltd
+                    order_status: open
+                    order_status_label: Open
+                    shipment_status: not_shipped
+                    shipment_status_label: Not Shipped
+                    outstanding_in_tenant_currency: 4100
+                  - purchase_order_id: 318
+                    purchase_order_number: PO-000318
+                    supplier_id: 9
+                    supplier_name: Northfield Supply Co.
+                    order_status: open
+                    order_status_label: Open
+                    shipment_status: not_shipped
+                    shipment_status_label: Not Shipped
+                    outstanding_in_tenant_currency: 1050
+                  first_page_url: https://demo.sku.io/api/vendor-deposits/po-by-shipping-stage/unscheduled?per_page=10&page=1
+                  from: 1
+                  last_page: 1
+                  last_page_url: https://demo.sku.io/api/vendor-deposits/po-by-shipping-stage/unscheduled?per_page=10&page=1
+                  next_page_url: null
+                  path: https://demo.sku.io/api/vendor-deposits/po-by-shipping-stage/unscheduled
+                  per_page: 10
+                  prev_page_url: null
+                  to: 2
+                  total: 2
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: cost_visibility
+                  code: cost_visibility
+                  message: This page shows what products cost. Ask an admin for the
+                    "See costs and margins" permission.
+        '429': *id001
+        '401': *id002
+      x-required-scope: accounting:read
+      operationId: get-api-vendor-deposits-po-by-shipping-stage-unscheduled
   /api/vendor-deposits/expected-milestones:
     get:
       tags:
