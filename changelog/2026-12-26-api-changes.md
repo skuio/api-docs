@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 19 additions, 11 changes.
+description: This release includes 54 additions, 11 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 19 additions, 11 changes.
+This release includes 54 additions, 11 changes.
 
 <!-- truncate -->
 
@@ -18,6 +18,41 @@ This release includes 19 additions, 11 changes.
 - `POST /api/assemblies/bulk-delete-impact` — Preview Bulk Delete Impact
 
 ### Inventory Intelligence
+- `GET /api/inventory-forecasting/demand-plans` — List Demand Plans
+- `POST /api/inventory-forecasting/demand-plans` — Create Demand Plan
+- `GET /api/inventory-forecasting/demand-plans/checkpoints/{checkpoint}` — Get Demand Plan Checkpoint
+- `POST /api/inventory-forecasting/demand-plans/checkpoints/{checkpoint}/revert` — Restore Demand Plan Checkpoint
+- `GET /api/inventory-forecasting/demand-plans/published` — Get Published Demand Plan
+- `GET /api/inventory-forecasting/demand-plans/target-runs/{run}` — Get Demand Plan Proposal
+- `POST /api/inventory-forecasting/demand-plans/target-runs/{run}/apply` — Apply Demand Plan Proposal
+- `PUT /api/inventory-forecasting/demand-plans/target-runs/{run}/cells` — Change Proposed Units
+- `GET /api/inventory-forecasting/demand-plans/target-runs/{run}/rows` — List Proposed Units
+- `DELETE /api/inventory-forecasting/demand-plans/versions/{version}` — Delete Demand Plan Version
+- `PUT /api/inventory-forecasting/demand-plans/versions/{version}` — Update Demand Plan Version
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/bulk` — Bulk Change Planned Units
+- `PUT /api/inventory-forecasting/demand-plans/versions/{version}/cells` — Save Planned Units
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/checkpoints` — List Demand Plan Checkpoints
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/checkpoints` — Create Demand Plan Checkpoint
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/export` — Export Planned Units
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/fill` — Fill Demand Plan Version
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/import` — Import Planned Units
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/plan-both` — Plan Successor and Predecessor
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/publish` — Publish Demand Plan Version
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/publish-preview` — Preview Demand Plan Publication
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/rows` — List Planned Units
+- `POST /api/inventory-forecasting/demand-plans/versions/{version}/target-runs` — Propose Planned Units from a Target
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/targets` — List Demand Plan Targets
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/totals` — Get Demand Plan Totals
+- `GET /api/inventory-forecasting/demand-plans/versions/{version}/warnings` — List Demand Plan Warnings
+- `DELETE /api/inventory-forecasting/demand-plans/{plan}` — Delete Demand Plan
+- `GET /api/inventory-forecasting/demand-plans/{plan}` — Get Demand Plan
+- `PUT /api/inventory-forecasting/demand-plans/{plan}` — Update Demand Plan
+- `POST /api/inventory-forecasting/demand-plans/{plan}/archive` — Archive Demand Plan
+- `GET /api/inventory-forecasting/demand-plans/{plan}/compare` — Compare Demand Plan Versions
+- `GET /api/inventory-forecasting/demand-plans/{plan}/publications` — List Demand Plan Publications
+- `POST /api/inventory-forecasting/demand-plans/{plan}/unarchive` — Unarchive Demand Plan
+- `POST /api/inventory-forecasting/demand-plans/{plan}/unpublish` — Unpublish Demand Plan
+- `POST /api/inventory-forecasting/demand-plans/{plan}/versions` — Create Demand Plan Version
 - `POST /api/inventory-forecasting/runs/{runId}/capacity-check` — Check Plan Supplier Capacity
 - `POST /api/inventory-forecasting/supplier-capacity-check` — Check Supplier Capacity for Orders
 
