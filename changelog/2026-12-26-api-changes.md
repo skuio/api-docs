@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 56 additions, 17 changes.
+description: This release includes 58 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 56 additions, 17 changes.
+This release includes 58 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -18,6 +18,8 @@ This release includes 56 additions, 17 changes.
 - `POST /api/assemblies/bulk-delete-impact` — Preview Bulk Delete Impact
 
 ### Inventory Intelligence
+- `GET /api/inventory-forecasting/amazon-stock` — Get Amazon Stock Setting
+- `POST /api/inventory-forecasting/amazon-stock/preview` — Preview Amazon Stock Choices
 - `GET /api/inventory-forecasting/demand-plans` — List Demand Plans
 - `POST /api/inventory-forecasting/demand-plans` — Create Demand Plan
 - `GET /api/inventory-forecasting/demand-plans/checkpoints/{checkpoint}` — Get Demand Plan Checkpoint
