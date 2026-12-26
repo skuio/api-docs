@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 18 additions, 11 changes.
+description: This release includes 19 additions, 11 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 18 additions, 11 changes.
+This release includes 19 additions, 11 changes.
 
 <!-- truncate -->
 
@@ -48,6 +48,7 @@ This release includes 18 additions, 11 changes.
 - `GET /api/vendor-deposits/po-by-shipping-stage/unscheduled` — List Purchase Orders Without a Payment Schedule
 
 ### Warehouses
+- `PUT /api/v2/lpns/{warehouseLpn}/reopen` — Reopen LPN
 - `GET /api/v2/warehouse-locations/zones` — List Zones in a Warehouse
 
 ## Changed
