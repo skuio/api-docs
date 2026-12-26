@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 16 additions, 1 change.
+description: This release includes 16 additions, 11 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 16 additions, 1 change.
+This release includes 16 additions, 11 changes.
 
 <!-- truncate -->
 
@@ -45,6 +45,30 @@ This release includes 16 additions, 1 change.
 - `GET /api/vendor-deposits/po-by-shipping-stage/unscheduled` — List Purchase Orders Without a Payment Schedule
 
 ## Changed
+
+### Amazon
+- `POST /api/amazon/unified/settlement-type-mappings/import` — Import Type Mappings
+  - new response code(s): `400`
+- `POST /api/amazon/{integrationInstance}/finances/settlement-data/type-mappings/import` — Import Settlement Types
+  - new response code(s): `400`
+
+### Ledger (Accounting v2)
+- `GET /api/ledger/accounts/{nominalCode}/lines` — List Account Lines
+  - new parameter(s): `search_columns`, `search_strict_columns`
+- `GET /api/ledger/batches` — List Batches
+  - new parameter(s): `search_columns`
+- `GET /api/ledger/batches/{batch}/members` — List Batch Members
+  - new parameter(s): `search_columns`, `search_strict_columns`, `sort`
+- `GET /api/ledger/history/counts` — List History Counts
+  - new parameter(s): `search_columns`, `search_strict_columns`, `sort`
+- `GET /api/ledger/history/purchases` — List History Purchases
+  - new parameter(s): `search_columns`, `search_strict_columns`, `sort`
+- `GET /api/ledger/landed-cost-account-repairs` — List Landed Cost Account Repairs
+  - new parameter(s): `search_columns`
+- `GET /api/ledger/payments` — List Payments
+  - new parameter(s): `search_columns`
+- `GET /api/ledger/tie-out/periods/{period}/exceptions` — List Tie-Out Exceptions
+  - new parameter(s): `search_columns`
 
 ### Purchase Orders
 - `POST /api/purchase-orders/approve` — Bulk Approve Purchase Orders
