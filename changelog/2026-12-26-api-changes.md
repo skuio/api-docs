@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 16 additions, 11 changes.
+description: This release includes 18 additions, 11 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 16 additions, 11 changes.
+This release includes 18 additions, 11 changes.
 
 <!-- truncate -->
 
@@ -23,6 +23,9 @@ This release includes 16 additions, 11 changes.
 
 ### Lot Compliance
 - `POST /api/v2/coa-extractions/{coaExtraction}/file` — Upload COA Document Again
+
+### Product Lifecycle
+- `POST /api/v2/clearance-plans/{clearancePlan}/suggestions/restore` — Restore Clearance Suggestions
 
 ### Purchase Orders
 - `GET /api/consignment/to-settle` — List Consignment Purchase Orders to Settle
@@ -43,6 +46,9 @@ This release includes 16 additions, 11 changes.
 
 ### Vendor Deposits
 - `GET /api/vendor-deposits/po-by-shipping-stage/unscheduled` — List Purchase Orders Without a Payment Schedule
+
+### Warehouses
+- `GET /api/v2/warehouse-locations/zones` — List Zones in a Warehouse
 
 ## Changed
 
