@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 58 additions, 17 changes.
+description: This release includes 62 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 58 additions, 17 changes.
+This release includes 62 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -90,6 +90,10 @@ This release includes 58 additions, 17 changes.
 
 ### Warehouses
 - `PUT /api/v2/lpns/{warehouseLpn}/reopen` — Reopen LPN
+- `POST /api/v2/warehouse-locations/bulk-delete` — Bulk Delete Warehouse Locations
+- `POST /api/v2/warehouse-locations/bulk-deprecate` — Bulk Deprecate Warehouse Locations
+- `POST /api/v2/warehouse-locations/bulk-restore` — Bulk Restore Warehouse Locations
+- `POST /api/v2/warehouse-locations/bulk-update` — Bulk Update Warehouse Locations
 - `GET /api/v2/warehouse-locations/zones` — List Zones in a Warehouse
 
 ## Changed
