@@ -97,9 +97,10 @@ jobs:
     name: ${{ needs.place.outputs.gcp == 'true' && 'Build (GCP spot)' || 'Build' }}
     needs: place
     runs-on: ${{ needs.place.outputs.runner || 'ubuntu-latest' }}
-    # Spot: below the VM's own 90-minute limit (MAX_RUN), so a hanging build
-    # ends as a failed build and not as a lost VM.
-    timeout-minutes: ${{ needs.place.outputs.gcp == 'true' && 80 || 350 }}
+    # Spot (usually 11-17 min): below the 60 minutes after which the reaper
+    # (skuio/sku scripts/ci/gcp-runner-reap.sh) deletes a VM, so a hanging
+    # build ends as a failed build and not as a lost VM.
+    timeout-minutes: ${{ needs.place.outputs.gcp == 'true' && 55 || 350 }}
     # Only on a spot VM, whose loss place-2 covers (build-failed reports a
     # build that really failed).
     continue-on-error: ${{ needs.place.outputs.gcp == 'true' }}
@@ -282,7 +283,7 @@ jobs:
     needs: place-2
     if: ${{ !cancelled() && needs.place-2.outputs.gcp == 'true' }}
     runs-on: ${{ needs.place-2.outputs.runner }}
-    timeout-minutes: 80
+    timeout-minutes: 55
     continue-on-error: true
     environment:
       name: github-pages
@@ -318,6 +319,7 @@ jobs:
     timeout-minutes: 350
     outputs:
       passed: ${{ steps.site.outcome == 'success' }}
+      published: ${{ steps.lost.outputs.published }}
     env:
       NODE_OPTIONS: --max-old-space-size=20480
       SSG_WORKERS: 'off'
@@ -398,3 +400,23 @@ jobs:
       # run mid-PUT and it went red (a green Pages deploy reported as failed).
       # Decoupling it means only the deploy that actually wins syncs Postman,
       # and a superseded build never touches the collection.
+
+  # search-index.yml and postman-sync.yml follow a run that ended in
+  # "success". A run that lost a VM can end as "cancelled" although the site
+  # went live (test run 51873435891, 2026-12-26), so start them from here.
+  follow-ups:
+    name: Start the search index and Postman sync
+    needs: [build, place-2, build-2, build-retry, deploy]
+    if: >-
+      ${{ !cancelled()
+      && (needs.build.result == 'cancelled' || needs.build-2.result == 'cancelled')
+      && (needs.build.outputs.deployed == 'true' || needs.build-2.outputs.deployed == 'true'
+      || needs.place-2.outputs.published == 'true' || needs.build-retry.outputs.published == 'true'
+      || needs.deploy.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run search-index.yml -R "$GITHUB_REPOSITORY" --ref main
+          gh workflow run postman-sync.yml -R "$GITHUB_REPOSITORY" --ref main
