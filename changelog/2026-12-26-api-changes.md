@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-26
-description: This release includes 54 additions, 17 changes.
+description: This release includes 56 additions, 17 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-26
 ---
 
-This release includes 54 additions, 17 changes.
+This release includes 56 additions, 17 changes.
 
 <!-- truncate -->
 
@@ -59,12 +59,16 @@ This release includes 54 additions, 17 changes.
 ### Lot Compliance
 - `POST /api/v2/coa-extractions/{coaExtraction}/file` — Upload COA Document Again
 
+### Pick Lists
+- `PUT /api/v2/pick-list-lines/{pickListLine}/reopen` — Reopen Pick List Line
+
 ### Product Lifecycle
 - `POST /api/v2/clearance-plans/{clearancePlan}/suggestions/restore` — Restore Clearance Suggestions
 
 ### Purchase Orders
 - `GET /api/consignment/to-settle` — List Consignment Purchase Orders to Settle
 - `GET /api/purchase-orders/{purchaseOrder}/capacity-check` — Check Purchase Order Supplier Capacity
+- `PATCH /api/purchase-orders/{purchase_order}` — Add Products to Purchase Order
 
 ### Sales Invoices
 - `PUT /api/sales-invoices/{salesInvoice}/notes/{noteId}` — Update Sales Invoice Note
