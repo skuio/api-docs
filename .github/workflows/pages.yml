@@ -26,11 +26,12 @@ jobs:
   # free GitHub runner (16 GB) does not have, so it goes to a one-job GCP spot
   # VM, the same mechanism skuio/sku uses for its CI. Never fails: any problem
   # (switch off, no token, no spot capacity) falls back to ubuntu-latest.
+  # If the VM is lost, `place-2` starts a second one before that.
   # Off switch, no commit needed:  gh variable set GCP_RUNNERS --body off
   place:
     name: Place the build
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     permissions:
       contents: read
       # Workload Identity Federation into skuio-ci-runners (no key exists).
@@ -56,18 +57,20 @@ jobs:
         id: launch
         if: vars.GCP_RUNNERS == 'on'
         continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           SKU_READ_TOKEN: ${{ secrets.SKU_READ_TOKEN }}
           KIND: docs
-          # 16 vCPU / 64 GB. Measured 2026-12-08: the build peaks at ~32 GB.
-          MACHINE_TYPE: ${{ vars.GCP_BUILD_MACHINE || 'n4d-standard-16' }}
+          # Tried in order, each in every zone. Measured 2026-12-08: the build
+          # peaks at ~32 GB on 16 cores. n2d is a separate spot pool.
+          MACHINE_TYPES: ${{ vars.GCP_BUILD_MACHINE || 'n4d-standard-16' }} n2d-standard-32
           ZONES: ${{ vars.GCP_ZONES || 'us-east1-b us-east1-c us-central1-a us-central1-b us-central1-c' }}
           FALLBACK_RUNNER: ubuntu-latest
           MAX_RUN: 90m
           WAIT_SECONDS: 240
-        run: |
+          LOST_ZONE: ''
+        run: &launch |
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::no GH_PAT secret: building on ubuntu-latest."
             echo "runner=ubuntu-latest" >> "$GITHUB_OUTPUT"; exit 0
@@ -79,14 +82,26 @@ jobs:
           # fallback to ubuntu-latest.
           GH_TOKEN="$SKU_READ_TOKEN" gh api repos/skuio/sku/contents/scripts/ci/gcp-runner.sh \
             -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/gcp-runner.sh"
-          bash "$RUNNER_TEMP/gcp-runner.sh" launch
+          # The zone that just lost a VM goes last.
+          zones=""
+          for z in $ZONES; do [ "$z" = "$LOST_ZONE" ] || zones="$zones $z"; done
+          export ZONES="$zones $LOST_ZONE"
+          for type in $MACHINE_TYPES; do
+            : > "$RUNNER_TEMP/launch"
+            MACHINE_TYPE="$type" GITHUB_OUTPUT="$RUNNER_TEMP/launch" bash "$RUNNER_TEMP/gcp-runner.sh" launch
+            if grep -qx 'gcp=true' "$RUNNER_TEMP/launch"; then break; fi
+          done
+          cat "$RUNNER_TEMP/launch" >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ needs.place.outputs.gcp == 'true' && 'Build (GCP spot)' || 'Build' }}
     needs: place
     runs-on: ${{ needs.place.outputs.runner || 'ubuntu-latest' }}
-    timeout-minutes: 350
-    # Only on a spot VM, whose loss build-retry covers.
+    # Spot: below the VM's own 90-minute limit (MAX_RUN), so a hanging build
+    # ends as a failed build and not as a lost VM.
+    timeout-minutes: ${{ needs.place.outputs.gcp == 'true' && 80 || 350 }}
+    # Only on a spot VM, whose loss place-2 covers (build-failed reports a
+    # build that really failed).
     continue-on-error: ${{ needs.place.outputs.gcp == 'true' }}
     # A spot build publishes the site itself, then saves the webpack cache:
     # the separate deploy job cost ~50 s (job start, artifact listing) and the
@@ -99,6 +114,7 @@ jobs:
       finished: ${{ steps.end.outputs.finished }}
       deployed: ${{ steps.published.outputs.deployed }}
     env:
+      SPOT: ${{ needs.place.outputs.gcp }}
       # Heap ceiling of the MAIN process (the two webpack compiles). History:
       #   2026-07-07 — OOM at Node's default ~4 GB (4,700 operations) → 6 GB
       #   2026-07-30 — OOM at 6 GB past 5,071 operations → 10 GB
@@ -130,11 +146,11 @@ jobs:
       # llms-txt HTML->Markdown on every core (patches/@signalwire+…). Off on
       # the 16 GB fallback runner, like SSG_WORKERS.
       LLMS_TXT_WORKERS: ${{ needs.place.outputs.gcp == 'true' && 'auto' || '' }}
-    steps:
+    steps: &build_steps
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-site
         with:
-          low-memory: ${{ needs.place.outputs.gcp != 'true' }}
+          low-memory: ${{ env.SPOT != 'true' }}
       # Reached whenever the runner survives the job. An empty `finished`
       # therefore means the runner was lost (spot preemption). Recorded before
       # the publish, so a failed publish never reads as a failed build.
@@ -148,7 +164,7 @@ jobs:
       # artifact-listing wait as the deploy job, one try: on failure the
       # deploy job takes over with its three.
       - name: Wait for the github-pages artifact to be listed
-        if: needs.place.outputs.gcp == 'true' && steps.end.outputs.passed == 'true'
+        if: env.SPOT == 'true' && steps.end.outputs.passed == 'true'
         continue-on-error: true
         uses: actions/github-script@v7
         with:
@@ -167,8 +183,10 @@ jobs:
               await new Promise((resolve) => setTimeout(resolve, 5000));
             }
             core.warning('Not listed after 100 s; trying the deploy anyway');
-      - id: publish
-        if: needs.place.outputs.gcp == 'true' && steps.end.outputs.passed == 'true'
+      # place-2 and build-retry look this step up by its name.
+      - name: Publish the site
+        id: publish
+        if: env.SPOT == 'true' && steps.end.outputs.passed == 'true'
         continue-on-error: true
         uses: actions/deploy-pages@v4
       - id: published
@@ -183,30 +201,143 @@ jobs:
           path: node_modules/.cache
           key: webpack-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # Only after a spot build that did not pass. Runner lost (preempted): build
-  # again on ubuntu-latest. Runner survived: the build itself failed, and a
-  # real failure is not retried.
+  # Only when the first spot VM was lost (preempted), which shows as an empty
+  # `finished`: start a second one, in another zone if there is one with
+  # capacity. A build that failed on a VM that survived is not retried.
+  # Every VM removes itself: when its job ends or is cancelled, after 5 minutes
+  # without a job, and at MAX_RUN (skuio/sku scripts/ci/gcp-runner-boot.sh).
+  place-2:
+    name: Place the second build
+    needs: [place, build]
+    if: ${{ !cancelled() && needs.place.outputs.gcp == 'true' && needs.build.outputs.passed != 'true' && needs.build.outputs.finished != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      id-token: write
+      # Both only to read whether the lost VM had already published.
+      actions: read
+      pages: read
+    outputs:
+      published: ${{ steps.lost.outputs.published }}
+      runner: ${{ steps.launch.outputs.runner }}
+      gcp: ${{ steps.launch.outputs.gcp == 'true' }}
+      vm: ${{ steps.launch.outputs.vm }}
+      zone: ${{ steps.launch.outputs.zone }}
+    steps:
+      # A VM can be lost after its build went live (while it saves the cache).
+      # Then there is nothing left to do, and a second build must not deploy.
+      - name: Did the lost VM already publish?
+        id: lost
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOST_JOB: Build (GCP spot)
+          LOST_VM: ${{ needs.place.outputs.vm }}
+        run: &published |
+          published=false
+          step=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == env.LOST_JOB) | .steps[] | select(.name == "Publish the site") | .conclusion // .status') || step=""
+          case "$step" in
+            ''|skipped|queued|pending) ;;
+            *)
+              # It had started: ask Pages how that ended.
+              for i in $(seq 1 20); do
+                status=$(gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq .status) || status=""
+                case "$status" in
+                  succeed) published=true; break ;;
+                  ''|*cancelled|*failed|*error|*lost) break ;;
+                esac
+                sleep 15
+              done ;;
+          esac
+          echo "::warning::the spot runner $LOST_VM was lost (publish step: ${step:-none}, already published: $published)."
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+      - name: Authenticate to Google Cloud
+        if: steps.lost.outputs.published != 'true'
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_RUNNER_SA }}
+      - name: Start a second GCP spot runner
+        id: launch
+        if: steps.lost.outputs.published != 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          SKU_READ_TOKEN: ${{ secrets.SKU_READ_TOKEN }}
+          KIND: docs
+          MACHINE_TYPES: ${{ vars.GCP_BUILD_MACHINE || 'n4d-standard-16' }} n2d-standard-32
+          ZONES: ${{ vars.GCP_ZONES || 'us-east1-b us-east1-c us-central1-a us-central1-b us-central1-c' }}
+          FALLBACK_RUNNER: ubuntu-latest
+          MAX_RUN: 90m
+          WAIT_SECONDS: 240
+          LOST_ZONE: ${{ needs.place.outputs.zone }}
+        run: *launch
+
+  # The same build on the second VM.
+  build-2:
+    name: Build (second GCP spot)
+    needs: place-2
+    if: ${{ !cancelled() && needs.place-2.outputs.gcp == 'true' }}
+    runs-on: ${{ needs.place-2.outputs.runner }}
+    timeout-minutes: 80
+    continue-on-error: true
+    environment:
+      name: github-pages
+    outputs:
+      passed: ${{ steps.end.outputs.passed }}
+      finished: ${{ steps.end.outputs.finished }}
+      deployed: ${{ steps.published.outputs.deployed }}
+    env:
+      SPOT: 'true'
+      NODE_OPTIONS: --max-old-space-size=24576
+      SSG_WORKERS: 'on'
+      LLMS_TXT_WORKERS: auto
+    steps: *build_steps
+
+  # The spot builds may fail without failing the run (continue-on-error), so a
+  # build that really failed is reported here.
+  build-failed:
+    name: The build failed
+    needs: [build, build-2]
+    if: ${{ !cancelled() && ((needs.build.outputs.finished == 'true' && needs.build.outputs.passed != 'true') || (needs.build-2.outputs.finished == 'true' && needs.build-2.outputs.passed != 'true')) }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::the build failed on a GCP spot runner that was still there; a real failure is not retried."
+          exit 1
+
+  # Last resort, almost 4 hours: the second VM was lost too, or there was none.
   build-retry:
     name: Build
-    needs: [place, build]
-    if: ${{ !cancelled() && needs.place.outputs.gcp == 'true' && needs.build.outputs.passed != 'true' }}
+    needs: [place-2, build-2]
+    if: ${{ !cancelled() && needs.place-2.result != 'skipped' && needs.place-2.outputs.published != 'true' && needs.build-2.outputs.passed != 'true' && needs.build-2.outputs.finished != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    outputs:
+      passed: ${{ steps.site.outcome == 'success' }}
     env:
       NODE_OPTIONS: --max-old-space-size=20480
       SSG_WORKERS: 'off'
     steps:
-      - name: The build failed on the spot runner
-        if: needs.build.outputs.finished == 'true'
-        run: |
-          echo "::error::the build failed on the GCP spot runner (job 'Build (GCP spot)'); a real failure is not retried."
-          exit 1
-      - run: echo "::warning::the spot runner ${{ needs.place.outputs.vm }} was lost; rebuilding on ubuntu-latest."
+      - name: Did the lost VM already publish?
+        id: lost
+        if: needs.place-2.outputs.gcp == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOST_JOB: Build (second GCP spot)
+          LOST_VM: ${{ needs.place-2.outputs.vm }}
+        run: *published
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/build-site
+      - id: site
+        if: steps.lost.outputs.published != 'true'
+        uses: ./.github/actions/build-site
         with:
           low-memory: 'true'
       - uses: actions/cache/save@v4
+        if: steps.site.outcome == 'success'
         continue-on-error: true
         with:
           path: node_modules/.cache
@@ -215,8 +346,8 @@ jobs:
   # Publishes a fallback build, or a spot build whose own publish failed.
   deploy:
     name: Deploy
-    needs: [build, build-retry]
-    if: ${{ !cancelled() && ((needs.build.outputs.passed == 'true' && needs.build.outputs.deployed != 'true') || needs.build-retry.result == 'success') }}
+    needs: [build, build-2, build-retry]
+    if: ${{ !cancelled() && ((needs.build.outputs.passed == 'true' && needs.build.outputs.deployed != 'true') || (needs.build-2.outputs.passed == 'true' && needs.build-2.outputs.deployed != 'true') || needs.build-retry.outputs.passed == 'true') }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
