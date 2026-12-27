@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-27
-description: This release includes 17 additions, 6 changes.
+description: This release includes 39 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-27
 ---
 
-This release includes 17 additions, 6 changes.
+This release includes 39 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -43,6 +43,30 @@ This release includes 17 additions, 6 changes.
 
 ### Stock Takes
 - `POST /api/stock-takes/{stockTake}/scans` — Add Scanned Units to Stock Take
+
+### Suppliers
+- `GET /api/purchase-orders/{purchaseOrder}/rebates` — Get Supplier Rebates of a Purchase Order
+- `PUT /api/supplier-rebate-periods/{period}` — Update Rebate Period
+- `POST /api/supplier-rebate-periods/{period}/close` — Close Rebate Period
+- `GET /api/supplier-rebate-periods/{period}/credit-suggestions` — List Credits to Link to a Rebate Period
+- `POST /api/supplier-rebate-periods/{period}/credits` — Link Credit to Rebate Period
+- `DELETE /api/supplier-rebate-periods/{period}/credits/{credit}` — Unlink Credit from Rebate Period
+- `GET /api/supplier-rebate-periods/{period}/documents` — List Documents of a Rebate Period
+- `POST /api/supplier-rebate-periods/{period}/not-paid` — Mark Rebate Period Not Paid
+- `POST /api/supplier-rebate-periods/{period}/record-credit` — Record Rebate Credit
+- `POST /api/supplier-rebate-periods/{period}/reopen` — Reopen Rebate Period
+- `GET /api/supplier-rebates` — List All Supplier Rebates
+- `GET /api/supplier-rebates/export` — Export Supplier Rebates
+- `GET /api/supplier-rebates/summary` — Get Supplier Rebates Summary
+- `GET /api/suppliers/{supplier}/rebates` — List Rebates of a Supplier
+- `POST /api/suppliers/{supplier}/rebates` — Create Supplier Rebate
+- `GET /api/suppliers/{supplier}/rebates/defaults` — Get Supplier Rebate Defaults
+- `POST /api/suppliers/{supplier}/rebates/order-preview` — Preview Order Against Supplier Rebates
+- `POST /api/suppliers/{supplier}/rebates/preview` — Preview Supplier Rebate
+- `DELETE /api/suppliers/{supplier}/rebates/{rebate}` — Delete Supplier Rebate
+- `GET /api/suppliers/{supplier}/rebates/{rebate}` — Get Supplier Rebate
+- `PUT /api/suppliers/{supplier}/rebates/{rebate}` — Update Supplier Rebate
+- `POST /api/suppliers/{supplier}/rebates/{rebate}/end` — End Supplier Rebate
 
 ### Vendor Credits
 - `PATCH /api/vendor-credits/{vendor_credit}/lines/{vendor_credit_line}` — Update Vendor Credit Line
