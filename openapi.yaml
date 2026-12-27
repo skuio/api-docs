@@ -1421538,7 +1421538,14 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `unit_cost`.'
+        a list): `unit_cost`.
+
+
+        Each product comes back once: `input_sku` is the first text that found it
+        and `input_skus` lists every one, so a product sent by SKU and by barcode
+        is recognised as the same. `shared_barcodes` lists each text sent that is
+        the barcode of more than one product, with those products (`id`, `sku`); `found`
+        then has one of them, so ask for the SKU instead of guessing.'
       requestBody:
         content:
           application/json:
@@ -1421599,12 +1421606,32 @@ paths:
                           type: integer
                         min_remaining_shelf_life_days:
                           type: integer
+                        input_skus:
+                          type: array
+                          items:
+                            type: string
                   not_found:
                     type: array
                     items:
                       type: string
                   skipped:
                     type: array
+                  shared_barcodes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        input_sku:
+                          type: string
+                        products:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              sku:
+                                type: string
                 example:
                   found:
                   - id: 55
@@ -1421620,9 +1421647,19 @@ paths:
                     shelf_life_days: 180
                     near_expiry_threshold_days: 60
                     min_remaining_shelf_life_days: 105
+                    input_skus:
+                    - PROD-001
+                    - '111111111'
                   not_found:
                   - PROD-999
                   skipped: []
+                  shared_barcodes:
+                  - input_sku: '222222222'
+                    products:
+                    - id: 61
+                      sku: PROD-006
+                    - id: 62
+                      sku: PROD-006-B
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1976369,7 +1976406,10 @@ paths:
         \ payments so EU/UK and risk-flagged charges succeed.\n\n**Costs and margins:**\
         \ For users whose role lacks the **See costs and margins** permission (`costs.view`),\
         \ these fields come back empty (`null`, or `[]` for a list): `amount_tendered`,\
-        \ `subtotal`."
+        \ `subtotal`.\n\n- `expected_total` (numeric, nullable): the total your register\
+        \ shows. When the sale comes to another total it is refused before anything\
+        \ is charged: 422 with `error: pos_total_changed`, the right `total` and the\
+        \ `unit_prices` per line. Send it again with the right total to book the sale."
       requestBody:
         content:
           application/json:
@@ -2065511,6 +2065551,115 @@ paths:
         '404': *id003
       x-required-scope: orders:read
       operationId: get-api-pos-register-sessions-registersession-customers-customer-tax-exemption
+  /api/pos/register-sessions/{registerSession}/customers/{customer}/prices:
+    get:
+      tags:
+      - POS / Register
+      summary: Get Customer Prices at Register
+      description: 'What this customer pays per unit at this register for the quantities
+        on a ticket, quantity prices included. Checkout charges the same prices.
+
+
+        :::info[Required scope: `orders:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.
+
+        Permission: `pos.operate`.
+
+
+        `data` is keyed by product id. A product the customer''s price list has no
+        price for is left out. Prices are in the account''s currency; a price list
+        in another currency without an exchange rate answers 422 (`lines`).'
+      parameters:
+      - name: quantities[1201]
+        in: query
+        schema:
+          type: integer
+        description: Units of product 1201 on the whole ticket, all its lines together.
+          One entry per product, 500 at most.
+        example: '5'
+      - name: quantities[1202]
+        in: query
+        schema:
+          type: integer
+        description: Units of product 1202
+        example: '1'
+      - name: registerSession
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The register session the sale is being rung up on
+        example: '42'
+      - name: customer
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The customer on the ticket
+        example: '88'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      '1201':
+                        type: number
+                      '1202':
+                        type: number
+                example:
+                  data:
+                    '1201': 4.3333
+                    '1202': 7.5
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      quantities:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The quantities field is required.
+                  errors:
+                    quantities:
+                    - The quantities field is required.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:read
+      operationId: get-api-pos-register-sessions-registersession-customers-customer-prices
   /api/v2/quality/hub/settings:
     get:
       tags:
@@ -2209168,8 +2209317,10 @@ paths:
       tags:
       - Orders
       summary: Refresh Single Square Order
-      description: 'Refetch a single Square order from the Square API and re-promote
-        it if a linked SKU sales order exists.
+      description: 'Refetch a single Square order from the Square API and update its
+        linked SKU sales order, if it has one. Items, a tip and service charges the
+        sales order does not have yet are added once; what is already on it stays
+        as it is.
 
 
         :::info[Required scope: `integrations:write`]
@@ -2209178,6 +2209329,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Answers 409 while another refresh of the same order is running, and 422 with
+        the reason when the sales order could not be updated.
 
 
         Route name: square.orders.refresh
@@ -2209222,10 +2209377,43 @@ paths:
                   error: insufficient_permission
                   required_permissions:
                   - integrations.sync
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: This order is already being refreshed. Try again in a moment.
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: 'The SKU order could not be updated from Square. Square
+                    location not mapped: "Main store" (L_MAIN) — assign a warehouse
+                    under Settings → Warehouse Mappings, then retry.'
         '429': *id001
         '401': *id002
         '404': *id003
-        '422': *id004
       x-required-scope: integrations:write
       operationId: post-api-square-orders-squareorder-refresh
   /api/square/orders/create-sku-orders:
@@ -2209306,8 +2209494,12 @@ paths:
       tags:
       - Orders
       summary: Update SKU Orders (bulk)
-      description: 'Bulk-refresh linked SKU sales orders — unlinks the existing SO
-        and re-promotes each Square order so the SO is regenerated with latest data.
+      description: 'Update the linked SKU sales orders in place from the stored Square
+        orders: Square''s status, new items and charges, and products mapped since.
+        Sales orders are never deleted; one canceled or closed in SKU.io stays that
+        way. A Square order that never got a sales order gets one. `message` names
+        the orders that could not be updated and why; `failed_orders` counts them.
+        422 when none could be updated.
 
 
         :::info[Required scope: `integrations:write`]

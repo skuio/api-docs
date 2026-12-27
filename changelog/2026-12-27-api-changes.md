@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-27
-description: This release includes 16 additions, 5 changes.
+description: This release includes 17 additions, 6 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-27
 ---
 
-This release includes 16 additions, 5 changes.
+This release includes 17 additions, 6 changes.
 
 <!-- truncate -->
 
@@ -25,6 +25,9 @@ This release includes 16 additions, 5 changes.
 
 ### Network Valuation
 - `GET /api/network-valuation/warehouses/{warehouse}/events/period` — Get Network Valuation Events Period
+
+### POS / Register
+- `GET /api/pos/register-sessions/{registerSession}/customers/{customer}/prices` — Get Customer Prices at Register
 
 ### Product Lifecycle
 - `GET /api/v2/product-series` — List Product Series
@@ -53,6 +56,10 @@ This release includes 16 additions, 5 changes.
 ### Inventory
 - `GET /api/v2/inventory/location-quantities/export` — Export Location Quantities
   - new parameter(s): `filter[with_stock]`
+
+### Orders
+- `POST /api/square/orders/{squareOrder}/refresh` — Refresh Single Square Order
+  - new response code(s): `409`
 
 ### Product Lifecycle
 - `GET /api/v2/product-successions` — List Product Successors
