@@ -1,18 +1,24 @@
 ---
 title: API changes — 2026-12-27
-description: This release includes 8 additions, 3 changes.
+description: This release includes 12 additions, 3 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-27
 ---
 
-This release includes 8 additions, 3 changes.
+This release includes 12 additions, 3 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Enter an Order
+- `GET /api/my-work/order` — Get the Order Entry Options
+- `GET /api/my-work/order/customers/{customer}` — Get a Customer's Order Defaults
+- `GET /api/my-work/order/duplicate` — Check for a Duplicate Customer PO
+- `GET /api/my-work/order/products` — Search Products to Order
 
 ### Product Lifecycle
 - `GET /api/v2/product-series` — List Product Series
