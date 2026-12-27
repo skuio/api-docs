@@ -1261141,6 +1261141,12 @@ paths:
         Returns 404 if product not found.
 
 
+        `price` lists the product''s price lists by name. `value` is the price in
+        the list''s own `currency`. `account_currency_value` is the same price converted
+        to the account''s currency, rounded to the cent, which is what the register
+        charges; it is `null` when the list''s currency has no exchange rate.
+
+
         `numeral_product_category` is the product''s Numeral sales-tax category code,
         or null for the Numeral connection''s default.
 
@@ -1261363,8 +1261369,29 @@ paths:
                           Default:
                             type: object
                             properties:
-                              price:
-                                type: number
+                              id:
+                                type: integer
+                              name:
+                                type: string
+                              value:
+                                type: string
+                              currency:
+                                type: string
+                              account_currency_value:
+                                type: string
+                              is_default:
+                                type: boolean
+                              is_relative:
+                                type: boolean
+                              quantity_breaks:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    min_quantity:
+                                      type: integer
+                                    price:
+                                      type: number
                       average_cost:
                         type: object
                         properties:
@@ -1261549,7 +1261576,16 @@ paths:
                     fba_prep_instructions: Bubble wrap required
                     price:
                       Default:
-                        price: 29.99
+                        id: 1
+                        name: Default
+                        value: '29.9900'
+                        currency: USD
+                        account_currency_value: '29.9900'
+                        is_default: true
+                        is_relative: false
+                        quantity_breaks:
+                        - min_quantity: 1
+                          price: 29.99
                     average_cost:
                       value: 12.5
                       currency: USD
@@ -1263577,8 +1263613,29 @@ paths:
                             Default:
                               type: object
                               properties:
-                                price:
-                                  type: number
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                                value:
+                                  type: string
+                                currency:
+                                  type: string
+                                account_currency_value:
+                                  type: string
+                                is_default:
+                                  type: boolean
+                                is_relative:
+                                  type: boolean
+                                quantity_breaks:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      min_quantity:
+                                        type: integer
+                                      price:
+                                        type: number
                         weight:
                           type: string
                         weight_unit:
@@ -1263671,7 +1263728,16 @@ paths:
                       name: Acme Co
                     price:
                       Default:
-                        price: 29.99
+                        id: 1
+                        name: Default
+                        value: '29.9900'
+                        currency: USD
+                        account_currency_value: '29.9900'
+                        is_default: true
+                        is_relative: false
+                        quantity_breaks:
+                        - min_quantity: 1
+                          price: 29.99
                     weight: '0.5'
                     weight_unit: kg
                     inventory_total: 150
@@ -1794560,6 +1794626,12 @@ paths:
 
         - order_status: draft (only allowed value; omit for open)
 
+        - currency_rate: exchange rate from the order''s currency to the account''s
+        currency. Leave it out to use the account''s current rate. A rate you send
+        is kept as sent, so 1.0 on an order in a foreign currency values its goods
+        one for one. While a purchase-order approval policy is enabled, an approved
+        order opens at the account''s own rate instead.
+
         - shipment_id: required when destination_warehouse is Amazon FBA
 
 
@@ -1794774,8 +1794846,6 @@ paths:
                 tax_rate_id:
                   type: string
                   nullable: true
-                currency_rate:
-                  type: integer
                 approval_status:
                   type: string
                 tags:
@@ -1794871,7 +1794941,6 @@ paths:
                 tracking_number: null
                 is_tax_included: false
                 tax_rate_id: null
-                currency_rate: 1
                 approval_status: pending
                 tags:
                 - urgent
@@ -1850432,6 +1850501,10 @@ paths:
         will be used to resolve which IDs to delete.
 
 
+        An invoice with a payment recorded on it is not deleted: remove its payments
+        first.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.'
@@ -1851761,6 +1851834,12 @@ paths:
 
 
         Authentication: Requires Bearer token.
+
+
+        Returns `422` while a payment is recorded on the invoice ("Cannot delete purchase
+        invoice INV-1042 while a payment is recorded on it. Remove the payment(s)
+        from this invoice first, then delete it."). Delete the payment, or reverse
+        the supplier payment it belongs to, first.
 
 
         Returns `422` when the invoice is a committed-spend (provisional) bill — those
@@ -1853826,8 +1853905,7 @@ paths:
       tags:
       - Purchase Invoices
       summary: Check Deletability
-      description: 'Check whether purchase invoices can be deleted. Invoices are always
-        deletable.
+      description: 'Check whether purchase invoices can be deleted.
 
 
         :::info[Required scope: `purchase-orders:write`]
@@ -1853841,9 +1853919,9 @@ paths:
         Authentication: Requires Bearer token.
 
 
-        Each id now reports whether the bill can really be deleted: a committed-spend
-        bill managed by its purchase order, or a bill with a live vendor deposit application,
-        is `deletable: false` with the reason.
+        Each id reports whether the invoice can be deleted. An invoice with a payment
+        recorded on it, with a live vendor deposit application, or a committed-spend
+        invoice managed by its purchase order is `deletable: false` with the reason.
 
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
@@ -1857639,8 +1857717,11 @@ paths:
         awaits approval). Refunds (negative amounts) are not gated.
 
 
-        Under a bill-payment approval policy the payment''s `currency_id` must match
-        the bill''s currency; otherwise the request is refused with 422 `approval_currency_mismatch`.
+        **Currency:** the payment must be in the invoice''s currency. Leave `currency_id`
+        out, or send the invoice''s own. Any other currency returns 422 on `currency_id`
+        ("Payments on this bill must be in the bill''s currency (EUR). Enter the amount
+        it settles in that currency."); under a bill-payment approval policy the 422
+        carries `code` `approval_currency_mismatch` instead.
 
 
         **Accounting sync:** when Xero or QuickBooks is connected, `payment_type_id`
@@ -1857959,8 +1858040,11 @@ paths:
         / `approval_pending` when it does not fit.
 
 
-        Under a bill-payment approval policy the payment''s `currency_id` must match
-        the bill''s currency; otherwise the request is refused with 422 `approval_currency_mismatch`.
+        **Currency:** the payment must be in the invoice''s currency. Leave `currency_id`
+        out, or send the invoice''s own. Any other currency returns 422 on `currency_id`
+        ("Payments on this bill must be in the bill''s currency (EUR). Enter the amount
+        it settles in that currency."); under a bill-payment approval policy the 422
+        carries `code` `approval_currency_mismatch` instead.
 
 
         **Accounting sync:** when Xero or QuickBooks is connected, `payment_type_id`
