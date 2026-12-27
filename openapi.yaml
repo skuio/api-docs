@@ -538445,7 +538445,12 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        A quantity is read as it is written in the file: `1,250.50` is 1250.5. A row
+        whose quantity is not a clear number (`14,75`, `n/a`) is skipped and named
+        in the job summary instead of being guessed.'
       requestBody:
         content:
           multipart/form-data:
@@ -872654,8 +872659,8 @@ paths:
 
         Body — every rule:
 
-        - `mappings` (required, array) — must be present and non-empty. An empty array
-        is rejected, so this endpoint cannot be used to clear every mapping at once.
+        - `mappings` (required, array) — must be present. An empty array removes every
+        mapping, but only when `loaded_mappings` is sent too.
 
         - `mappings[].listing_field` (required, string) — the store-side source. Use
         a `value` from `available_storefront_fields` on Get Field Mappings.
@@ -872677,7 +872682,15 @@ paths:
         Permission: integrations.update.
 
 
-        Authentication: Bearer token (session or PAT).'
+        Authentication: Bearer token (session or PAT).
+
+
+        - `loaded_mappings` (optional, array of `listing_field` + `sku_field`): the
+        saved mappings you had loaded before your change. When you send it, a saved
+        mapping that is neither in it nor in `mappings` is not removed: nothing is
+        saved and the answer is 409, because someone else changed the mappings meanwhile.
+        Load them again, then repeat your change. An empty `mappings` without `loaded_mappings`
+        is also refused with 409 while mappings are saved.'
       requestBody:
         content:
           application/json:
@@ -1074227,8 +1074240,8 @@ paths:
       summary: Save ShipMyOrders Invoice Nominal Code Mapping Rules
       description: 'Replaces the full set of ShipMyOrders invoice nominal-code mapping
         rules in one call. Rules with an `id` are updated, rules without one are created,
-        and **every existing rule not in the payload is deleted** — send an empty
-        array to remove all rules.
+        and **every existing rule not in the payload is deleted** — an empty array
+        removes all rules, but only when `loaded_ids` is sent too.
 
 
         :::info[Required scope: `accounting:write`]
@@ -1074250,6 +1074263,13 @@ paths:
 
         - `sort_order` (integer, optional) — defaults to the rule''s position in the
         array
+
+
+        `loaded_ids` (array of integers, optional) — the ids of the saved rules you
+        had loaded before your change. When you send it, no other saved rule is deleted:
+        if someone else added or removed rules meanwhile, nothing is saved and the
+        answer is 409. Load the rules again, then repeat your change. An empty `rules`
+        without `loaded_ids` is also refused with 409 while rules are saved.
 
 
         Rules are evaluated in `sort_order` order when an invoice is processed; the
@@ -1142197,10 +1142217,25 @@ paths:
 
         - `reason` (optional, enum) — one of `duplicate`, `fraudulent`, `requested_by_customer`
 
+        - `idempotency_key` (optional, string, max 40, letters, digits, - and _) —
+        one key makes one refund: the same request sent again is answered with that
+        refund and nothing more is refunded, also when the first answer never reached
+        you. Use a new key for each refund you want.
 
-        Returns 422 when the refund is refused: the invoice has not been paid, it
-        is already fully refunded, the amount is more than what is left to refund,
-        or the Stripe integration is no longer available.
+
+        Returns 409 with a `reason` when it is not clear or not possible yet: `unknown`
+        (Stripe gave no clear answer; send the same key and amount again), `in_progress`
+        (another refund of this payment has no answer yet; nothing was refunded),
+        `earlier_refund_found` (the last refund, whose answer was lost, did go through;
+        nothing was refunded now) or `refund_key_used` (this key already refunded
+        another amount).
+
+
+        Returns 422 with `reason: not_connected` when Stripe no longer accepts the
+        connection; that says nothing about a refund sent before whose answer was
+        lost, so keep its key. Returns 422 when the refund is refused by Stripe, or:
+        the invoice has not been paid, it is already fully refunded, the amount is
+        more than what is left to refund, or the Stripe integration is no longer available.
 
 
         `amount_in_cents` is in the currency''s **smallest unit**, as Stripe expects
@@ -1142208,7 +1142243,10 @@ paths:
         currencies (¥1,000 → `1000` for JPY, also KRW, VND, CLP…), thousandths for
         three-decimal currencies (KWD, BHD, JOD, OMR, TND: 1.500 KWD → `1500`). The
         default (outstanding balance / remaining refundable amount) is computed the
-        same way.'
+        same way. The `422` answer carries `nothing_refunded: true` only when it is
+        certain that this key made no refund: then start again with a new key. Any
+        other error after an unanswered refund leaves that open, so keep the key and
+        the amount.'
       requestBody:
         content:
           application/json:
@@ -1142219,9 +1142257,12 @@ paths:
                   type: integer
                 reason:
                   type: string
+                idempotency_key:
+                  type: string
               example:
                 amount_in_cents: 5000
                 reason: requested_by_customer
+                idempotency_key: 5f0c1e0e-7a51-4a53-9c1d-2f1f3f0f9a10
       parameters:
       - name: id
         in: path
@@ -1148427,6 +1148468,11 @@ paths:
 
         - `note` (string, optional, max 255) — shown to the customer by PayPal.
 
+        - `idempotency_key` (optional, string, max 40, letters, digits, - and _) —
+        one key makes one refund: the same request sent again is answered with that
+        refund and nothing more is refunded, also when the first answer never reached
+        you. Use a new key for each refund you want.
+
 
         Returns 404 when the payment is unknown, 409 when Connect with PayPal is unavailable
         for the account, and 422 when the amount is invalid or the PayPal account
@@ -1148447,7 +1148493,18 @@ paths:
         processing at PayPal (or when refunds through PayPal are unavailable for the
         connection). Refund again once PayPal completes it. Each attempt carries its
         own PayPal request id, so an unanswered refund can be retried safely with
-        the same amount.'
+        the same amount.
+
+
+        The 409 carries a `reason`: `in_progress` (another refund is not settled),
+        `unknown` (the refund sent with this key has no answer yet; send the same
+        amount again) or `refund_key_used` (this key already refunded another amount).
+        A 422 with `reason: unknown` means PayPal did not answer; one with `reason:
+        not_connected` means the PayPal account is disconnected, which says nothing
+        about a refund sent before. The `422` answer carries `nothing_refunded: true`
+        only when it is certain that this key made no refund: then start again with
+        a new key. Any other error after an unanswered refund leaves that open, so
+        keep the key and the amount.'
       requestBody:
         content:
           application/json:
@@ -1148458,9 +1148515,12 @@ paths:
                   type: integer
                 note:
                   type: string
+                idempotency_key:
+                  type: string
               example:
                 amount: 40
                 note: Returned item
+                idempotency_key: 5f0c1e0e-7a51-4a53-9c1d-2f1f3f0f9a10
       parameters:
       - name: captureId
         in: path
@@ -1154759,10 +1154819,20 @@ paths:
 
         - `create_sales_credit` (boolean, optional, default true).
 
+        - `idempotency_key` (optional, string, max 40, letters, digits, - and _) —
+        one key makes one refund: the same request sent again is answered with that
+        refund and nothing more is refunded, also when the first answer never reached
+        you. Use a new key for each refund you want. Sent again while Authorize.net
+        has not answered: 409 `reason: unknown`; with another amount than it refunded:
+        409 `reason: refund_key_used`.
+
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `amount`, `refundable_amount`, `refunded_amount`.'
+        a list): `amount`, `refundable_amount`, `refunded_amount`. The `422` answer
+        carries `nothing_refunded: true` only when it is certain that this key made
+        no refund: then start again with a new key. Any other error after an unanswered
+        refund leaves that open, so keep the key and the amount.'
       requestBody:
         content:
           application/json:
@@ -1154775,10 +1154845,13 @@ paths:
                   type: string
                 create_sales_credit:
                   type: boolean
+                idempotency_key:
+                  type: string
               example:
                 amount: 40
                 reason: Damaged item
                 create_sales_credit: true
+                idempotency_key: 5f0c1e0e-7a51-4a53-9c1d-2f1f3f0f9a10
       parameters:
       - name: id
         in: path
@@ -1830801,6 +1830874,8 @@ paths:
                         stale:
                           type: string
                           nullable: true
+                        auto_accepted:
+                          type: boolean
                         decided_by:
                           type: string
                           nullable: true
@@ -1830864,6 +1830939,7 @@ paths:
                       quote: We can only do 80 of the blue hoses
                     warnings: []
                     stale: null
+                    auto_accepted: false
                     decided_by: null
                     decided_at: null
                   can_read: true
@@ -1831010,6 +1831086,8 @@ paths:
                       stale:
                         type: string
                         nullable: true
+                      auto_accepted:
+                        type: boolean
                       decided_by:
                         type: string
                         nullable: true
@@ -1831051,6 +1831129,7 @@ paths:
                     lines: []
                     warnings: []
                     stale: null
+                    auto_accepted: false
                     decided_by: null
                     decided_at: null
         '409':
@@ -1831295,6 +1831374,8 @@ paths:
                       stale:
                         type: string
                         nullable: true
+                      auto_accepted:
+                        type: boolean
                       decided_by:
                         type: string
                       decided_at:
@@ -1831357,6 +1831438,7 @@ paths:
                       quote: We can only do 80 of the blue hoses
                     warnings: []
                     stale: null
+                    auto_accepted: false
                     decided_by: Sam Lee
                     decided_at: '2026-12-24T19:02:00+00:00'
                   applied: 2
@@ -1831548,6 +1831630,8 @@ paths:
                       stale:
                         type: string
                         nullable: true
+                      auto_accepted:
+                        type: boolean
                       decided_by:
                         type: string
                       decided_at:
@@ -1831604,6 +1831688,7 @@ paths:
                       quote: We can only do 80 of the blue hoses
                     warnings: []
                     stale: null
+                    auto_accepted: false
                     decided_by: Sam Lee
                     decided_at: '2026-12-24T19:02:00+00:00'
         '409':
@@ -2044045,7 +2044130,12 @@ paths:
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
-        a list): `value`.'
+        a list): `value`.
+
+
+        In a pasted `text`, a line without a quantity means 1 and `1,200` means 1200.
+        A quantity that is not a whole number of pieces (`n/a`, `14,75`) is refused
+        with 422 and the line number, and nothing is added to the cart.'
       requestBody:
         content:
           application/json:
