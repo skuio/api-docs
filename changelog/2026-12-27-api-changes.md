@@ -1,18 +1,21 @@
 ---
 title: API changes — 2026-12-27
-description: This release includes 12 additions, 3 changes.
+description: This release includes 15 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-27
 ---
 
-This release includes 12 additions, 3 changes.
+This release includes 15 additions, 5 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### eBay
+- `POST /api/ebay/{integrationInstance}/orders/bulk-delete-sku-orders` — Bulk Delete SKU Orders
 
 ### Enter an Order
 - `GET /api/my-work/order` — Get the Order Entry Options
@@ -32,11 +35,21 @@ This release includes 12 additions, 3 changes.
 ### Sales Invoices
 - `GET /api/sales-orders/{salesOrder}/payment-requests/preview` — Preview Payment Request
 
+### Stock Takes
+- `POST /api/stock-takes/{stockTake}/scans` — Add Scanned Units to Stock Take
+
+### Vendor Credits
+- `PATCH /api/vendor-credits/{vendor_credit}/lines/{vendor_credit_line}` — Update Vendor Credit Line
+
 ## Changed
 
 ### Export
 - `GET /api/export/v2/profitability-drilldown` — Export Profitability Drilldown
   - new parameter(s): `display_rate_end_date`, `display_rate_start_date`, `filter[search]`, `search_columns`, `search_strict_columns`, `sort`
+
+### Inventory
+- `GET /api/v2/inventory/location-quantities/export` — Export Location Quantities
+  - new parameter(s): `filter[with_stock]`
 
 ### Product Lifecycle
 - `GET /api/v2/product-successions` — List Product Successors
@@ -45,5 +58,9 @@ This release includes 12 additions, 3 changes.
 ### Reporting
 - `GET /api/reporting/profitability/drilldown` — Get Profitability Drilldown
   - new parameter(s): `filter[search]`, `page`, `per_page`, `search_columns`, `search_strict_columns`, `sort`
+
+### Sales Orders
+- `PUT /api/sales-orders/{salesOrder}/archive` — Archive Sales Order
+  - removed response code(s): `400`
 
 _Spec version 1.0.0 → 1.0.0._
