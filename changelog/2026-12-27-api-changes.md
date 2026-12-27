@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-27
-description: This release includes 15 additions, 5 changes.
+description: This release includes 16 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-27
 ---
 
-This release includes 15 additions, 5 changes.
+This release includes 16 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -22,6 +22,9 @@ This release includes 15 additions, 5 changes.
 - `GET /api/my-work/order/customers/{customer}` — Get a Customer's Order Defaults
 - `GET /api/my-work/order/duplicate` — Check for a Duplicate Customer PO
 - `GET /api/my-work/order/products` — Search Products to Order
+
+### Network Valuation
+- `GET /api/network-valuation/warehouses/{warehouse}/events/period` — Get Network Valuation Events Period
 
 ### Product Lifecycle
 - `GET /api/v2/product-series` — List Product Series
