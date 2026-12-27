@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-27
-description: This release includes 7 additions, 3 changes.
+description: This release includes 8 additions, 3 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-27
 ---
 
-This release includes 7 additions, 3 changes.
+This release includes 8 additions, 3 changes.
 
 <!-- truncate -->
 
@@ -22,6 +22,9 @@ This release includes 7 additions, 3 changes.
 - `POST /api/v2/product-successions/split/suggest` — Suggest Product Split
 - `GET /api/v2/product-successions/split/{product}` — Get Product Split
 - `DELETE /api/v2/products/{product}/launch-rule` — Stop Waiting for Sell-out
+
+### Sales Invoices
+- `GET /api/sales-orders/{salesOrder}/payment-requests/preview` — Preview Payment Request
 
 ## Changed
 
