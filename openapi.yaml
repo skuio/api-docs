@@ -1982770,9 +1982770,8 @@ paths:
       tags:
       - POS / Register
       summary: Get Current Register Session
-      description: 'Returns the authenticated user''s currently OPEN register session,
-        or `null` if they have none. Use this on POS load to resume an in-progress
-        shift.
+      description: 'Return the authenticated cashier''s currently open register session,
+        or `null` if they have none open.
 
 
         :::info[Required scope: `orders:read`]
@@ -1982783,16 +1982782,29 @@ paths:
         :::
 
 
-        Authentication: Requires Bearer token (PAT).
+        Authentication: Requires Bearer token.
+
+        Permission: `pos.operate`.
 
 
-        Requires permission: pos.operate (when granular permissions are enabled).
+        Response `data` is the session object (see Open Register Session for the shape)
+        or `null`.
 
 
         **Costs and margins:** For users whose role lacks the **See costs and margins**
         permission (`costs.view`), these fields come back empty (`null`, or `[]` for
         a list): `opening_float`. Sorting, filtering or choosing columns by a cost
-        field gets `403` with `code: cost_visibility` for those users.'
+        field gets `403` with `code: cost_visibility` for those users.
+
+
+        `open_card_payments` lists card payments on this register that may have taken
+        money although no sale shows it. Only this endpoint returns it. Per payment:
+        `id`, `amount`, `currency_code`, `processor`, `payment_reference` (the payment''s
+        number at the processor, once known), `refunded_amount`, `held_by_sale` (a
+        later sale that may be the same one, so a person has to decide), `charged`
+        (`true` once the processor confirmed the charge), `reason` (why a charged
+        payment has no sale yet) and `created_at`. Use Check Card Payment to look
+        one up again.'
       parameters: []
       responses:
         '200':
@@ -1982808,29 +1982820,40 @@ paths:
                 type: object
               examples:
                 example-0:
-                  summary: Open session
+                  summary: 200 Open session
                   value:
                     data:
-                      id: 12
+                      id: 42
                       warehouse_id: 3
-                      warehouse_name: Downtown Flagship
-                      opened_by_user_id: 1
+                      warehouse_name: Downtown Store
+                      opened_by_user_id: 7
                       opened_by_name: Jane Cashier
-                      opened_at: '2026-06-19T14:02:11.000000Z'
-                      opening_float: '150.0000'
+                      opened_at: '2026-07-06T09:00:00.000000Z'
+                      opening_float: 200
                       status: open
                       status_label: Open
                       closed_by_user_id: null
                       closed_at: null
-                      cash_sales_total: '0.0000'
+                      cash_sales_total: null
                       expected_cash: null
                       counted_cash: null
                       cash_variance: null
                       notes: null
-                      created_at: '2026-06-19T14:02:11.000000Z'
-                      updated_at: '2026-06-19T14:02:11.000000Z'
+                      created_at: '2026-07-06T09:00:00.000000Z'
+                      updated_at: '2026-07-06T09:00:00.000000Z'
+                      open_card_payments:
+                      - id: 318
+                        amount: 25
+                        currency_code: USD
+                        processor: Square
+                        payment_reference: null
+                        refunded_amount: 0
+                        held_by_sale: null
+                        charged: false
+                        reason: null
+                        created_at: '2026-07-06T11:42:00.000000Z'
                 example-1:
-                  summary: No open session
+                  summary: 200 No open session
                   value:
                     data: null
         '429': *id001
@@ -1983224,7 +1983247,19 @@ paths:
         \ `subtotal`.\n\n- `expected_total` (numeric, nullable): the total your register\
         \ shows. When the sale comes to another total it is refused before anything\
         \ is charged: 422 with `error: pos_total_changed`, the right `total` and the\
-        \ `unit_prices` per line. Send it again with the right total to book the sale."
+        \ `unit_prices` per line. Send it again with the right total to book the sale.\n\
+        \n**A card payment that isn't confirmed:** when the card company's answer\
+        \ is lost, the checkout answers 422 on `payment_source_id` and says that it\
+        \ isn't confirmed yet whether the card was charged. Don't take another payment.\
+        \ Send the same sale again with the same `idempotency_key`: the first charge\
+        \ is looked up before anything is charged. SKU.io also keeps checking by itself\
+        \ and saves the sale once the charge is confirmed. Get Current Register Session\
+        \ lists such payments in `open_card_payments`.\n\n- `confirm_duplicate` (boolean,\
+        \ nullable): when an earlier card payment on this register isn't settled,\
+        \ or its sale was just saved without the cashier, a sale that may be the same\
+        \ one is refused with 422 on `confirm_duplicate`. Ask the cashier. Send the\
+        \ sale again with `true` only when it is another sale. Each question needs\
+        \ its own answer."
       requestBody:
         content:
           application/json:
@@ -1983411,29 +1983446,31 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Validation error
+                  value:
+                    message: The payment source id field is required when tender type
+                      is card. (and 1 more error)
+                    errors:
                       payment_source_id:
-                        type: array
-                        items:
-                          type: string
+                      - The payment source id field is required when tender type is
+                        card.
                       lines:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: The payment source id field is required when tender type
-                    is card. (and 1 more error)
-                  errors:
-                    payment_source_id:
-                    - The payment source id field is required when tender type is
-                      card.
-                    lines:
-                    - The lines field must have at least 1 items.
+                      - The lines field must have at least 1 items.
+                example-1:
+                  summary: 422 May be the same sale
+                  value:
+                    message: 'It isn''t confirmed yet whether a card was charged 25.00
+                      USD on this register a moment ago. If this is the same sale,
+                      don''t take another payment: wait a few minutes. Continue only
+                      if this is another sale.'
+                    errors:
+                      confirm_duplicate:
+                      - 'It isn''t confirmed yet whether a card was charged 25.00
+                        USD on this register a moment ago. If this is the same sale,
+                        don''t take another payment: wait a few minutes. Continue
+                        only if this is another sale.'
         '429': *id001
         '401': *id002
         '403': *id005
@@ -2072480,6 +2072517,117 @@ paths:
         '404': *id003
       x-required-scope: orders:read
       operationId: get-api-pos-register-sessions-registersession-customers-customer-prices
+  /api/pos/register-sessions/{registerSession}/card-payments/{cardPayment}/check:
+    post:
+      tags:
+      - POS / Register
+      summary: Check Card Payment
+      description: 'Ask the card company again about a card payment that no sale shows,
+        and save its sale once the charge is confirmed. Nothing is charged or refunded.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Authentication: Requires Bearer token.
+
+        Permission: `pos.operate`. Another cashier''s register also needs `pos.manage`.
+
+
+        Request body fields:
+
+        - `is_another_sale` (boolean, nullable): send `true` when `held_by_sale` names
+        a later sale and that one belonged to another customer. The sale of this payment
+        is then saved too.
+
+
+        Returns 200 with a `message` that says what became of the payment: its sale
+        is saved, it is settled because nothing was taken, or it is still open. A
+        payment that was refunded stays open for a person to decide.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                is_another_sale:
+                  type: boolean
+              example:
+                is_another_sale: false
+      parameters:
+      - name: registerSession
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The open register session
+        example: '42'
+      - name: cardPayment
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The payment's `id` from `open_card_payments`
+        example: '318'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 Sale saved
+                  value:
+                    message: The card payment went through and its sale SO-10482 is
+                      saved.
+                example-1:
+                  summary: 200 Still open
+                  value:
+                    message: This card payment is still open.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      card_payment:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: This card payment isn't open on this register any more.
+                  errors:
+                    card_payment:
+                    - This card payment isn't open on this register any more.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:write
+      operationId: post-api-pos-register-sessions-registersession-card-payments-cardpayment-check
   /api/v2/quality/hub/settings:
     get:
       tags:
