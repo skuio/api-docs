@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-28
-description: This release includes 12 additions.
+description: This release includes 12 additions, 1 change.
 authors: [product-team]
-tags: [added]
+tags: [added, changed]
 date: 2026-12-28
 ---
 
-This release includes 12 additions.
+This release includes 12 additions, 1 change.
 
 <!-- truncate -->
 
@@ -29,5 +29,11 @@ This release includes 12 additions.
 
 ### POS / Register
 - `POST /api/pos/register-sessions/{registerSession}/card-payments/{cardPayment}/check` — Check Card Payment
+
+## Changed
+
+### Ledger (Accounting v2)
+- `POST /api/ledger/payments/{payment}/sync` — Sync Payment to Provider
+  - new response code(s): `409`
 
 _Spec version 1.0.0 → 1.0.0._

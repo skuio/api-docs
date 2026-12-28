@@ -10904,7 +10904,11 @@ paths:
 
         `legal_entity_id` cannot be changed here: naming another one is refused with
         `legal_entity_locked`. Use the Change Legal Entity request of this document
-        type.'
+        type.
+
+
+        While a Mercury payment for the bill waits for approval, the request is refused
+        with `422` and the reason in `message`. Decline that payment first.'
       requestBody:
         content:
           application/json:
@@ -11098,7 +11102,16 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A bill that is booked in a locked accounting period, or that has a payment
+        booked in one, can''t be deleted. The answer gives the reason, and nothing
+        changes.
+
+
+        While a Mercury payment for the bill waits for approval, the request is refused
+        with `422` and the reason in `message`. Decline that payment first.'
       parameters:
       - name: bill
         in: path
@@ -12240,7 +12253,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A bill that is booked in a locked accounting period, or that has a payment
+        booked in one, can''t be deleted; the answer gives the reason.'
       parameters: []
       responses:
         '200':
@@ -14724,7 +14741,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A payment booked in a locked accounting period can''t be deleted. The answer
+        gives the reason, and nothing changes. Record a refund in an open period instead.'
       parameters:
       - name: id
         in: path
@@ -50999,9 +51020,9 @@ paths:
         or one with an allocation to remove in Xero first): `push_hold_reason` names
         the hold (`xero_currency_not_enabled`, `xero_overpayment_allocation_pending`,
         `xero_overpayment_needs_manual_change`, `accounting_company_paused`, `accounting_company_waiting`,
-        or null) and `last_sync_error` is what the provider last refused (null when
-        nothing). `filter[status]=synced` leaves those payments out; `filter[status]=error`
-        lists them.
+        `changed_while_being_sent`, `change_not_answered`, or null) and `last_sync_error`
+        is what the provider last refused (null when nothing). `filter[status]=synced`
+        leaves those payments out; `filter[status]=error` lists them.
 
 
         :::info[Required scope: `accounting:read`]
@@ -51271,7 +51292,9 @@ paths:
         provider (two-way payment sync) — the row action on the Payments tab. Runs
         inline: eligibility rejections and provider validation errors are persisted
         to the payment''s last_sync_error and returned as 422; transport/auth failures
-        return 502 with no state change.
+        return 502 with no state change. While the payment is already being sent (by
+        the background job, the sweep or another request) the answer is `409` and
+        nothing is sent.
 
 
         :::info[Required scope: `accounting:write`]
@@ -51349,6 +51372,26 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '409':
+          description: Conflict
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status:
+                    type: string
+                example:
+                  message: This payment is being sent to your accounting software
+                    right now. Look again in a minute.
+                  status: failure
         '422':
           description: Unprocessable Entity
           headers:
@@ -1619103,7 +1619146,8 @@ paths:
         omitted and a tax_rate is set, it is computed automatically from the extended
         amount (and backed out of the amount on tax-inclusive orders).
 
-        - tax_rate_id (integer, optional): Existing tax rate.
+        - tax_rate_id (integer, optional): Existing tax rate. Sent without tax_rate,
+        its percentage is used.
 
         - tax_rate (number, optional, min 0): Tax percentage used for the automatic
         tax_allocation computation.
@@ -1619162,7 +1619206,11 @@ paths:
         else the one rate all its lines share, else the account''s default charge
         tax rate (GET /api/settings/tax-inclusive-pricing). Lines on orders imported
         from a sales channel get no default. To leave a charge untaxed, give it a
-        0% tax rate.'
+        0% tax rate. A charge sent with a tax_rate_id and no tax_rate is taxed at
+        the percentage of that rate; a tax_rate without the tax_rate_id of a known
+        tax rate is not used. Before December 28, 2026, a charge sent with only a
+        tax_rate_id was saved without tax, so the totals of new orders sent this way
+        are higher now. Charges that were already saved did not change.'
       requestBody:
         content:
           application/json:
@@ -1619343,7 +1619391,8 @@ paths:
         - tax_allocation (number, min 0): Tax amount for the line; recomputed from
         tax_rate when not explicitly provided.
 
-        - tax_rate_id (integer): Existing tax rate.
+        - tax_rate_id (integer): Existing tax rate. Changed without tax_rate, its
+        percentage is used.
 
         - tax_rate (number, min 0): Tax percentage.
 
@@ -1631276,7 +1631325,11 @@ paths:
         tax_rate_id and without a non-zero tax_rate or tax_allocation takes a default
         rate: the order''s tax_rate_id, else the one rate all its lines share, else
         the account''s default charge tax rate. To leave a charge untaxed, give it
-        a 0% tax rate.
+        a 0% tax rate. A charge sent with a tax_rate_id and no tax_rate is taxed at
+        the percentage of that rate; a tax_rate without the tax_rate_id of a known
+        tax rate is not used. Before December 28, 2026, a charge sent with only a
+        tax_rate_id was saved without tax, so the totals of new orders sent this way
+        are higher now. Charges that were already saved did not change.
 
 
         - `legal_entity_id` (optional, integer): the legal entity it belongs to. Left
@@ -1643997,8 +1644050,17 @@ paths:
         Authentication: Requires Bearer token.
 
 
-        If sales_order_id is provided, lines are added to that order. Otherwise, returns
-        a preview of parsed lines (useful for the import UI).
+        If sales_order_id is provided, the order is updated with the lines, as an
+        order update would. A row says how many units of the product the order has
+        at that price: lines that hold it are changed (lines of one product at one
+        price count together), otherwise a line is added, so sending a file again
+        changes nothing. One file of an order is saved at a time: a second one waits
+        up to 30 seconds, then gets a 409 and changes nothing. A large file can take
+        up to 5 minutes, so allow for that in your client''s timeout; if no answer
+        arrives, the file may still be being saved, and you can send it again later.
+        An empty price is the list price in the currency of the order and 0 is free;
+        an empty quantity is 1, and 0 or less is refused. Without sales_order_id,
+        returns a preview of parsed lines (useful for the import UI).
 
 
         `file` must be the name returned by the file upload endpoint; paths outside
@@ -1651662,7 +1651724,11 @@ paths:
         amount paid above the order total is held as a customer credit, and deleting
         the payment deletes that credit too. Returns 422 (`payment` error) while that
         credit has been applied or refunded. Unapply the credit or delete its refund
-        first.'
+        first.
+
+
+        A payment booked in a locked accounting period can''t be deleted. The answer
+        gives the reason, and nothing changes. Record a refund in an open period instead.'
       parameters:
       - name: salesOrderId
         in: path
@@ -1676694,7 +1676760,11 @@ paths:
 
         **Overpayments:** the customer''s overpayment that a credit holds (`type`
         `overpayment`) can''t be deleted on its own, and the request returns 422 on
-        `payment`. Delete the credit to remove it.'
+        `payment`. Delete the credit to remove it.
+
+
+        A refund booked in a locked accounting period can''t be deleted. The answer
+        gives the reason, and nothing changes.'
       parameters:
       - name: salesCredit
         in: path
@@ -1862202,7 +1862272,15 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        If one of the invoices is booked in a locked accounting period, the request
+        is refused with the reason and no invoice is deleted.
+
+
+        While a Mercury payment for one of the invoices waits for approval, the request
+        is refused with `422` and the reason in `message`. Decline that payment first.'
       parameters: []
       responses:
         '200':
@@ -1863357,7 +1863435,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        While a Mercury payment for the invoice waits for approval, the request is
+        refused with `422` and the reason in `message`. Decline that payment first.'
       requestBody:
         content:
           application/json:
@@ -1863543,7 +1863625,16 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        An invoice booked in a locked accounting period can''t be deleted. The answer
+        gives the reason, and nothing changes. Record a supplier credit in an open
+        period instead.
+
+
+        While a Mercury payment for the invoice waits for approval, the request is
+        refused with `422` and the reason in `message`. Decline that payment first.'
       parameters:
       - name: purchase_invoice
         in: path
@@ -1869966,7 +1870057,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A payment booked in a locked accounting period can''t be deleted. The answer
+        gives the reason, and nothing changes. Record a refund in an open period instead.'
       parameters:
       - name: purchaseInvoiceId
         in: path
@@ -2304030,7 +2304125,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A credit that is booked in a locked accounting period, or that has a refund
+        booked in one, is kept too, with the reason in its warning.'
       parameters: []
       responses:
         '403':
@@ -2304359,7 +2304458,12 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A credit that is booked in a locked accounting period, or that has a refund
+        booked in one, can''t be deleted. The answer gives the reason, and nothing
+        changes.'
       parameters:
       - name: vendor_credit
         in: path
@@ -2306759,7 +2306863,11 @@ paths:
 
 
         A credit with recorded refunds cannot be voided: the request is refused with
-        `422` until the refunds are deleted.'
+        `422` until the refunds are deleted.
+
+
+        A credit that is booked in a locked accounting period can''t be voided. The
+        answer gives the reason, and nothing changes.'
       requestBody:
         content: {}
       parameters:
@@ -2311139,7 +2311247,11 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        A refund booked in a locked accounting period can''t be deleted. The answer
+        gives the reason, and nothing changes.'
       parameters:
       - name: vendor_credit
         in: path
@@ -2313626,7 +2313738,11 @@ paths:
         `code: cost_visibility`.
 
 
-        Credits with recorded refunds are skipped too.'
+        Credits with recorded refunds are skipped too.
+
+
+        Credits that are booked in a locked accounting period are skipped too, each
+        with a warning that gives the reason.'
       requestBody:
         content:
           application/json:
