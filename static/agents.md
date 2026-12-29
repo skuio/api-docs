@@ -25,9 +25,14 @@ management / ERP platform for multichannel ecommerce brands).
 
 ## Finding the right endpoint
 
-1. Fetch the OpenAPI spec once: `https://developer.sku.io/openapi.yaml`
-   (~3,200 operations). Operations are tagged by domain (Sales Orders,
-   Purchase Orders, Inventory, Products, Amazon, Shopify, …).
+1. Fetch the domain catalog, `https://developer.sku.io/openapi/index.json`,
+   then only the domain you need (Sales Orders, Purchase Orders, Inventory,
+   Products, Amazon, Shopify, …), e.g. `/openapi/sales-orders.yaml`. The
+   catalog gives each file's size in `bytes`; the big domains run to several
+   MB, so save the file to disk and search it instead of reading it whole.
+   **Never load the full spec** (`/openapi.yaml`): it is {{API_SPEC_MB}} MB with
+   {{API_OPERATIONS}} operations, and is only for tools that read it from disk,
+   such as code generators.
 2. Prefer `/api/...` paths. `/api/v2/...` is a separate read-mostly BFF layer,
    not a newer version of `/api/`.
 3. Never use operations flagged `deprecated: true`.
@@ -72,7 +77,7 @@ management / ERP platform for multichannel ecommerce brands).
 
 - Per-domain OpenAPI chunks: `https://developer.sku.io/openapi/index.json`
   (catalog) → e.g. `/openapi/sales-orders.yaml`, `/openapi/amazon.yaml` —
-  fetch one domain instead of the full 6 MB spec.
+  fetch one domain, never the full {{API_SPEC_MB}} MB spec.
 - Markdown twins: append `.md` to any docs URL
   (e.g. `/docs/guides/quickstart.md`).
 - Error catalog: `https://developer.sku.io/errors.json` — every status with

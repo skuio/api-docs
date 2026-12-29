@@ -3,8 +3,8 @@
  * SKU.io docs MCP server (stdio).
  *
  * Three tools over the static assets on developer.sku.io — no API keys, no
- * state. Deliberately NOT one-tool-per-operation (3,200 tools would drown
- * any agent); agents narrow with search_docs / get_openapi, then read.
+ * state. Deliberately NOT one-tool-per-operation (thousands of tools would
+ * drown any agent); agents narrow with search_docs / get_openapi, then read.
  *
  *   search_docs(query)          — search guides + API domains + operations
  *   fetch_doc(path)             — fetch a docs page as markdown (.md twin)

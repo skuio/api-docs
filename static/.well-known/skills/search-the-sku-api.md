@@ -8,7 +8,7 @@ docs: https://developer.sku.io
 
 # Find the right SKU.io endpoint
 
-SKU.io exposes ~3,200 operations across ~165 domains. Don't guess a path — resolve it from the machine-readable surface first.
+SKU.io exposes {{API_OPERATIONS}} operations across {{API_DOMAINS}} domains. Don't guess a path — resolve it from the machine-readable surface first.
 
 ## Prerequisites
 
@@ -18,7 +18,7 @@ SKU.io exposes ~3,200 operations across ~165 domains. Don't guess a path — res
 
 ## Steps
 
-1. **Start narrow, not with the 6 MB spec.** Fetch the per-domain catalog `https://developer.sku.io/openapi/index.json`, pick the domain (e.g. `sales-orders`, `inventory`, `amazon`), then fetch just that chunk: `https://developer.sku.io/openapi/<domain>.yaml`. Only fall back to the full `https://developer.sku.io/openapi.yaml` if you need to search across domains.
+1. **Never start with the full spec: it is {{API_SPEC_MB}} MB.** Fetch the per-domain catalog `https://developer.sku.io/openapi/index.json`, pick the domain (e.g. `sales-orders`, `inventory`, `amazon`), then fetch just that chunk: `https://developer.sku.io/openapi/<domain>.yaml`. The catalog gives each chunk's size in `bytes`; the big domains run to several MB, so save the chunk to disk and search it for your endpoint instead of reading it whole. If you don't know the domain, look through the catalog's domain names or use the MCP server's `search_docs`. The full `https://developer.sku.io/openapi.yaml` is for tools that read it from disk, such as code generators.
 2. **Prefer `/api/...` paths.** `/api/v2/...` is a separate read-mostly BFF layer, not a newer version — most resources have no `/api/v2/` write equivalent.
 3. **Skip anything flagged `deprecated: true`.** Never use it in a new integration.
 4. **Read the human page for shape.** Each operation has a reference page at `https://developer.sku.io/docs/api/<operation-slug>` and a cheap markdown twin at the same URL + `.md`. The [Common Operations](https://developer.sku.io/docs/guides/common-operations) page lists the handful of endpoints most integrations actually use, grouped by domain, with method + path + scope.

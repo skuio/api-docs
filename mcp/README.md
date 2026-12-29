@@ -9,8 +9,8 @@ the static assets on developer.sku.io — no API keys, no server-side state:
 | `fetch_doc(path)` | Fetch any docs page as clean markdown (`.md` twin) |
 | `get_openapi(domain?)` | Domain catalog, or one domain's OpenAPI chunk |
 
-Deliberately **not** one-tool-per-operation — 3,200 tools would drown any
-agent. Agents narrow with `search_docs` / `get_openapi`, then read.
+Deliberately **not** one-tool-per-operation — thousands of tools would drown
+any agent. Agents narrow with `search_docs` / `get_openapi`, then read.
 
 ## Use with Claude Code
 

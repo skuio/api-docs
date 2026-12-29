@@ -2,22 +2,15 @@ import { themes as prismThemes } from "prism-react-renderer";
 import type { Config } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
 import * as fs from "fs";
+import { specStats } from "./scripts/api-spec-stats.cjs";
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
 const currentYear = new Date().getFullYear();
 
-// Counted at build time from the merged spec so the landing page never drifts
-// from reality (it was previously hardcoded and stale). Operations are the
-// `operationId:` lines emitted by merge-openapi.py at 6-space indent.
-const apiOperationCount = (() => {
-  try {
-    const spec = fs.readFileSync("./openapi.yaml", "utf8");
-    return (spec.match(/^ {6}operationId:/gm) || []).length;
-  } catch {
-    return 0;
-  }
-})();
+// Measured at build time from the merged spec so no page drifts from reality
+// (the counts were previously hardcoded and stale).
+const apiSpecStats = specStats("./openapi.yaml");
 
 // Release Notes moved to skuio/docs in 2026-07. These client-side redirects
 // forward every old developer.sku.io/release-notes/* URL to its new home; the
@@ -44,7 +37,8 @@ const config: Config = {
   projectName: "api-docs",
 
   customFields: {
-    apiOperationCount,
+    apiOperationCount: apiSpecStats.operations,
+    apiSpecMegabytes: apiSpecStats.megabytes,
   },
 
   // Static-site generation (rendering ~10,000 pages to HTML) was 47 of the
