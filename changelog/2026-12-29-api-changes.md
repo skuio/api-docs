@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-29
-description: This release includes 2 additions, 1 change.
+description: This release includes 3 additions, 1 change.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-29
 ---
 
-This release includes 2 additions, 1 change.
+This release includes 3 additions, 1 change.
 
 <!-- truncate -->
 
@@ -16,6 +16,9 @@ This release includes 2 additions, 1 change.
 
 ### Checkout & Orders
 - `GET /api/portal/dropship/order-number-check` — Check Dropship Order Number
+
+### Ledger (Accounting v2)
+- `POST /api/ledger/payments/{payment}/xero-answer` — Answer Whether a Xero Payment Is the Same One
 
 ### POS / Register
 - `POST /api/pos/checkout/preview` — Preview Sale Total

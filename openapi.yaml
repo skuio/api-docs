@@ -14739,6 +14739,11 @@ paths:
         on its own: the request answers 422 with `errors.payment` naming the run.
 
 
+        `note` is null, or says that the payment in Xero was not deleted: a person
+        linked this payment to one that somebody entered in Xero, and SKU.io never
+        deletes that one.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.
@@ -14772,9 +14777,13 @@ paths:
               schema:
                 type: object
                 properties:
+                  note:
+                    type: string
+                    nullable: true
                   message:
                     type: string
                 example:
+                  note: null
                   message: Bill payment deleted successfully
         '403':
           description: Forbidden
@@ -51055,7 +51064,13 @@ paths:
         With several accounting companies, `accounting_company` is the one the payment
         is in. A payment that is in several of them has `accounting_company: null`
         and `accounting_company_unclear: true`. A payment in a company you may not
-        see is `synced` with `provider_payment: null`.'
+        see is `synced` with `provider_payment: null`.
+
+
+        `waiting_xero_payment` is set while SKU.io does not know whether a payment
+        read from Xero is this one: `{xero_payment_id, amount, currency_code, payment_date,
+        reference}`. Such a payment is not sent to Xero until someone answers with
+        **Answer Whether a Xero Payment Is the Same One**.'
       parameters:
       - name: filter[search]
         in: query
@@ -51192,6 +51207,9 @@ paths:
                         push_hold_reason:
                           type: string
                           nullable: true
+                        waiting_xero_payment:
+                          type: string
+                          nullable: true
                         last_sync_error:
                           type: string
                           nullable: true
@@ -51244,6 +51262,7 @@ paths:
                       sync_status: synced
                     status: synced
                     push_hold_reason: null
+                    waiting_xero_payment: null
                     last_sync_error: null
                     created_at: '2026-06-14T08:58:00+00:00'
                     ledger_posting:
@@ -51294,7 +51313,9 @@ paths:
         to the payment''s last_sync_error and returned as 422; transport/auth failures
         return 502 with no state change. While the payment is already being sent (by
         the background job, the sweep or another request) the answer is `409` and
-        nothing is sent.
+        nothing is sent. While SKU.io syncs the payments of the same document, a payment
+        that Xero never confirmed waits up to 20 seconds, then 422 is returned and
+        nothing was sent.
 
 
         :::info[Required scope: `accounting:write`]
@@ -51437,6 +51458,170 @@ paths:
         '404': *id003
       x-required-scope: accounting:write
       operationId: post-api-ledger-payments-payment-sync
+  /api/ledger/payments/{payment}/xero-answer:
+    post:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Answer Whether a Xero Payment Is the Same One
+      description: 'Say whether a payment in SKU.io and the payment in Xero that waits
+        because of it (`waiting_xero_payment` in List Payments) are one payment or
+        two. Until then neither the sync, a retry nor the nightly run sends the payment.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Requires Bearer token + `accounting.sync` permission.
+
+
+        - `answer`: `same` links the two and sends nothing. SKU.io never changes or
+        deletes that payment in Xero afterwards, so a later change or delete here
+        has to be made in Xero too. `second` records the payment from Xero on the
+        same document and sends this one to Xero.
+
+        - `xero_payment_id`: the ID from `waiting_xero_payment`.
+
+        - `amount`, `xero_amount`: both amounts as they were shown to the person who
+        answers.
+
+
+        Refused with 422, with nothing changed, when somebody answered already, when
+        either amount changed meanwhile, when this payment was sent to Xero meanwhile,
+        or when the payment is no longer in Xero or already belongs to another payment.
+        Also refused with 422 when a sync with Xero works on the payments of the same
+        document for longer than 20 seconds; try again in a minute. `second` is refused
+        with `409`, with nothing changed, while this payment is being sent already.
+
+
+        The question and the answer stay when Xero is disconnected and the same company
+        is connected again. If another Xero company is connected, `same` is refused
+        with 422 and `second` sends the payment to that company; nothing is recorded,
+        because the other payment is not in it.
+
+
+        **Costs and margins:** Only users whose role has the **See costs and margins**
+        permission (`costs.view`) can use this endpoint. Other users get `403` with
+        `code: cost_visibility`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answer:
+                  type: string
+                xero_payment_id:
+                  type: string
+                amount:
+                  type: integer
+                xero_amount:
+                  type: integer
+              example:
+                answer: same
+                xero_payment_id: 86906814-f1e5-4c2b-9d0a-2f6f1f4e7b10
+                amount: 100
+                xero_amount: 100
+      parameters:
+      - name: payment
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The SKU payment id
+        example: '42'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status:
+                    type: string
+                example:
+                  message: The two payments are linked. Nothing was sent to Xero.
+                  status: success
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                  message:
+                    type: string
+                example:
+                  error: cost_visibility
+                  code: cost_visibility
+                  message: This page shows what products cost. Ask an admin for the
+                    "See costs and margins" permission.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status:
+                    type: string
+                example:
+                  message: Nothing was changed. The amount of this payment changed
+                    meanwhile. Reload the page and look at both payments again.
+                  status: failure
+        '502':
+          description: Bad Gateway
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  status:
+                    type: string
+                example:
+                  message: Could not reach Xero, so nothing was changed. Please try
+                    again in a few minutes.
+                  status: failure
+        '429': *id001
+        '401': *id002
+        '404': *id003
+      x-required-scope: accounting:write
+      operationId: post-api-ledger-payments-payment-xero-answer
   /api/ledger/batches:
     get:
       tags:
