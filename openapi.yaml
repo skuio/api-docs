@@ -264067,8 +264067,8 @@ paths:
       description: 'Connect one Settle business with a personal access token created
         in Settle → Settings. The token must carry `vendors:read`, `bills:read` and
         `bill_payments:read`. When it reaches several businesses, name one in `business_id`.
-        Requires an active QuickBooks Online connection (400 otherwise). The token
-        is stored encrypted.
+        Requires an active QuickBooks Online connection, authorized and switched on
+        (400 otherwise). The token is stored encrypted.
 
 
         :::info[Required scope: `accounting:write`]
@@ -264219,12 +264219,16 @@ paths:
                         items:
                           type: string
                 example:
-                  message: This token is missing the bill_payments:read scope. Create
-                    a token with read access to vendors, bills and bill payments.
+                  message: This token is missing the bill_payments:read scope. A Settle
+                    token reads only the kinds of records Settle's API had when the
+                    token was created. Create a new token in Settle › Settings › API
+                    access.
                   errors:
                     access_token:
-                    - This token is missing the bill_payments:read scope. Create a
-                      token with read access to vendors, bills and bill payments.
+                    - This token is missing the bill_payments:read scope. A Settle
+                      token reads only the kinds of records Settle's API had when
+                      the token was created. Create a new token in Settle › Settings
+                      › API access.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -264238,6 +264242,8 @@ paths:
       description: 'Check a Settle personal access token without saving anything:
         returns the token''s user, scopes, the businesses it reaches, and any scope
         the integration needs that it lacks (`vendors:read`, `bills:read`, `bill_payments:read`).
+        Requires an active QuickBooks Online connection, authorized and switched on
+        (400 otherwise); Settle is not asked about the token without one.
 
 
         :::info[Required scope: `accounting:write`]
@@ -264316,6 +264322,25 @@ paths:
                       name: Brightside Snacks Inc
                       role: admin
                     missing_scopes: []
+        '400':
+          description: Bad Request
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  qbo_connected:
+                    type: boolean
+                example:
+                  message: Settle requires an active QuickBooks Online connection.
+                  qbo_connected: false
         '422':
           description: Unprocessable Entity
           headers:
@@ -575696,6 +575721,17 @@ paths:
                                 type: string
                               reason:
                                 type: string
+                        skips:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              product_id:
+                                type: integer
+                              sku:
+                                type: string
+                              reason:
+                                type: string
                         tokens:
                           type: integer
                         error:
@@ -575753,6 +575789,10 @@ paths:
                       sku: ANT-PS-BLK
                       reason: The AI returned 2390000000.00, which is not a usable
                         price.
+                    skips:
+                    - product_id: 428
+                      sku: ANT-PS-WHT
+                      reason: A 0.4% move is under the 1% minimum change.
                     tokens: 48210
                     error: null
                     started_at: '2026-12-03T02:14:00+00:00'
@@ -644701,6 +644741,8 @@ paths:
                           type: boolean
                         cost_editable:
                           type: boolean
+                        cogs_source:
+                          type: string
                         fnsku:
                           type: string
                         location:
@@ -644789,6 +644831,7 @@ paths:
                     extended_cogs: 49.95
                     cost_locked: false
                     cost_editable: true
+                    cogs_source: unit_cost
                     fnsku: X001ABC123
                     location: AMZ
                     disposition: SELLABLE
@@ -644972,6 +645015,8 @@ paths:
                           type: boolean
                         cost_editable:
                           type: boolean
+                        cogs_source:
+                          type: string
                         fnsku:
                           type: string
                         location:
@@ -645043,6 +645088,7 @@ paths:
                     extended_cogs: 49.95
                     cost_locked: false
                     cost_editable: true
+                    cogs_source: unit_cost
                     fnsku: X001ABC123
                     location: AMZ
                     disposition: SELLABLE
@@ -652917,10 +652963,15 @@ paths:
 
 
         Returns 422 when the link is refused: the ledger is not a sales-order departure,
-        it is already linked, the line is not routed to AWD, the products differ,
+        it is already linked to an order or a warehouse transfer, a person attributed
+        it to an FBA shipment, the line is not routed to AWD, the products differ,
         or the line already has units shipped from a stock-deducting warehouse that,
         together with this departure, exceed the line quantity. In that last case
         void the other shipment first, then link.
+
+
+        An FBA shipment attribution made automatically does not refuse the link: it
+        is removed, and the daily pass does not make it again.
 
 
         Returns 404 when the AWD ledger entry belongs to a different Amazon account
@@ -653251,6 +653302,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Returns 422 when the entry is already linked to a sales order or a warehouse
+        transfer, or a person attributed it to an FBA shipment. An attribution made
+        automatically is removed instead, and the daily pass does not make it again.
 
 
         Returns 404 when the AWD ledger entry belongs to a different Amazon account
@@ -685639,6 +685695,10 @@ paths:
         - a repaired stock record has since been consumed further, so restoring its
         original quantity would leave it over-consumed again;
 
+        - a later re-anchor of the same AWD warehouse is still applied: its correction
+        builds on this one, so reverse the later one first or re-anchor on the newest
+        count;
+
         - the run has already been reversed.
 
 
@@ -685789,6 +685849,10 @@ paths:
         for the same FNSKU. Re-importing the same file does not create a second hold.
 
 
+        `deduct_refusal` says why a held row can no longer be deducted, or is null
+        while it can.
+
+
         Held rows come first, then newest first. Paginated: page, per_page (default
         10).
 
@@ -685860,6 +685924,9 @@ paths:
                           type: integer
                         status:
                           type: string
+                        deduct_refusal:
+                          type: string
+                          nullable: true
                         held_at:
                           type: string
                         resolved_at:
@@ -685939,6 +686006,7 @@ paths:
                   - id: 12
                     integration_instance_id: 2
                     status: held
+                    deduct_refusal: null
                     held_at: '2026-12-01T09:14:03.000000Z'
                     resolved_at: null
                     resolved_by_user_id: null
@@ -686160,7 +686228,10 @@ paths:
         immediately and consumes stock like any other departure.
 
 
-        Refused with 422 when the departure has already been resolved.
+        Refused with 422 when the departure has already been resolved, or when a later
+        re-anchor of the same warehouse used a count Amazon took after the departure:
+        that count already left the units out, so deducting would take them out twice.
+        `deduct_refusal` in List Held AWD Departures says so beforehand.
 
 
         Authentication: requires a Bearer token with integrations update permission.
@@ -686204,6 +686275,9 @@ paths:
                         type: integer
                       status:
                         type: string
+                      deduct_refusal:
+                        type: string
+                        nullable: true
                       held_at:
                         type: string
                       resolved_at:
@@ -686269,6 +686343,7 @@ paths:
                     id: 12
                     integration_instance_id: 2
                     status: released
+                    deduct_refusal: null
                     held_at: '2026-12-01T09:14:03.000000Z'
                     resolved_at: '2026-12-01T10:02:44.000000Z'
                     resolved_by_user_id: 1
@@ -687089,6 +687164,12 @@ paths:
         and its `reason` is null.
 
 
+        `auto_link_blocked_by` is `unlinked_by_person` when the departure matches
+        a shipment cleanly but someone took it off that shipment before, by unlinking
+        it or by linking it to an order or a transfer. The pass does not link it again;
+        Attribute AWD Departure To Shipment still can.
+
+
         ⚠ `returned` is how many are in this response; `totals.unattributed` is how
         many there really are. They differ once the limit bites. `totals.resolved_by_reference`
         counts departures Amazon''s own reference already resolved — neither outstanding
@@ -687107,7 +687188,10 @@ paths:
         - `auto_link` — exactly one AWD sales order line for this product has exactly
         the departed quantity still open, was ordered between 14 days before and 1
         day after the departure, and no other departure competes for it. The daily
-        matching pass links it automatically.
+        matching pass links it automatically, unless `auto_link_blocked_by` is set:
+        `unlinked_by_person` (someone removed this departure from that order line,
+        so it is never put back automatically) or `locked_period` (the departure is
+        dated in a locked period and not booked yet).
 
         - `suggest` — one of your own warehouses, suggested from evidence: that warehouse''s
         3PL-reported stock of the product rose by exactly the departed quantity within
@@ -687217,6 +687301,9 @@ paths:
                               type: string
                             will_auto_attribute:
                               type: boolean
+                            auto_link_blocked_by:
+                              type: string
+                              nullable: true
                             matched_shipment_id:
                               type: string
                               nullable: true
@@ -687388,6 +687475,7 @@ paths:
                       quantity: 480
                       date: '2026-08-20T17:00:00+00:00'
                       will_auto_attribute: false
+                      auto_link_blocked_by: null
                       matched_shipment_id: null
                       reason: ambiguous
                       reason_label: Several equally-good candidates
@@ -687433,6 +687521,7 @@ paths:
                       quantity: 120
                       date: '2026-10-14T00:01:47+00:00'
                       will_auto_attribute: false
+                      auto_link_blocked_by: null
                       matched_shipment_id: null
                       reason: no_candidate
                       reason_label: No candidate
@@ -687457,6 +687546,7 @@ paths:
                           matching_rises: 1
                           quantity: 120
                         candidates: []
+                        auto_link_blocked_by: null
                       amazon_product_id: 9035
                       amazon_title: Stainless Citrus Juicer, Amazon listing
                       product_id: 1202
@@ -687951,6 +688041,10 @@ paths:
         is the supported way to restate it.
 
 
+        The daily pass does not link that departure to that shipment again. Attributing
+        it by hand still works.
+
+
         Authentication: requires a Bearer token.
 
 
@@ -688024,9 +688118,9 @@ paths:
 
 
         Refused (422) when the departure is not an AWD outbound order, is already
-        linked or already attributed to an FBA shipment, when the warehouse is an
-        Amazon FBA or AWD warehouse, when the product does not match, or when the
-        sales order line already shipped those units from a stock-deducting warehouse.
+        linked, was attributed to an FBA shipment by a person, when the warehouse
+        is an Amazon FBA or AWD warehouse, when the product does not match, or when
+        the sales order line already shipped those units from a stock-deducting warehouse.
         Sending both fields, or neither, is a validation error.
 
 
@@ -1167672,6 +1167766,14 @@ paths:
         :::
 
 
+        A linked sheet that holds other records than the rows sent is not overwritten:
+        the answer is a 409 with code sheet_rows_differ and data.sheet_rows, data.removed
+        and data.added (removed and added are null when the rows have no id column
+        to compare). Send replace_rows: true to replace them anyway. A sheet_link_id
+        that is not a linked sheet of this entity_type, or whose sheet cannot be read,
+        answers 410 with code sheet_unavailable.
+
+
         Row sets above the sync limit are written as a background job — the response
         returns tracked_job_log_id and no url until it completes.
 
@@ -1167704,6 +1167806,8 @@ paths:
                 sheet_link_id:
                   type: string
                   nullable: true
+                replace_rows:
+                  type: boolean
               example:
                 entity_type: products
                 rows:
@@ -1167716,6 +1167820,7 @@ paths:
                 title: SKU Products
                 filter_signature: null
                 sheet_link_id: null
+                replace_rows: false
       parameters: []
       responses:
         '201':
@@ -1168295,8 +1168400,9 @@ paths:
         scope: ''selected'' exports only the given ids; ''filtered'' exports every
         product matching filter / filter_groups / sort; ''all'' exports the whole
         catalog (filters ignored, except filter.legal_entity_id). Provide ids only
-        for the ''selected'' scope. Pass sheet_link_id to overwrite an existing linked
-        sheet.
+        for the ''selected'' scope. Pass sheet_link_id to refresh an existing linked
+        sheet: it keeps the products it was opened with, plus any product added in
+        the sheet since, and scope, filter, filter_groups and ids are not used.
 
 
         columns: optional comma-separated list of product column keys to place in
@@ -1168438,8 +1168544,10 @@ paths:
         scope (optional, default all): ''all'' exports every row; ''filtered'' exports
         the rows of the products matching filter / filter_groups (the same filters
         as the product list); ''selected'' exports the rows of the products in ids.
-        ids is required for the ''selected'' scope. Pass sheet_link_id to overwrite
-        an existing linked sheet.
+        ids is required for the ''selected'' scope. Pass sheet_link_id to refresh
+        an existing linked sheet: it keeps the products it was opened with, plus any
+        product added in the sheet since, and scope, filter, filter_groups and ids
+        are not used.
 
 
         Sheet columns match the matching import: quantity breaks carry Pricing Tier,
@@ -1346551,7 +1346659,7 @@ paths:
                     type: string
                 example:
                   message: AI features are disabled — enable AI Listing Content in
-                    Settings → AI to propose product types.
+                    Settings → AI Assistant to propose product types.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1535542,14 +1535650,18 @@ paths:
         \ tag, `Amazon FBA` for Amazon FBA warehouses, else null.\n  - `hint` — an\
         \ explanation, set on the `Unassigned` supplier group, else null.\n  - `pin_last`\
         \ — true for the `Unassigned` supplier group, which is always listed last.\n\
-        - `grand_totals` — aggregate totals across all groups.\n\n**Status codes:**\n\
-        - `200` — payload returned.\n- `403` — the authenticated user did not generate\
-        \ this report.\n- `404` — the report is not ready yet (job still running)\
-        \ or the cached payload has expired (~1 hour TTL). Regenerate.\n\n**Authentication:**\
-        \ Requires a bearer token. Scoped to the user who generated the report.\n\n\
-        **Costs and margins:** Only users whose role has the **See costs and margins**\
-        \ permission (`costs.view`) can use this endpoint. Other users get `403` with\
-        \ `code: cost_visibility`."
+        - `grand_totals` — aggregate totals across all groups.\n- `left_out_fba_sales`\
+        \ — Amazon FBA sales in the period and filters that the report leaves out\
+        \ because they have no cost breakdown: `shipped_lines` and `shipped_units`\
+        \ for sales that shipped, `awaiting_shipment_lines` and `awaiting_shipment_units`\
+        \ for sales not shipped yet. The supplier filter is not applied to these counts.\n\
+        \n**Status codes:**\n- `200` — payload returned.\n- `403` — the authenticated\
+        \ user did not generate this report.\n- `404` — the report is not ready yet\
+        \ (job still running) or the cached payload has expired (~1 hour TTL). Regenerate.\n\
+        \n**Authentication:** Requires a bearer token. Scoped to the user who generated\
+        \ the report.\n\n**Costs and margins:** Only users whose role has the **See\
+        \ costs and margins** permission (`costs.view`) can use this endpoint. Other\
+        \ users get `403` with `code: cost_visibility`."
       parameters:
       - name: trackedJobLog
         in: path
@@ -1535637,6 +1535749,11 @@ paths:
                       taxes: 7398
                       other_costs: 276
                       total_landed_cost: 98569.25
+                    left_out_fba_sales:
+                      shipped_lines: 3
+                      shipped_units: 5
+                      awaiting_shipment_lines: 1
+                      awaiting_shipment_units: 2
                 example-1:
                   summary: Hierarchical Grouping Response
                   value:
@@ -1535695,6 +1535812,11 @@ paths:
                       base_product: 45230
                       freight: 8540.25
                       total_landed_cost: 61986.5
+                    left_out_fba_sales:
+                      shipped_lines: 0
+                      shipped_units: 0
+                      awaiting_shipment_lines: 0
+                      awaiting_shipment_units: 0
         '403':
           description: Forbidden
           headers:
@@ -1621999,7 +1622121,8 @@ paths:
         `provider_booking` is set when the order was imported from a Xero or QuickBooks
         sales invoice: `{provider, provider_label, remote_type, remote_id, number,
         provider_status, amount_due, amount_paid (what the provider has received:
-        total − amount due, all of it once voided), total, change_state (none|changed|voided),
+        total − amount due at the last refresh; once voided, as it stood before the
+        void), total (the invoice''s total at the last refresh), change_state (none|changed|voided),
         booked_in_provider_at, imported_at, refreshed_at, remote_url}`. Such an order
         stays booked in the provider and is read-only in SKU.io; null otherwise.
 
@@ -1657899,6 +1658022,11 @@ paths:
         historical.
 
 
+        booked_in_provider (string, nullable): `Xero` or `QuickBooks` when the invoice''s
+        order was imported from an invoice there, so SKU.io posts no entry for it.
+        Null otherwise.
+
+
         `document_bundle_lines` says how bundles print on the invoice PDF. When the
         account prints a bundle as one line, it holds one entry per bundle with the
         bundle''s SKU, name, bundle quantity, unit price and line total. When documents
@@ -1658325,6 +1658453,9 @@ paths:
                         type: integer
                       is_historical_import:
                         type: boolean
+                      booked_in_provider:
+                        type: string
+                        nullable: true
                       foreign_currency_posting:
                         type: object
                         properties:
@@ -1658548,6 +1658679,7 @@ paths:
                     - net-60
                     documents_count: 1
                     is_historical_import: false
+                    booked_in_provider: null
                     foreign_currency_posting:
                       treatment: document
                       document_currency: CAD
@@ -1795787,6 +1795919,11 @@ paths:
                               applied_at:
                                 type: string
                                 nullable: true
+                              apply_failed:
+                                type: boolean
+                              apply_error:
+                                type: string
+                                nullable: true
                               drift:
                                 type: string
                                 nullable: true
@@ -1795854,6 +1795991,8 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
+                      apply_error: null
                       drift: null
                     - id: 902
                       field: leadtime
@@ -1795876,6 +1796015,8 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
+                      apply_error: null
                       drift: null
                     supplier:
                       id: 12
@@ -1795931,6 +1796072,11 @@ paths:
 
         A line''s `drift` is null when the live catalog value already equals the proposed
         value.
+
+
+        `apply_failed` is true when an approved change could not be made (for example,
+        another product of the supplier already has that supplier SKU); `apply_error`
+        says why. It is not retried: make the change on the product.
 
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
@@ -1796056,6 +1796202,11 @@ paths:
                             applied_at:
                               type: string
                               nullable: true
+                            apply_failed:
+                              type: boolean
+                            apply_error:
+                              type: string
+                              nullable: true
                             drift:
                               type: string
                               nullable: true
@@ -1796110,6 +1796261,8 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
+                      apply_error: null
                       drift: null
                     - id: 902
                       field: leadtime
@@ -1796132,6 +1796285,8 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
+                      apply_error: null
                       drift: null
                     supplier:
                       id: 12
@@ -1796352,6 +1796507,11 @@ paths:
                             applied_at:
                               type: string
                               nullable: true
+                            apply_failed:
+                              type: boolean
+                            apply_error:
+                              type: string
+                              nullable: true
                             drift:
                               type: string
                               nullable: true
@@ -1796406,6 +1796566,8 @@ paths:
                       rejection_reason: Above our landed-cost target.
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
+                      apply_error: null
                       drift: null
                     - id: 902
                       field: leadtime
@@ -1796428,6 +1796590,8 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: '2026-10-28T15:00:00+00:00'
+                      apply_failed: false
+                      apply_error: null
                       drift: null
                     supplier:
                       id: 12
@@ -1814673,8 +1814837,9 @@ paths:
         - it is a product line on an open purchase order (not marked opening balance)
         dated more than 90 days ago;
 
-        - it still has unreceived quantity, is not short-closed, and has had no receipt
-        in the last 90 days;
+        - it still has unreceived quantity (units left open after a short-close count;
+        a line short-closed in full has none) and has had no receipt in the last 90
+        days;
 
         - its unreceived remainder was never invoiced (non-provisional invoiced quantity
         is no more than the received quantity);
@@ -1817004,6 +1817169,8 @@ paths:
 
         - `quantity` (numeric, min 0, < 10000000): new ordered quantity. Validated
         against `received_quantity` and `invoice_total` — cannot drop below either.
+        The line''s short-closes are undone when the quantity changes, and the response''s
+        `active_short_close_events` and `short_closed_quantity` show what is left.
 
         - `amount` (numeric, min 0, < 10000000): unit cost.
 
@@ -2239353,11 +2239520,12 @@ paths:
       description: 'Propose cost (per price tier), lead time, MOQ, supplier SKU or
         discontinue changes to your products, and/or new products. Only values that
         differ from the catalog become lines. Warnings (cost +300%, large decrease,
-        currency mismatch, zero cost) annotate lines and never block. A bulk CSV can
-        be sent instead as multipart `file` (columns supplier_sku, cost, currency,
-        pricing_tier, lead_time, moq, discontinued, effective_date, note). Max 500
-        lines. Throttled to 20 per minute. Returns 404 when the merchant has switched
-        the supplier''s catalog capability off.
+        currency mismatch, zero cost) annotate lines and never block. `apply_failed`
+        is true on a line the merchant approved but could not add to the catalog.
+        A bulk CSV can be sent instead as multipart `file` (columns supplier_sku,
+        cost, currency, pricing_tier, lead_time, moq, discontinued, effective_date,
+        note). Max 500 lines. Throttled to 20 per minute. Returns 404 when the merchant
+        has switched the supplier''s catalog capability off.
 
 
         :::info[Buyer portal token]
@@ -2239579,6 +2239747,8 @@ paths:
                             applied_at:
                               type: string
                               nullable: true
+                            apply_failed:
+                              type: boolean
                             drift:
                               type: string
                               nullable: true
@@ -2239626,6 +2239796,7 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
                       drift: null
                     - id: 902
                       field: leadtime
@@ -2239648,6 +2239819,7 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
                       drift: null
         '422':
           description: Unprocessable Content
@@ -2239891,6 +2240063,8 @@ paths:
                               applied_at:
                                 type: string
                                 nullable: true
+                              apply_failed:
+                                type: boolean
                               drift:
                                 type: string
                                 nullable: true
@@ -2239944,6 +2240118,7 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
                       drift: null
                     - id: 902
                       field: leadtime
@@ -2239966,6 +2240141,7 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
                       drift: null
         '429': *id001
         '401': *id002
@@ -2240118,6 +2240294,8 @@ paths:
                             applied_at:
                               type: string
                               nullable: true
+                            apply_failed:
+                              type: boolean
                             drift:
                               type: string
                               nullable: true
@@ -2240165,6 +2240343,7 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
                       drift: null
                     - id: 902
                       field: leadtime
@@ -2240187,6 +2240366,7 @@ paths:
                       rejection_reason: null
                       scheduled: false
                       applied_at: null
+                      apply_failed: false
                       drift: null
         '429': *id001
         '401': *id002

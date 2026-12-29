@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-29
-description: This release includes 3 additions, 1 change.
+description: This release includes 3 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-29
 ---
 
-This release includes 3 additions, 1 change.
+This release includes 3 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -29,5 +29,9 @@ This release includes 3 additions, 1 change.
 - `GET /api/cogs/sku-health/export` — Export SKU COGS Health
   - new parameter(s): `sort_by`, `sort_direction`
   - new response code(s): `202`
+
+### Settle
+- `POST /api/settle/instances/verify` — Verify Settle Access Token
+  - new response code(s): `400`
 
 _Spec version 1.0.0 → 1.0.0._
