@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-29
-description: This release includes 1 addition.
+description: This release includes 2 additions, 1 change.
 authors: [product-team]
-tags: [added]
+tags: [added, changed]
 date: 2026-12-29
 ---
 
-This release includes 1 addition.
+This release includes 2 additions, 1 change.
 
 <!-- truncate -->
 
@@ -14,7 +14,17 @@ This release includes 1 addition.
 
 ## Added
 
+### Checkout & Orders
+- `GET /api/portal/dropship/order-number-check` — Check Dropship Order Number
+
 ### POS / Register
 - `POST /api/pos/checkout/preview` — Preview Sale Total
+
+## Changed
+
+### Costing
+- `GET /api/cogs/sku-health/export` — Export SKU COGS Health
+  - new parameter(s): `sort_by`, `sort_direction`
+  - new response code(s): `202`
 
 _Spec version 1.0.0 → 1.0.0._

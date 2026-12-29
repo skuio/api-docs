@@ -380774,11 +380774,11 @@ paths:
         - auction_until_sold_enabled (required, boolean): Enable auction-until-sold
         feature
 
-        - auction_until_sold_price_reduction_percentage (required, float): Price reduction
-        % for re-listing
+        - auction_until_sold_price_reduction_percentage (required, float, 0 to 90):
+        Price reduction % for re-listing
 
-        - auction_until_sold_minimum_price (required, float): Minimum price floor
-        for auction-until-sold
+        - auction_until_sold_minimum_price (required, float, 0 or more): Minimum price
+        floor for auction-until-sold
 
 
         Requires the `integrations.update` permission.
@@ -1453624,8 +1453624,11 @@ paths:
       summary: Export SKU COGS Health
       description: 'Export SKU COGS health metrics as spreadsheet-ready JSON rows.
         Unlike file-download exports, this endpoint returns the rows in the JSON response
-        body (keyed by column heading) so the caller can save them as CSV/XLSX. Returns
-        up to 10,000 products.
+        body (keyed by column heading) so the caller can save them as CSV/XLSX. Up
+        to 10,000 products are returned at once, in the order `sort_by` and `sort_direction`
+        ask for. A longer list answers `202` with a `tracked_job_log_id` instead:
+        the CSV with every product is written in the background. Poll `GET /api/tracked-job-logs/{trackedJobLog}`
+        until `status` is `COMPLETED`, then fetch it from `results.download_url`.
 
 
         :::info[Required scope: `inventory:read`]
@@ -1453687,6 +1453690,20 @@ paths:
           type: integer
         description: Maximum COGS variation percentage
         example: '50'
+      - name: sort_by
+        in: query
+        schema:
+          type: string
+        description: 'Column the rows are ordered by: sku (default), product_name,
+          unit_cost, init_cogs, variation_pct, cogs_min, cogs_max, cogs_median, cogs_avg,
+          total_quantity or total_value'
+        example: total_value
+      - name: sort_direction
+        in: query
+        schema:
+          type: string
+        description: asc (default) or desc
+        example: desc
       - name: filter_groups
         in: query
         schema:
@@ -1453792,6 +1453809,29 @@ paths:
                       Total Value: 1,896.40
                       Active Layers: 2
                   status: success
+        '202':
+          description: Accepted
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
+                  message:
+                    type: string
+                example:
+                  data:
+                    tracked_job_log_id: 4821
+                  message: Export started — track progress in the job tray
         '403':
           description: Forbidden
           headers:
@@ -1520811,7 +1520851,10 @@ paths:
         schema:
           type: string
         description: Only products held at any of these network locations (comma-separated
-          warehouse IDs from List Network Inventory Locations)
+          warehouse IDs from List Network Inventory Locations). `locations`, `total`
+          and `totals` then cover only these locations. `estimated_totals` names the
+          totals that are estimates, because a country of the same Amazon account
+          that is left out may count stock the chosen ones show.
         example: 12,14
       - name: filter[stock_flags]
         in: query
@@ -1521252,7 +1521295,10 @@ paths:
         schema:
           type: string
         description: Only products held at any of these network locations (comma-separated
-          warehouse IDs from List Network Inventory Locations)
+          warehouse IDs from List Network Inventory Locations). `locations`, `total`
+          and `totals` then cover only these locations. `estimated_totals` names the
+          totals that are estimates, because a country of the same Amazon account
+          that is left out may count stock the chosen ones show.
         example: 12,14
       - name: filter[stock_flags]
         in: query
@@ -1618202,6 +1618248,11 @@ paths:
         - sequence (integer, optional, min 0, default 0): Application order — lower
         values apply first.
 
+        - replace_line_discounts (boolean, optional, default false, only with scope
+        `line`): Put this discount in the place of the ones the line has, in one step.
+        If the new discount is refused, the old ones stay. Discounts of promotions
+        and of codes entered on the order''s Promotions card are kept.
+
 
         Behavior:
 
@@ -1675289,6 +1675340,9 @@ paths:
         - locked_reason (string|null): Why the credit can''t be changed or deleted,
         or null.
 
+        - lines_locked_reason (string|null): Why the lines of a closed credit can''t
+        be changed (it was refunded, applied or marked as nothing owed), or null.
+
 
         Credits created from a Shopify refund include a non-product line described
         "Shipping refund" (`sales_order_line_id` null, `is_product` false) when the
@@ -1675697,6 +1675751,14 @@ paths:
         belongs to another order is refused with a 422 naming the line and both orders.
         On update this applies to new lines and to lines re-pointed at another order''s
         line; a line already saved against another order can be re-sent unchanged.
+
+
+        **Closed credits:** the lines of a credit that was refunded, applied or marked
+        as nothing owed can''t be changed, added or removed. The request answers 422
+        on `sales_credit_lines` and the message says what to undo first, for example
+        `Closed: delete the refund to change lines.` The credit''s `lines_locked_reason`
+        says it beforehand. The same lines sent again, the note and the other fields
+        are still saved.
 
 
         **Credits applied to an exchange order:** the credit''s currency can''t change,
@@ -1927612,6 +1927674,11 @@ paths:
 
         - `note` (optional, max 500)
 
+        - `expected_outstanding` (optional, number, min 0): the claim''s `amount_outstanding`
+        you last read. If the claim owes another amount by now, for example because
+        someone else recorded a part, nothing is recorded and the answer is 422 with
+        a `message`. Leave it out to record the money in any case.
+
 
         Returns the new recovery in `data` and the updated claim in `claim`.
 
@@ -2062038,10 +2062105,12 @@ paths:
         \ dropship program, not portal shipping pricing. Dropship-specific 422 reasons:\
         \ `dropship_not_enabled`; `portal_account_inactive` (the account is pending\
         \ or disabled); `duplicate_retailer_order_number` (an open order already uses\
-        \ that number — `context` names it); `not_dropship_eligible` (special order\
-        \ items, or a product that cannot be dropshipped); `unknown_sku`, `unpriced`,\
-        \ `insufficient_stock` (with `context.lines`); `address_incomplete` (`context.field`\
-        \ names the missing part — check addresses first with Validate Address); `international_not_allowed`;\
+        \ that number — `context` names it, or a request with that number still waits\
+        \ for approval — `context.approval_id` names it; nothing was sent and the\
+        \ cart stays); `not_dropship_eligible` (special order items, or a product\
+        \ that cannot be dropshipped); `unknown_sku`, `unpriced`, `insufficient_stock`\
+        \ (with `context.lines`); `address_incomplete` (`context.field` names the\
+        \ missing part — check addresses first with Validate Address); `international_not_allowed`;\
         \ `international_phone_required`; `shipping_method_not_allowed` / `unsupported_service`.\
         \ A missing `ship_to` or `dropship.retailer_order_number` is a standard validation\
         \ error.\n\nShipping is re-priced server-side for the chosen `shipping_method_id`\
@@ -2062397,6 +2062466,15 @@ paths:
                       sales_order_id: 12061
                       sales_order_number: SO-12061
                 example-6:
+                  summary: 422 Order Number Waits For Approval
+                  value:
+                    error: Order TH-100245 already waits for approval, so this cart
+                      was not sent. Enter another order number to send it.
+                    reason: duplicate_retailer_order_number
+                    context:
+                      field: dropship.retailer_order_number
+                      approval_id: 318
+                example-7:
                   summary: 422 Not Dropship Eligible
                   value:
                     error: Special order items can't be dropshipped. Remove them from
@@ -2062407,7 +2062485,7 @@ paths:
                       - sku: GSS-4471-PUMP
                         name: Pump housing gasket (special order)
                         reason: not_dropship_eligible
-                example-7:
+                example-8:
                   summary: 422 International Not Allowed
                   value:
                     error: Dropship orders ship within US only. Ask your supplier
@@ -2062416,7 +2062494,7 @@ paths:
                     context:
                       field: ship_to.country_code
                       country_code: CA
-                example-8:
+                example-9:
                   summary: 422 Ship-To Not Allowed
                   value:
                     error: Your account ships only to approved addresses. Contact
@@ -2062424,7 +2062502,7 @@ paths:
                     reason: ship_to_not_allowed
                     context:
                       ship_to_policy: saved_only
-                example-9:
+                example-10:
                   summary: 422 Ship-to Restricted
                   value:
                     error: Verdant Leaf Botanical Tablets 15ct can't be shipped to
@@ -2062437,7 +2062515,7 @@ paths:
                         name: Verdant Leaf Botanical Tablets 15ct
                         message: Verdant Leaf Botanical Tablets 15ct can't be shipped
                           to Texas.
-                example-10:
+                example-11:
                   summary: 422 Shipping Method Unavailable
                   value:
                     error: That shipping method is not available for this order. Please
@@ -2062446,7 +2062524,7 @@ paths:
                     context:
                       shipping_method_id: 5
                       reason: Subtotal $642.40 is below the $1,500.00 minimum
-                example-11:
+                example-12:
                   summary: 422 Tax Address Invalid
                   value:
                     error: 'We could not calculate sales tax for this ship-to address:
@@ -2062455,7 +2062533,7 @@ paths:
                     context:
                       error_code: ZIP_STATE_MISMATCH
                       ship_to_address_id: 311
-                example-12:
+                example-13:
                   summary: 422 Unpurchasable Lines — Discontinued Item
                   value:
                     error: 'GLUE-500: Only 5 left. This item has been discontinued.
@@ -2062473,7 +2062551,7 @@ paths:
                           id: 5120
                           sku: GLUE-500-V2
                           name: Industrial Glue 500ml (Low VOC)
-                example-13:
+                example-14:
                   summary: 422 Payment Declined
                   value:
                     error: This transaction has been declined.
@@ -2062481,14 +2062559,14 @@ paths:
                     context:
                       status: declined
                       decline_code: '2'
-                example-14:
+                example-15:
                   summary: 422 Card Required
                   value:
                     error: Pay by card to place this order — your account has no payment
                       terms.
                     reason: card_required
                     context: {}
-                example-15:
+                example-16:
                   summary: 422 Exceeds Credit Limit
                   value:
                     error: This order is $654.40 over your available credit of $350.00.
@@ -2062505,7 +2062583,7 @@ paths:
                       after_order: -654.4
                       shortfall: 654.4
                       currency_code: USD
-                example-16:
+                example-17:
                   summary: 422 Credit Hold
                   value:
                     error: Your account is on credit hold. Please contact us to place
@@ -2064023,6 +2064101,84 @@ paths:
         '403': *id005
       x-portal-token: true
       operationId: get-api-portal-shipping-methods
+  /api/portal/dropship/order-number-check:
+    get:
+      tags:
+      - Checkout & Orders
+      summary: Check Dropship Order Number
+      description: 'Check whether a dropship order number is still free for this account
+        before submitting the cart.
+
+
+        :::info[Buyer portal token]
+
+        Called by a B2B portal buyer with the bearer token `POST /api/portal/auth/login`
+        returns (or the buyer''s feed key) — not with a staff Personal Access Token.
+
+        :::
+
+
+        - `available` (boolean): false when an open order or a request waiting for
+        approval already uses the number. A canceled order or a rejected request frees
+        its number.
+
+        - `existing` (object|null): the open order that uses the number (`sales_order_id`,
+        `sales_order_number`).
+
+        - `pending_approval` (object|null): the request with this number that still
+        waits for approval (`approval_id`).
+
+
+        The answer is advice only: Submit Checkout checks the number again.'
+      parameters:
+      - name: number
+        in: query
+        schema:
+          type: string
+        description: The retailer's own order number, at most 128 characters.
+        example: TH-100245
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+              examples:
+                example-0:
+                  summary: 200 Available
+                  value:
+                    number: TH-100245
+                    available: true
+                    existing: null
+                    pending_approval: null
+                example-1:
+                  summary: 200 Used by an Order
+                  value:
+                    number: TH-100245
+                    available: false
+                    existing:
+                      sales_order_id: 12061
+                      sales_order_number: SO-12061
+                    pending_approval: null
+                example-2:
+                  summary: 200 Waits for Approval
+                  value:
+                    number: TH-100245
+                    available: false
+                    existing: null
+                    pending_approval:
+                      approval_id: 318
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-portal-token: true
+      operationId: get-api-portal-dropship-order-number-check
   /api/portal/addresses/validate:
     post:
       tags:
