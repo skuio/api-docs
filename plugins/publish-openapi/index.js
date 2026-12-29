@@ -4,9 +4,9 @@
  *   /openapi.yaml           — the full merged spec (repo root copy, kept
  *                             current by the skuio/sku publish workflow)
  *   /openapi/index.json     — machine-readable catalog: every tag with its
- *                             chunk URL, group, and operation count
+ *                             chunk URL, group, operation count and size
  *   /openapi/<tag>.yaml     — per-tag spec chunk (NetSuite-style subsetting:
- *                             agents fetch one domain instead of 6 MB)
+ *                             agents fetch one domain, not the full spec)
  *
  * Also re-copies the hand-curated static/llms.txt into the build output
  * LAST, because @signalwire/docusaurus-plugin-llms-txt (registered earlier)
@@ -14,6 +14,7 @@
  */
 const fs = require("fs");
 const path = require("path");
+const { specStats } = require("../../scripts/api-spec-stats.cjs");
 
 function slugify(tag) {
   return tag
@@ -80,23 +81,23 @@ module.exports = function publishOpenapiPlugin() {
           tags: [{ name: tag }],
           paths,
         };
-        fs.writeFileSync(
-          path.join(chunkDir, `${slug}.yaml`),
-          yaml.dump(chunk, { noRefs: true, lineWidth: -1 })
-        );
+        const chunkYaml = yaml.dump(chunk, { noRefs: true, lineWidth: -1 });
+        fs.writeFileSync(path.join(chunkDir, `${slug}.yaml`), chunkYaml);
         index.push({
           tag,
           group: tagToGroup.get(tag) ?? null,
           operations: opCount,
+          bytes: Buffer.byteLength(chunkYaml),
           url: `https://developer.sku.io/openapi/${slug}.yaml`,
         });
       }
+      const { operations, megabytes } = specStats(specPath);
       fs.writeFileSync(
         path.join(chunkDir, "index.json"),
         JSON.stringify(
           {
             description:
-              "Per-domain chunks of the SKU.io OpenAPI spec. Fetch a chunk instead of the full 6 MB spec.",
+              `Per-domain chunks of the SKU.io OpenAPI spec. Fetch the chunk you need, never the full spec (${operations.toLocaleString("en-US")} operations, ${megabytes} MB). Check "bytes" first: save a large chunk to disk and search it instead of reading it whole.`,
             full_spec: "https://developer.sku.io/openapi.yaml",
             generated_from: spec.info?.version ?? null,
             tags: index,
