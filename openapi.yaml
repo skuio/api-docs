@@ -429443,7 +429443,12 @@ paths:
         **Search and sort:** `filter[search]` finds orders by number or sales channel
         name; a term of digits only (or `#n`) also matches the sales order ID exactly.
         `search_columns` and `search_strict_columns` choose the fields and which must
-        match exactly. `sort` accepts `id` among the other columns.'
+        match exactly. `sort` accepts `id` among the other columns.
+
+
+        **Ad sources:** with `dimension=ad_source`, an order shared by several ad
+        sources shows only the part credited to this source, so the list adds up to
+        the row in the report.'
       parameters:
       - name: dimension
         in: query
@@ -1262398,7 +1262403,13 @@ paths:
         from 0 to 3,650, `suppliers[].minimum_order_quantity` a number from 0 to less
         than 1,000,000 and `suppliers[].target_stock_days` a whole number from 1 to
         365; each can be null. Anything else is refused with 422 and nothing is saved;
-        the message names the supplier.'
+        the message names the supplier.
+
+
+        **Product type:** `type` can''t be null or empty: that is refused with 422.
+        Leave it out to keep the current type. A product that is a component of a
+        planned recipe can only become a standard product or a kit until that recipe
+        changes; anything else is refused with 422.'
       requestBody:
         content:
           application/json:
@@ -1263296,7 +1263307,10 @@ paths:
         from 0 to 3,650, `suppliers[].minimum_order_quantity` a number from 0 to less
         than 1,000,000 and `suppliers[].target_stock_days` a whole number from 1 to
         365; each can be null. Anything else is refused with 422 and nothing is saved;
-        the message names the supplier.'
+        the message names the supplier.
+
+
+        **Product type:** `type` can''t be null or empty: that is refused with 422.'
       requestBody:
         content:
           application/json:
@@ -1705720,7 +1705734,11 @@ paths:
         inbox. It applies to every email the request sends, queued ones included;
         a test or placeholder domain is still held, and a site with outgoing email
         switched off still sends it to Mailpit. Ignored on production and on sites
-        that hold all email.'
+        that hold all email.
+
+
+        Only emails written for customers can be sent here. A `template_type` meant
+        for a repair vendor or a supplier is refused with 422.'
       requestBody:
         content:
           application/json:
@@ -1709915,7 +1709933,11 @@ paths:
 
         Permission: `repairs.view`.
 
-        Authentication: Bearer token with the repairs:read / write scope.'
+        Authentication: Bearer token with the repairs:read / write scope.
+
+
+        `to_customer` is `true` for emails written for the customer, and `false` for
+        emails to repair vendors and suppliers.'
       parameters:
       - name: repair
         in: path
@@ -1717925,7 +1717947,13 @@ paths:
 
         Permission: `repairs.vendor`.
 
-        Authentication: Bearer token with the repairs:read / write scope.'
+        Authentication: Bearer token with the repairs:read / write scope.
+
+
+        **Vendor without an email address:** the dispatch is created, but nobody is
+        emailed. The response is still 200, with `status` set to `warning` and a `warnings`
+        entry with the code `vendor_not_emailed`. Add an address on the supplier,
+        then use Resend Vendor Dispatch Email.'
       requestBody:
         content:
           application/json:
@@ -1718100,7 +1718128,13 @@ paths:
 
         Permission: `repairs.vendor`.
 
-        Authentication: Bearer token with the repairs:read / write scope.'
+        Authentication: Bearer token with the repairs:read / write scope.
+
+
+        **Vendor without an email address:** the dispatches are created, but nobody
+        is emailed. The response is still 200, with `status` set to `warning` and
+        a `warnings` entry with the code `vendor_not_emailed`. Add an address on the
+        supplier, then use Resend Vendor Dispatch Email.'
       requestBody:
         content:
           application/json:
@@ -1804515,8 +1804549,10 @@ paths:
       description: 'Deliver a purchase order again through its supplier''s order submission
         connection (SFTP or HTTP): after a failed delivery, or with resend true to
         send an order that was already delivered. The delivery runs immediately and
-        the response reports its outcome. Requires the purchase_orders.update permission.
-        Rate limited to 30 requests per minute.
+        the response reports its outcome. A purchase order that a person closed, or
+        that is closed because its goods shipped or came in, is refused with 409;
+        reopen it first. Requires the purchase_orders.update permission. Rate limited
+        to 30 requests per minute.
 
 
         :::info[Required scope: `purchase-orders:write`]
@@ -1805234,7 +1805270,8 @@ paths:
         - message (string)
 
         - data.retried (array of integers), data.skipped_uncertain (array of integers),
-        data.failed (array of {id, message})'
+        data.already_delivered (array of integers: another send delivered them while
+        this one waited), data.failed (array of {id, message})'
       requestBody:
         content:
           application/json:
@@ -1805276,6 +1805313,8 @@ paths:
                         type: array
                         items:
                           type: integer
+                      already_delivered:
+                        type: array
                       failed:
                         type: array
                 example:
@@ -1805285,6 +1805324,7 @@ paths:
                     - 4415
                     skipped_uncertain:
                     - 4410
+                    already_delivered: []
                     failed: []
         '422':
           description: Unprocessable Content
@@ -1987659,7 +1987699,9 @@ paths:
         \ or its sale was just saved without the cashier, a sale that may be the same\
         \ one is refused with 422 on `confirm_duplicate`. Ask the cashier. Send the\
         \ sale again with `true` only when it is another sale. Each question needs\
-        \ its own answer."
+        \ its own answer.\n\n- `loyalty_points_to_redeem` (integer, nullable, min\
+        \ 1): points the customer uses. They come off before tax, as on the sales\
+        \ order. Needs a `customer_id`."
       requestBody:
         content:
           application/json:
@@ -2077028,6 +2077070,147 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: post-api-pos-register-sessions-registersession-card-payments-cardpayment-check
+  /api/pos/checkout/preview:
+    post:
+      tags:
+      - POS / Register
+      summary: Preview Sale Total
+      description: "Work out what a sale comes to, exactly as Ring Up Sale (Checkout)\
+        \ will charge it. Takes no payment and saves nothing.\n\n:::info[Required\
+        \ scope: `orders:write`]\nGrant this scope to your token under [Settings →\
+        \ Developer → Personal Access Tokens](https://app.sku.io/settings/api).\n\
+        :::\n\nAuthentication: Requires Bearer token.\nPermission: `pos.operate`.\n\
+        \nRequest body fields (the cart of the checkout, without its payment fields):\n\
+        - `pos_register_session_id` (integer, required): the open register session.\n\
+        - `customer_id` (integer, nullable): the attached customer. Needed to use\
+        \ points.\n- `tax_rate_id` (integer, nullable): tax rate applied to every\
+        \ line.\n- `apply_customer_pricing_tier` (boolean, nullable): price each line\
+        \ from the customer's pricing tier instead of the `unit_price` you send.\n\
+        - `loyalty_points_to_redeem` (integer, nullable, min 1): points the customer\
+        \ uses. They come off before tax.\n- `lines` (array): the cart. Required unless\
+        \ `gift_cards_to_sell` is sent.\n  - `lines.*.product_id` (integer, required).\n\
+        \  - `lines.*.quantity` (numeric, required, > 0).\n  - `lines.*.unit_price`\
+        \ (numeric, required, min 0).\n- `gift_cards_to_sell` (array, nullable): gift\
+        \ cards sold with this sale.\n  - `gift_cards_to_sell.*.amount` (numeric,\
+        \ required, > 0).\n  - `gift_cards_to_sell.*.code`, `security_code`, `recipient_name`\
+        \ (string, nullable, max 255).\n  - `gift_cards_to_sell.*.recipient_email`\
+        \ (email, nullable, max 255).\n  - `gift_cards_to_sell.*.is_digital` (boolean,\
+        \ nullable).\n  - `gift_cards_to_sell.*.expires_at` (date, nullable).\n\n\
+        The answer:\n- `subtotal`, `discount_total`, `tax_total`, `total`: what the\
+        \ sale comes to.\n- `tax_exempt`: whether the sale to this customer is cleared\
+        \ of tax.\n- `unit_prices`: the price each line is charged at, in the order\
+        \ of `lines`.\n\nSend `total` as `expected_total` with the checkout: the sale\
+        \ is then refused, before anything is charged, if it has come to another total\
+        \ meanwhile.\n\nReturns 422 with the reason for a cart the checkout would\
+        \ refuse too, for example more points than the sale can take."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pos_register_session_id:
+                  type: integer
+                customer_id:
+                  type: integer
+                tax_rate_id:
+                  type: integer
+                apply_customer_pricing_tier:
+                  type: boolean
+                loyalty_points_to_redeem:
+                  type: integer
+                lines:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      quantity:
+                        type: integer
+                      unit_price:
+                        type: number
+              example:
+                pos_register_session_id: 42
+                customer_id: 88
+                tax_rate_id: 5
+                apply_customer_pricing_tier: false
+                loyalty_points_to_redeem: 500
+                lines:
+                - product_id: 1201
+                  quantity: 2
+                  unit_price: 9.99
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      subtotal:
+                        type: number
+                      tax_total:
+                        type: number
+                      discount_total:
+                        type: integer
+                      total:
+                        type: number
+                      tax_exempt:
+                        type: boolean
+                      unit_prices:
+                        type: array
+                        items:
+                          type: number
+                example:
+                  data:
+                    subtotal: 19.98
+                    tax_total: 1.5
+                    discount_total: 5
+                    total: 16.48
+                    tax_exempt: false
+                    unit_prices:
+                    - 9.99
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      pos_register_session_id:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The pos register session id field is required.
+                  errors:
+                    pos_register_session_id:
+                    - The pos register session id field is required.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: orders:write
+      operationId: post-api-pos-checkout-preview
   /api/v2/quality/hub/settings:
     get:
       tags:
