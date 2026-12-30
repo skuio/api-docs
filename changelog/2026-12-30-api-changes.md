@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-30
-description: This release includes 40 additions, 38 changes.
+description: This release includes 56 additions, 38 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-30
 ---
 
-This release includes 40 additions, 38 changes.
+This release includes 56 additions, 38 changes.
 
 <!-- truncate -->
 
@@ -21,6 +21,24 @@ This release includes 40 additions, 38 changes.
 - `DELETE /api/billcom/payments/allocations/{allocation}/recorded-as` — Unlink Recorded Payment from BILL Payment
 - `PUT /api/billcom/payments/allocations/{allocation}/recorded-as` — Link Recorded Payment to BILL Payment
 - `PUT /api/billcom/payments/recorded/{payment}/made-by-bill` — Say Whether BILL Made a Payment
+
+### Inbound Queue
+- `GET /api/inbound-queue` — List Queued Items
+- `POST /api/inbound-queue` — Add Items to the Inbound Queue
+- `GET /api/inbound-queue/additions` — List Items Added to Shipments
+- `POST /api/inbound-queue/additions/{addition}/put-back` — Put Units Back in the Queue
+- `POST /api/inbound-queue/bulk` — Bulk Add to the Inbound Queue
+- `GET /api/inbound-queue/offer` — Get Queued Items for a Draft
+- `POST /api/inbound-queue/offer/apply` — Add Queued Items to a Draft
+- `POST /api/inbound-queue/offer/dismiss` — Skip Queued Items on a Draft
+- `POST /api/inbound-queue/preview` — Preview Bulk Add to the Inbound Queue
+- `GET /api/inbound-queue/products/{product}` — Get Product Destinations
+- `POST /api/inbound-queue/quantities` — Get Queued Quantities
+- `GET /api/inbound-queue/summary` — Get Queue Summary
+- `GET /api/inbound-queue/tabs` — List Queue Destinations
+- `DELETE /api/inbound-queue/{item}` — Remove Queued Item
+- `PATCH /api/inbound-queue/{item}` — Update Queued Item
+- `POST /api/inbound-queue/{item}/restore` — Restore Queued Item
 
 ### Inbound Shipments
 - `PATCH /api/inbound-shipments/{inbound_shipment}/lines/{inbound_shipment_line}` — Update Inbound Shipment Line

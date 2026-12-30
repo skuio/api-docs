@@ -265,6 +265,7 @@ tags:
 - name: Cost Change Inbox
 - name: Inventory Debt
 - name: Send Planner
+- name: Inbound Queue
 - name: 3PL Inventory Comparison
 - name: Network Inventory
 - name: Supply Map
@@ -156939,8 +156940,9 @@ paths:
 
         **Response (`data`):** `status` (not_started|planned|in_progress|complete);
         `sales_channel`, `planned_at`, `owner`, `boundary_at`, `boundary_order_number`;
-        `suggested_boundary` (the newest order the provider imported from its own
-        integration); `native_orders` `{count, latest}`; `disconnect` `{confirmed_at,
+        `suggested_boundary` (`at` is the confirmed disconnect time, the default cutover
+        time; `channel_order_number` is null; the whole object is null until the disconnect
+        is confirmed); `native_orders` `{count, latest}`; `disconnect` `{confirmed_at,
         foreign_orders_since_confirm, latest_since_confirm, quiet_minutes, quiet_until,
         state: pending|quiet|still_importing|awaiting_sync, instructions, sync_status_available,
         last_order_sync_at, sync_requested_at, sync_running, requires_acknowledgement}`
@@ -157632,6 +157634,9 @@ paths:
         and starts the quiet-period check. No body. Any order the provider imports
         after this moment turns `disconnect.state` to `still_importing`. Changing
         the plan''s sales channel later clears this confirmation and the boundary.
+        That moment also becomes `boundary_at`, the cutover date and time, unless
+        the plan already has a boundary you set yourself; confirming again moves it
+        only while it still equals the previous confirmation.
 
 
         :::info[Required scope: `integrations:write`]
@@ -158055,7 +158060,8 @@ paths:
         waiting for the provider''s order to appear), `sku_will_send` (after the boundary,
         no match), `held_possible_duplicate` (after the boundary, the provider already
         holds an order with the same number), `blocked` (outbound order sync off,
-        warehouse not mapped, or unmapped order lines — see `blocked_reason`).
+        warehouse not mapped, or unmapped order lines — see `blocked_reason`). Until
+        the plan has a boundary, the preview assumes the store is disconnected now.
 
 
         Standard pagination (default 10 per page, max 100), newest order first. `meta.outcome_counts`
@@ -599264,7 +599270,16 @@ paths:
 
         Errors: 422 for invalid lines (per product in `details.lines`), 403 when Amazon
         has not granted access (`details.code = not_authorized`, with `details.seller_central_url`),
-        429 when Amazon is rate-limiting, 504 on timeout.'
+        429 when Amazon is rate-limiting, 504 on timeout.
+
+
+        **Inbound queue (optional).** `inbound_queue` marks queued items as added
+        to this shipment: `operation_id` (a UUID you make, the same one when you repeat
+        the request) and `items[]` with `id`, `quantity`, `version` (as you last read
+        it) and `listing_sku`. The items'' units must be on the lines you send. When
+        an item no longer waits, the answer is 409 (`code` `queue_items_taken`, `items[]`
+        with what still waits) and nothing is sent. Marked items stay marked whatever
+        the marketplace answers; put them back with Put Units Back in the Queue.'
       requestBody:
         content:
           application/json:
@@ -599280,12 +599295,37 @@ paths:
                         type: integer
                       quantity:
                         type: integer
+                inbound_queue:
+                  type: object
+                  properties:
+                    operation_id:
+                      type: string
+                    items:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          quantity:
+                            type: integer
+                          version:
+                            type: integer
+                          listing_sku:
+                            type: string
               example:
                 lines:
                 - product_id: 2210
                   quantity: 210
                 - product_id: 2214
                   quantity: 150
+                inbound_queue:
+                  operation_id: 5f0c9a52-7d0e-4b83-9d5a-2f6a1c3b7e10
+                  items:
+                  - id: 318
+                    quantity: 24
+                    version: 3
+                    listing_sku: TOWEL-GREY-L
       parameters:
       - name: integrationInstance
         in: path
@@ -779600,6 +779640,15 @@ paths:
         (e.g. the return address) appear only in message.
 
 
+        **Inbound queue (optional).** `inbound_queue` marks queued items as added
+        to this shipment: `operation_id` (a UUID you make, the same one when you repeat
+        the request) and `items[]` with `id`, `quantity`, `version` (as you last read
+        it) and `listing_sku`. The items'' units must be on the lines you send. When
+        an item no longer waits, the answer is 409 (`code` `queue_items_taken`, `items[]`
+        with what still waits) and nothing is sent. Marked items stay marked whatever
+        the marketplace answers; put them back with Put Units Back in the Queue.
+
+
         `expected_delivery_date` can''t be before today. Today is the day in the account''s
         time zone.'
       requestBody:
@@ -779631,6 +779680,24 @@ paths:
                   type: string
                 walmart_wfs_inbound_draft_id:
                   type: integer
+                inbound_queue:
+                  type: object
+                  properties:
+                    operation_id:
+                      type: string
+                    items:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          quantity:
+                            type: integer
+                          version:
+                            type: integer
+                          listing_sku:
+                            type: string
               example:
                 source_warehouse_id: 8
                 items:
@@ -779646,6 +779713,13 @@ paths:
                   kit_fulfillment_mode: components
                 expected_delivery_date: 06/30/2026
                 walmart_wfs_inbound_draft_id: 57
+                inbound_queue:
+                  operation_id: 5f0c9a52-7d0e-4b83-9d5a-2f6a1c3b7e10
+                  items:
+                  - id: 318
+                    quantity: 24
+                    version: 3
+                    listing_sku: ABC-001
       parameters:
       - name: integrationInstance
         in: path
@@ -1536851,6 +1536925,2896 @@ paths:
         '422': *id004
       x-required-scope: send-plans:write
       operationId: post-api-send-planner-capacity-rejections-rejection-clear
+  /api/inbound-queue:
+    get:
+      tags:
+      - Inbound Queue
+      summary: List Queued Items
+      description: 'Products waiting for the next shipment to a marketplace network,
+        in priority order.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Only items that still wait are returned. `remaining` is how many units wait;
+        null means the quantity has not been decided. `added` is how many units of
+        the item were put on shipments and not put back. `at_network` is null when
+        the network''s stock could not be read.
+
+
+        The `sku`, `name`, `listing_sku`, `note`, `destination_warehouse_id`, `stock_source`,
+        `reason`, `quantity` and `created_at` filters also work with operators inside
+        `filter_groups`.
+
+
+        **Allowed sorts:** position (default), quantity, created_at, closed_at, id.
+
+
+        What was added to which shipment is in List Items Added to Shipments.
+
+
+        `version` goes up whenever the item changes. Send it back when you add the
+        item to a shipment.'
+      parameters:
+      - name: filter[search]
+        in: query
+        schema:
+          type: string
+        description: SKU, product name, listing, note or item ID
+        example: towel
+      - name: filter[network]
+        in: query
+        schema:
+          type: string
+        description: '`amazon_fba`, `amazon_awd` or `walmart_wfs`; comma-separated
+          for several'
+        example: amazon_fba
+      - name: filter[destination_warehouse_id]
+        in: query
+        schema:
+          type: integer
+        description: Destination, from List Queue Destinations
+        example: '31'
+      - name: filter[stock_source]
+        in: query
+        schema:
+          type: string
+        description: '`warehouse` or `awd`'
+        example: warehouse
+      - name: filter[product_id]
+        in: query
+        schema:
+          type: integer
+        description: One product
+        example: '1842'
+      - name: filter[reason]
+        in: query
+        schema:
+          type: string
+        description: '`restock`, `multichannel`, `test` or `promotion`'
+        example: restock
+      - name: filter[older_than_days]
+        in: query
+        schema:
+          type: integer
+        description: Only items waiting longer than this many days
+        example: '30'
+      - name: sort
+        in: query
+        schema:
+          type: string
+        description: Prefix with - for descending
+        example: position
+      - name: page
+        in: query
+        schema:
+          type: integer
+        description: Page number
+        example: '1'
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+        description: Items per page (default 10, at most 1000)
+        example: '10'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_page:
+                    type: integer
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        network:
+                          type: string
+                        tab:
+                          type: string
+                        destination_warehouse_id:
+                          type: integer
+                        destination:
+                          type: string
+                        stock_source:
+                          type: string
+                        product_id:
+                          type: integer
+                        product:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                            name:
+                              type: string
+                            is_archived:
+                              type: boolean
+                        listing_sku:
+                          type: string
+                          nullable: true
+                        remaining:
+                          type: integer
+                        added:
+                          type: integer
+                        reason:
+                          type: string
+                        reason_label:
+                          type: string
+                        note:
+                          type: string
+                        position:
+                          type: integer
+                        version:
+                          type: integer
+                        state:
+                          type: string
+                        source:
+                          type: string
+                        closed_at:
+                          type: string
+                          nullable: true
+                        created_by:
+                          type: string
+                        created_at:
+                          type: string
+                        status:
+                          type: string
+                        status_label:
+                          type: string
+                        status_detail:
+                          type: string
+                        can_add:
+                          type: integer
+                        available:
+                          type: integer
+                        at_network:
+                          type: integer
+                        inbound:
+                          type: integer
+                        case_pack:
+                          type: string
+                          nullable: true
+                        needs_listing_choice:
+                          type: boolean
+                        suggested:
+                          type: string
+                          nullable: true
+                  from:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  to:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  current_page: 1
+                  data:
+                  - id: 412
+                    network: amazon_fba
+                    tab: amazon
+                    destination_warehouse_id: 31
+                    destination: Amazon FBA US
+                    stock_source: warehouse
+                    product_id: 1842
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                      is_archived: false
+                    listing_sku: null
+                    remaining: 60
+                    added: 0
+                    reason: restock
+                    reason_label: Restock
+                    note: Needed before the spring sale
+                    position: 3
+                    version: 3
+                    state: open
+                    source: api
+                    closed_at: null
+                    created_by: Jordan Lee
+                    created_at: '2026-12-22T17:05:11+00:00'
+                    status: part_in_stock
+                    status_label: Part in stock
+                    status_detail: 48 of 60 available
+                    can_add: 48
+                    available: 48
+                    at_network: 12
+                    inbound: 0
+                    case_pack: null
+                    needs_listing_choice: false
+                    suggested: null
+                  from: 1
+                  last_page: 1
+                  per_page: 10
+                  to: 1
+                  total: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-inbound-queue
+    post:
+      tags:
+      - Inbound Queue
+      summary: Add Items to the Inbound Queue
+      description: 'Queue up to 500 products. Every item gets its own result, so one
+        refused product, or one row with a wrong value, does not stop the others.
+        Only when no row can be read is the answer 422.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        There is one waiting entry per product, listing, destination and stock source.
+        Queuing it again returns `kept`, or changes it when `on_duplicate` is `replace`.
+        Queuing never reserves stock.
+
+
+        - `items[].product_id` (required)
+
+        - `items[].destination_warehouse_id` (required): from List Queue Destinations
+
+        - `items[].stock_source`: `warehouse` (default) sends from your own warehouses;
+        `awd` moves stock that already lies in Amazon AWD on to the FBA destination
+        it feeds.
+
+        - `items[].quantity`: whole units, 1 to 1,000,000; leave out to decide later
+
+        - `items[].listing_sku`: only for a product with several listings there
+
+        - `items[].reason`: `restock`, `multichannel`, `test` or `promotion`. A label
+        only; it does not change quantities
+
+        - `items[].note`: up to 250 characters
+
+        - `on_duplicate`: `keep` (default) or `replace`
+
+        - `source`: `manual`, `bulk`, `planner`, `replenishment`, `listing` or `api`
+        (default)
+
+
+        `items[].expected_quantity` (integer or null, optional): with `on_duplicate:
+        replace`, the units you last saw left of the entry. When the entry has another
+        number by now, or is gone, that row comes back as `rejected` with the reason
+        and nothing changes.
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                on_duplicate:
+                  type: string
+                source:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      product_id:
+                        type: integer
+                      destination_warehouse_id:
+                        type: integer
+                      stock_source:
+                        type: string
+                      quantity:
+                        type: integer
+                      listing_sku:
+                        type: string
+                        nullable: true
+                      reason:
+                        type: string
+                      note:
+                        type: string
+                operation_id:
+                  type: string
+              example:
+                on_duplicate: keep
+                source: api
+                items:
+                - product_id: 1842
+                  destination_warehouse_id: 31
+                  stock_source: warehouse
+                  quantity: 60
+                  listing_sku: null
+                  reason: restock
+                  note: Needed before the spring sale
+                - product_id: 1850
+                  destination_warehouse_id: 31
+                  quantity: 10
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        product_id:
+                          type: integer
+                        destination_warehouse_id:
+                          type: integer
+                        stock_source:
+                          type: string
+                        result:
+                          type: string
+                        message:
+                          type: string
+                          nullable: true
+                        id:
+                          type: integer
+                        remaining:
+                          type: integer
+                        status:
+                          type: string
+                        available:
+                          type: integer
+                example:
+                  data:
+                  - product_id: 1842
+                    destination_warehouse_id: 31
+                    stock_source: warehouse
+                    result: created
+                    message: null
+                    id: 412
+                    remaining: 60
+                    status: part_in_stock
+                    available: 48
+                  - product_id: 1850
+                    destination_warehouse_id: 31
+                    stock_source: warehouse
+                    result: rejected
+                    message: The network does not take this product.
+                    id: null
+                    remaining: null
+                    status: null
+                    available: null
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      items.0.quantity:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Enter a whole number of units.
+                  errors:
+                    items.0.quantity:
+                    - Enter a whole number of units.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue
+  /api/inbound-queue/{item}:
+    patch:
+      tags:
+      - Inbound Queue
+      summary: Update Queued Item
+      description: 'Change an item. Send only the fields to change.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `quantity`: how many units **still wait**; units already added to a shipment
+        are not affected. Null means decide later
+
+        - `expected_quantity`: the `remaining` you last read. When it is something
+        else by now, the answer is 422 and nothing changes
+
+        - `reason`, `note`
+
+        - `listing_sku`: null means any listing.
+
+        - `destination_warehouse_id`, `stock_source`: move it to another destination
+        or source. A move to another destination without `stock_source` means `warehouse`.
+        Units added to a shipment before stay recorded there, and the rest moves
+
+        - `move_to_top`: true puts it first in line
+
+        - `position`: its place in line; lower goes first
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity:
+                  type: integer
+                reason:
+                  type: string
+                note:
+                  type: string
+                listing_sku:
+                  type: string
+                  nullable: true
+                destination_warehouse_id:
+                  type: integer
+                stock_source:
+                  type: string
+                move_to_top:
+                  type: boolean
+                position:
+                  type: integer
+                operation_id:
+                  type: string
+              example:
+                quantity: 40
+                reason: restock
+                note: Reduced after the count
+                listing_sku: null
+                destination_warehouse_id: 31
+                stock_source: warehouse
+                move_to_top: false
+                position: 3
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+      parameters:
+      - name: item
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the queued item
+        example: '412'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      network:
+                        type: string
+                      tab:
+                        type: string
+                      destination_warehouse_id:
+                        type: integer
+                      destination:
+                        type: string
+                      stock_source:
+                        type: string
+                      product_id:
+                        type: integer
+                      product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                          is_archived:
+                            type: boolean
+                      listing_sku:
+                        type: string
+                        nullable: true
+                      remaining:
+                        type: integer
+                      added:
+                        type: integer
+                      reason:
+                        type: string
+                      reason_label:
+                        type: string
+                      note:
+                        type: string
+                      position:
+                        type: integer
+                      version:
+                        type: integer
+                      state:
+                        type: string
+                      source:
+                        type: string
+                      closed_at:
+                        type: string
+                        nullable: true
+                      created_by:
+                        type: string
+                      created_at:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      status_detail:
+                        type: string
+                        nullable: true
+                      can_add:
+                        type: integer
+                      available:
+                        type: integer
+                      at_network:
+                        type: integer
+                      inbound:
+                        type: integer
+                      case_pack:
+                        type: string
+                        nullable: true
+                      needs_listing_choice:
+                        type: boolean
+                      suggested:
+                        type: string
+                        nullable: true
+                example:
+                  data:
+                    id: 412
+                    network: amazon_fba
+                    tab: amazon
+                    destination_warehouse_id: 31
+                    destination: Amazon FBA US
+                    stock_source: warehouse
+                    product_id: 1842
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                      is_archived: false
+                    listing_sku: null
+                    remaining: 40
+                    added: 0
+                    reason: restock
+                    reason_label: Restock
+                    note: Needed before the spring sale
+                    position: 3
+                    version: 3
+                    state: open
+                    source: api
+                    closed_at: null
+                    created_by: Jordan Lee
+                    created_at: '2026-12-22T17:05:11+00:00'
+                    status: ready
+                    status_label: Ready
+                    status_detail: null
+                    can_add: 40
+                    available: 48
+                    at_network: 12
+                    inbound: 0
+                    case_pack: null
+                    needs_listing_choice: false
+                    suggested: null
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: No query results for model [Item] 412
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      quantity:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Enter 1 unit or more, or leave the quantity for later.
+                  errors:
+                    quantity:
+                    - Enter 1 unit or more, or leave the quantity for later.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:write
+      operationId: patch-api-inbound-queue-item
+    delete:
+      tags:
+      - Inbound Queue
+      summary: Remove Queued Item
+      description: 'Take what is still waiting off the queue. Units added to a shipment
+        before keep their record. Undo it with Restore Queued Item.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body (optional)**
+
+        - `expected_quantity` (integer or null): how many units you saw waiting; null
+        means the quantity was still to be decided. When it is given and no longer
+        true, nothing is removed and the answer is 422. Send it so a repeated or late
+        request never removes units that were put back in the meantime. An item that
+        no longer waits answers 422.
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      parameters:
+      - name: item
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the queued item
+        example: '412'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      network:
+                        type: string
+                      tab:
+                        type: string
+                      destination_warehouse_id:
+                        type: integer
+                      destination:
+                        type: string
+                      stock_source:
+                        type: string
+                      product_id:
+                        type: integer
+                      product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                          is_archived:
+                            type: boolean
+                      listing_sku:
+                        type: string
+                        nullable: true
+                      remaining:
+                        type: integer
+                      added:
+                        type: integer
+                      reason:
+                        type: string
+                      reason_label:
+                        type: string
+                      note:
+                        type: string
+                      position:
+                        type: integer
+                      version:
+                        type: integer
+                      state:
+                        type: string
+                      source:
+                        type: string
+                      closed_at:
+                        type: string
+                      created_by:
+                        type: string
+                      created_at:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      status_detail:
+                        type: string
+                      can_add:
+                        type: integer
+                      available:
+                        type: integer
+                      at_network:
+                        type: integer
+                      inbound:
+                        type: integer
+                      case_pack:
+                        type: string
+                        nullable: true
+                      needs_listing_choice:
+                        type: boolean
+                      suggested:
+                        type: string
+                        nullable: true
+                example:
+                  data:
+                    id: 412
+                    network: amazon_fba
+                    tab: amazon
+                    destination_warehouse_id: 31
+                    destination: Amazon FBA US
+                    stock_source: warehouse
+                    product_id: 1842
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                      is_archived: false
+                    listing_sku: null
+                    remaining: 60
+                    added: 0
+                    reason: restock
+                    reason_label: Restock
+                    note: Needed before the spring sale
+                    position: 3
+                    version: 3
+                    state: removed
+                    source: api
+                    closed_at: '2026-12-29T10:02:00+00:00'
+                    created_by: Jordan Lee
+                    created_at: '2026-12-22T17:05:11+00:00'
+                    status: part_in_stock
+                    status_label: Part in stock
+                    status_detail: 48 of 60 available
+                    can_add: 48
+                    available: 48
+                    at_network: 12
+                    inbound: 0
+                    case_pack: null
+                    needs_listing_choice: false
+                    suggested: null
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: No query results for model [Item] 412
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      quantity:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: 'This item changed in the meantime: 35 are waiting now.
+                    Look at it again.'
+                  errors:
+                    quantity:
+                    - 'This item changed in the meantime: 35 are waiting now. Look
+                      at it again.'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:write
+      operationId: delete-api-inbound-queue-item
+  /api/inbound-queue/{item}/restore:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Restore Queued Item
+      description: 'Put a removed item back in the queue.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Exactly what the removal took comes back, also when units were put back since.
+        Repeating it changes nothing.
+
+
+        - `moved_item_id`: to undo a move to another destination or source that made
+        a second item, the ID of that second item. It is closed again
+
+
+        Responds 422 when its product was deleted, was queued again in the meantime,
+        or the moved item was changed.
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                moved_item_id:
+                  type: string
+                  nullable: true
+                operation_id:
+                  type: string
+              example:
+                moved_item_id: null
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+      parameters:
+      - name: item
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID of the queued item
+        example: '412'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      network:
+                        type: string
+                      tab:
+                        type: string
+                      destination_warehouse_id:
+                        type: integer
+                      destination:
+                        type: string
+                      stock_source:
+                        type: string
+                      product_id:
+                        type: integer
+                      product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                          is_archived:
+                            type: boolean
+                      listing_sku:
+                        type: string
+                        nullable: true
+                      remaining:
+                        type: integer
+                      added:
+                        type: integer
+                      reason:
+                        type: string
+                      reason_label:
+                        type: string
+                      note:
+                        type: string
+                      position:
+                        type: integer
+                      version:
+                        type: integer
+                      state:
+                        type: string
+                      source:
+                        type: string
+                      closed_at:
+                        type: string
+                        nullable: true
+                      created_by:
+                        type: string
+                      created_at:
+                        type: string
+                      status:
+                        type: string
+                      status_label:
+                        type: string
+                      status_detail:
+                        type: string
+                      can_add:
+                        type: integer
+                      available:
+                        type: integer
+                      at_network:
+                        type: integer
+                      inbound:
+                        type: integer
+                      case_pack:
+                        type: string
+                        nullable: true
+                      needs_listing_choice:
+                        type: boolean
+                      suggested:
+                        type: string
+                        nullable: true
+                example:
+                  data:
+                    id: 412
+                    network: amazon_fba
+                    tab: amazon
+                    destination_warehouse_id: 31
+                    destination: Amazon FBA US
+                    stock_source: warehouse
+                    product_id: 1842
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                      is_archived: false
+                    listing_sku: null
+                    remaining: 60
+                    added: 0
+                    reason: restock
+                    reason_label: Restock
+                    note: Needed before the spring sale
+                    position: 3
+                    version: 3
+                    state: open
+                    source: api
+                    closed_at: null
+                    created_by: Jordan Lee
+                    created_at: '2026-12-22T17:05:11+00:00'
+                    status: part_in_stock
+                    status_label: Part in stock
+                    status_detail: 48 of 60 available
+                    can_add: 48
+                    available: 48
+                    at_network: 12
+                    inbound: 0
+                    case_pack: null
+                    needs_listing_choice: false
+                    suggested: null
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: No query results for model [Item] 412
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue-item-restore
+  /api/inbound-queue/tabs:
+    get:
+      tags:
+      - Inbound Queue
+      summary: List Queue Destinations
+      description: 'The connected marketplace networks, their destinations, and how
+        many items wait at each. `stock_sources` says what a destination can be filled
+        from.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tabs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            key:
+                              type: string
+                            label:
+                              type: string
+                            destinations:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type: integer
+                                  name:
+                                    type: string
+                                  network:
+                                    type: string
+                                  integration_instance_id:
+                                    type: integer
+                                  country_code:
+                                    type: string
+                                  stock_sources:
+                                    type: array
+                                    items:
+                                      type: string
+                                  waiting:
+                                    type: integer
+                            waiting:
+                              type: integer
+                      reasons:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            value:
+                              type: string
+                            label:
+                              type: string
+                      shows_suggestions:
+                        type: boolean
+                example:
+                  data:
+                    tabs:
+                    - key: amazon
+                      label: Amazon
+                      destinations:
+                      - id: 31
+                        name: Amazon FBA US
+                        network: amazon_fba
+                        integration_instance_id: 4
+                        country_code: US
+                        stock_sources:
+                        - warehouse
+                        - awd
+                        waiting: 7
+                      - id: 32
+                        name: Amazon AWD US
+                        network: amazon_awd
+                        integration_instance_id: 4
+                        country_code: US
+                        stock_sources:
+                        - warehouse
+                        waiting: 2
+                      waiting: 9
+                    reasons:
+                    - value: restock
+                      label: Restock
+                    - value: multichannel
+                      label: Multichannel orders
+                    - value: test
+                      label: Test send
+                    - value: promotion
+                      label: Promotion
+                    shows_suggestions: true
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-inbound-queue-tabs
+  /api/inbound-queue/summary:
+    get:
+      tags:
+      - Inbound Queue
+      summary: Get Queue Summary
+      description: 'Totals of what waits for one marketplace: items, units, how many
+        can be sent now, and how many need attention.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: tab
+        in: query
+        schema:
+          type: string
+        description: Marketplace key from List Queue Destinations
+        example: amazon
+      - name: destination_warehouse_id
+        in: query
+        schema:
+          type: integer
+        description: Only this destination
+        example: '31'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: integer
+                      units:
+                        type: integer
+                      ready:
+                        type: integer
+                      attention:
+                        type: integer
+                example:
+                  data:
+                    items: 9
+                    units: 410
+                    ready: 6
+                    attention: 3
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      tab:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The tab field is required.
+                  errors:
+                    tab:
+                    - The tab field is required.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-inbound-queue-summary
+  /api/inbound-queue/products/{product}:
+    get:
+      tags:
+      - Inbound Queue
+      summary: Get Product Destinations
+      description: 'One product at every connected destination: whether it can be
+        sent there and why not, stock there, and what is queued already. There is
+        one row per destination and stock source. `source_available` is null when
+        the stock at that source is not known. `queued` adds up what waits and `entries`
+        lists each waiting item.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      parameters:
+      - name: product
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Product ID
+        example: '1842'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      available:
+                        type: integer
+                      destinations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            network:
+                              type: string
+                            stock_source:
+                              type: string
+                            source_available:
+                              type: integer
+                            eligible:
+                              type: boolean
+                            reason:
+                              type: string
+                              nullable: true
+                            at_network:
+                              type: integer
+                            inbound:
+                              type: integer
+                            case_pack:
+                              type: string
+                              nullable: true
+                            suggested:
+                              type: integer
+                            queued:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                quantity:
+                                  type: integer
+                                listing_sku:
+                                  type: string
+                                  nullable: true
+                                entries:
+                                  type: integer
+                            entries:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  id:
+                                    type: integer
+                                  listing_sku:
+                                    type: string
+                                    nullable: true
+                                  quantity:
+                                    type: integer
+                                  reason:
+                                    type: string
+                                  note:
+                                    type: string
+                example:
+                  data:
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                    available: 48
+                    destinations:
+                    - id: 31
+                      name: Amazon FBA US
+                      network: amazon_fba
+                      stock_source: warehouse
+                      source_available: 48
+                      eligible: true
+                      reason: null
+                      at_network: 12
+                      inbound: 0
+                      case_pack: null
+                      suggested: 60
+                      queued:
+                        id: 412
+                        quantity: 60
+                        listing_sku: null
+                        entries: 1
+                      entries:
+                      - id: 412
+                        listing_sku: null
+                        quantity: 60
+                        reason: restock
+                        note: Needed before the spring sale
+                    - id: 31
+                      name: Amazon FBA US, from AWD
+                      network: amazon_fba
+                      stock_source: awd
+                      source_available: 120
+                      eligible: true
+                      reason: null
+                      at_network: 12
+                      inbound: 0
+                      case_pack: null
+                      suggested: null
+                      queued: null
+                      entries: []
+        '404':
+          description: Not Found
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                example:
+                  message: No query results for model [Item] 412
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-inbound-queue-products-product
+  /api/inbound-queue/quantities:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Get Queued Quantities
+      description: 'Units still waiting for up to 1,000 products, as product ID, then
+        destination ID. Products with nothing waiting are left out. `data` counts
+        units from your own warehouses and `from_awd` units from Amazon AWD.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                product_ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                product_ids:
+                - 1842
+                - 1843
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      '1842':
+                        type: object
+                        properties:
+                          '31':
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              quantity:
+                                type: integer
+                              listing_sku:
+                                type: string
+                                nullable: true
+                              entries:
+                                type: integer
+                  from_awd:
+                    type: object
+                    properties: {}
+                example:
+                  data:
+                    '1842':
+                      '31':
+                        id: 412
+                        quantity: 60
+                        listing_sku: null
+                        entries: 1
+                  from_awd: {}
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      product_ids:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The product ids field is required.
+                  errors:
+                    product_ids:
+                    - The product ids field is required.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: post-api-inbound-queue-quantities
+  /api/inbound-queue/preview:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Preview Bulk Add to the Inbound Queue
+      description: 'What a selection of products looks like at one destination, before
+        queuing it. At most 500 rows are returned; `total` counts the whole selection.
+        `queued` adds up what waits and `entries` lists each waiting item.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `ids`: products to queue, or `apply_to_all: true` with `filters` (the product
+        list''s filters) for every match.
+
+        - `destination_warehouse_id` (required)
+
+        - `stock_source`: `warehouse` (default) sends from your own warehouses; `awd`
+        moves stock that already lies in Amazon AWD on to the FBA destination it feeds.
+
+
+        `read_at` in the answer is when it was read. Send it along with a bulk add
+        of the same selection.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                destination_warehouse_id:
+                  type: integer
+                stock_source:
+                  type: string
+                ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                destination_warehouse_id: 31
+                stock_source: warehouse
+                ids:
+                - 1842
+                - 1843
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      runs_in_background:
+                        type: boolean
+                      read_at:
+                        type: string
+                      rows:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            product_id:
+                              type: integer
+                            sku:
+                              type: string
+                            name:
+                              type: string
+                            available:
+                              type: integer
+                            eligible:
+                              type: boolean
+                            reason:
+                              type: string
+                              nullable: true
+                            at_network:
+                              type: integer
+                            inbound:
+                              type: integer
+                            case_pack:
+                              type: string
+                              nullable: true
+                            suggested:
+                              type: integer
+                            queued:
+                              type: string
+                              nullable: true
+                            entries:
+                              type: array
+                example:
+                  data:
+                    total: 2
+                    runs_in_background: false
+                    read_at: '2027-01-05T10:00:00Z'
+                    rows:
+                    - product_id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                      available: 48
+                      eligible: true
+                      reason: null
+                      at_network: 12
+                      inbound: 0
+                      case_pack: null
+                      suggested: 60
+                      queued: null
+                      entries: []
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      ids:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Select at least one product.
+                  errors:
+                    ids:
+                    - Select at least one product.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue-preview
+  /api/inbound-queue/bulk:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Bulk Add to the Inbound Queue
+      description: 'Queue a selection of any size for one destination, in the background.
+        Follow it with the returned tracked job ID.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `ids`: products to queue, or `apply_to_all: true` with `filters` (the product
+        list''s filters) for every match.
+
+        - `destination_warehouse_id` (required)
+
+        - `stock_source`: `warehouse` (default) sends from your own warehouses; `awd`
+        moves stock that already lies in Amazon AWD on to the FBA destination it feeds.
+
+        - `quantity_mode` (required): `later`, `same` (needs `quantity`) or `suggested`
+
+        - `quantity`, `reason`, `note`: the same for every product
+
+        - `on_duplicate`: `keep` (default) or `replace`
+
+        - `read_at`: when you read what is queued, from the preview. A product that
+        was added to a shipment or taken off the queue since then is not queued again,
+        and is reported as refused. Default: the time of this request.
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                destination_warehouse_id:
+                  type: integer
+                stock_source:
+                  type: string
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                quantity_mode:
+                  type: string
+                quantity:
+                  type: integer
+                reason:
+                  type: string
+                note:
+                  type: string
+                  nullable: true
+                on_duplicate:
+                  type: string
+                operation_id:
+                  type: string
+                read_at:
+                  type: string
+              example:
+                destination_warehouse_id: 31
+                stock_source: warehouse
+                ids:
+                - 1842
+                - 1843
+                quantity_mode: same
+                quantity: 24
+                reason: restock
+                note: null
+                on_duplicate: keep
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+                read_at: '2027-01-05T10:00:00Z'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tracked_job_log_id:
+                        type: integer
+                      total:
+                        type: integer
+                  message:
+                    type: string
+                example:
+                  data:
+                    tracked_job_log_id: 9921
+                    total: 2
+                  message: Adding 2 products to the inbound queue
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      quantity:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Enter the quantity for every product.
+                  errors:
+                    quantity:
+                    - Enter the quantity for every product.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue-bulk
+  /api/inbound-queue/offer:
+    get:
+      tags:
+      - Inbound Queue
+      summary: Get Queued Items for a Draft
+      description: 'The queued items that belong on an inbound draft. Send `draft_type`
+        and `draft_id` for a saved draft, or `destination_warehouse_id` when there
+        is none yet. Add `is_supplied=1` when a supplier ships it: your own stock
+        is then no limit and `available` is null.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `added` is what was put on this shipment from the queue before, `items` is
+        what still waits (empty when the shipment can no longer be changed), and `elsewhere`
+        counts items for other destinations or stock sources.
+
+
+        `draft_type`: `amazon_plan` (FBA and AWD inbound plans); for a shipment that
+        exists already also `walmart_wfs_inbound` or `amazon_awd_to_fba`. `draft_id`:
+        its ID.
+
+
+        `form_type` and `form_draft_id`: when a WFS create form was filled from a
+        Send Planner draft, `walmart_wfs_inbound` and that draft''s ID. The stock
+        it holds then counts as available.'
+      parameters:
+      - name: draft_type
+        in: query
+        schema:
+          type: string
+        description: Required without `destination_warehouse_id`
+        example: amazon_plan
+      - name: draft_id
+        in: query
+        schema:
+          type: integer
+        description: Required with `draft_type`
+        example: '905'
+      - name: destination_warehouse_id
+        in: query
+        schema:
+          type: integer
+        description: Required without `draft_type`
+        example: '31'
+      - name: source_warehouse_id
+        in: query
+        schema:
+          type: integer
+        description: Count only the stock of this warehouse
+        example: '2'
+      - name: stock_source
+        in: query
+        schema:
+          type: string
+        description: '`warehouse` (default) or `awd`; only with `destination_warehouse_id`'
+        example: warehouse
+      - name: form_type
+        in: query
+        schema:
+          type: string
+        description: 'With form_draft_id: the kind of create form'
+        example: walmart_wfs_inbound
+      - name: form_draft_id
+        in: query
+        schema:
+          type: integer
+        description: The Send Planner draft the form was filled from
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      draft:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          network:
+                            type: string
+                          destination_warehouse_id:
+                            type: integer
+                          status:
+                            type: string
+                      dismissed:
+                        type: boolean
+                      added:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            item_id:
+                              type: integer
+                            network:
+                              type: string
+                            tab:
+                              type: string
+                            destination_warehouse_id:
+                              type: integer
+                            destination:
+                              type: string
+                            stock_source:
+                              type: string
+                            product_id:
+                              type: integer
+                            product:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                name:
+                                  type: string
+                            listing_sku:
+                              type: string
+                            reason:
+                              type: string
+                            reason_label:
+                              type: string
+                            note:
+                              type: string
+                              nullable: true
+                            quantity:
+                              type: integer
+                            put_back:
+                              type: integer
+                            can_put_back:
+                              type: integer
+                            shipment:
+                              type: object
+                              properties:
+                                type:
+                                  type: string
+                                id:
+                                  type: integer
+                                name:
+                                  type: string
+                                route:
+                                  type: string
+                            hint:
+                              type: string
+                              nullable: true
+                            added_by:
+                              type: string
+                            added_at:
+                              type: string
+                            put_back_by:
+                              type: string
+                              nullable: true
+                            put_back_at:
+                              type: string
+                              nullable: true
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            network:
+                              type: string
+                            tab:
+                              type: string
+                            destination_warehouse_id:
+                              type: integer
+                            destination:
+                              type: string
+                            stock_source:
+                              type: string
+                            product_id:
+                              type: integer
+                            product:
+                              type: object
+                              properties:
+                                id:
+                                  type: integer
+                                sku:
+                                  type: string
+                                name:
+                                  type: string
+                                is_archived:
+                                  type: boolean
+                            listing_sku:
+                              type: string
+                              nullable: true
+                            remaining:
+                              type: integer
+                            added:
+                              type: integer
+                            reason:
+                              type: string
+                            reason_label:
+                              type: string
+                            note:
+                              type: string
+                            position:
+                              type: integer
+                            version:
+                              type: integer
+                            state:
+                              type: string
+                            source:
+                              type: string
+                            closed_at:
+                              type: string
+                              nullable: true
+                            created_by:
+                              type: string
+                            created_at:
+                              type: string
+                            status:
+                              type: string
+                            status_label:
+                              type: string
+                            status_detail:
+                              type: string
+                            can_add:
+                              type: integer
+                            available:
+                              type: integer
+                            at_network:
+                              type: integer
+                            inbound:
+                              type: integer
+                            case_pack:
+                              type: string
+                              nullable: true
+                            needs_listing_choice:
+                              type: boolean
+                            suggested:
+                              type: string
+                              nullable: true
+                      elsewhere:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            waiting:
+                              type: integer
+                            stock_source:
+                              type: string
+                example:
+                  data:
+                    draft:
+                      type: amazon_plan
+                      id: 905
+                      name: FBA plan Dec 29
+                      network: amazon_fba
+                      destination_warehouse_id: 31
+                      status: editable
+                    dismissed: false
+                    added:
+                    - id: 77
+                      item_id: 412
+                      network: amazon_fba
+                      tab: amazon
+                      destination_warehouse_id: 31
+                      destination: Amazon FBA US
+                      stock_source: warehouse
+                      product_id: 1842
+                      product:
+                        id: 1842
+                        sku: TOWEL-GREY-L
+                        name: Bath Towel, Grey, Large
+                      listing_sku: TOWEL-GREY-L-FBA
+                      reason: restock
+                      reason_label: Restock
+                      note: null
+                      quantity: 48
+                      put_back: 0
+                      can_put_back: 48
+                      shipment:
+                        type: amazon_plan
+                        id: 905
+                        name: FBA plan Dec 29
+                        route: /integrations/amazon/fba/draft-inbound-plans/905
+                      hint: null
+                      added_by: Jordan Lee
+                      added_at: '2026-12-29T09:12:00+00:00'
+                      put_back_by: null
+                      put_back_at: null
+                    items:
+                    - id: 412
+                      network: amazon_fba
+                      tab: amazon
+                      destination_warehouse_id: 31
+                      destination: Amazon FBA US
+                      stock_source: warehouse
+                      product_id: 1842
+                      product:
+                        id: 1842
+                        sku: TOWEL-GREY-L
+                        name: Bath Towel, Grey, Large
+                        is_archived: false
+                      listing_sku: null
+                      remaining: 60
+                      added: 0
+                      reason: restock
+                      reason_label: Restock
+                      note: Needed before the spring sale
+                      position: 3
+                      version: 3
+                      state: open
+                      source: api
+                      closed_at: null
+                      created_by: Jordan Lee
+                      created_at: '2026-12-22T17:05:11+00:00'
+                      status: part_in_stock
+                      status_label: Part in stock
+                      status_detail: 48 of 60 available
+                      can_add: 48
+                      available: 48
+                      at_network: 12
+                      inbound: 0
+                      case_pack: null
+                      needs_listing_choice: false
+                      suggested: null
+                    elsewhere:
+                    - id: 31
+                      name: Amazon FBA US, from AWD
+                      waiting: 1
+                      stock_source: awd
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      draft_type:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The draft type field is required when destination warehouse
+                    id is not present.
+                  errors:
+                    draft_type:
+                    - The draft type field is required when destination warehouse
+                      id is not present.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-inbound-queue-offer
+  /api/inbound-queue/offer/apply:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Add Queued Items to a Draft
+      description: 'Put queued items on a saved inbound draft. This marks the units
+        as added: they leave the waiting list, and nothing changes that by itself
+        later. Adding part of an item leaves the rest waiting. An item can be added
+        once, also when two people add it to two drafts at the same moment.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        A line that already holds the product is raised to the queued quantity, never
+        added on top of it. Every item gets its own result. When `needs_listing_choice`
+        is true, send it again with one of `listing_choices` as `listing_sku`.
+
+
+        `draft_type`: `amazon_plan` (FBA and AWD inbound plans). `draft_id`: its ID.
+
+
+        - `items[].id`, `items[].quantity` (required): whole units, at most what still
+        waits
+
+        - `items[].version` (required): the item''s `version` as you last read it.
+        When the item was changed or added elsewhere since, it is refused, so the
+        same request sent twice counts once
+
+        - `items[].listing_sku`
+
+
+        Walmart WFS shipments and AWD to FBA moves have no saved draft: send `inbound_queue`
+        with the request that creates them.
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                draft_type:
+                  type: string
+                draft_id:
+                  type: integer
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      quantity:
+                        type: integer
+                      version:
+                        type: integer
+                      listing_sku:
+                        type: string
+                        nullable: true
+                operation_id:
+                  type: string
+              example:
+                draft_type: amazon_plan
+                draft_id: 905
+                items:
+                - id: 412
+                  quantity: 48
+                  version: 3
+                  listing_sku: null
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        result:
+                          type: string
+                        quantity:
+                          type: integer
+                        message:
+                          type: string
+                          nullable: true
+                        needs_listing_choice:
+                          type: boolean
+                        listing_choices:
+                          type: array
+                example:
+                  data:
+                  - id: 412
+                    result: added
+                    quantity: 48
+                    message: null
+                    needs_listing_choice: false
+                    listing_choices: []
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: Choose at least one item.
+                  errors:
+                    items:
+                    - Choose at least one item.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue-offer-apply
+  /api/inbound-queue/offer/dismiss:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Skip Queued Items on a Draft
+      description: 'Leave the queued items off this draft; they stay in the queue.
+        Send `dismissed: false` to offer them again.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `draft_type`: `amazon_plan` (FBA and AWD inbound plans). `draft_id`: its ID.
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                draft_type:
+                  type: string
+                draft_id:
+                  type: integer
+                dismissed:
+                  type: boolean
+                operation_id:
+                  type: string
+              example:
+                draft_type: amazon_plan
+                draft_id: 905
+                dismissed: true
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dismissed:
+                        type: boolean
+                example:
+                  data:
+                    dismissed: true
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '422': *id004
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue-offer-dismiss
+  /api/inbound-queue/additions/{addition}/put-back:
+    post:
+      tags:
+      - Inbound Queue
+      summary: Put Units Back in the Queue
+      description: 'Let units that were added to a shipment wait again. The shipment
+        itself is not changed.
+
+
+        :::info[Required scope: `send-plans:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        - `quantity` (required): whole units, at most `can_put_back`
+
+        - `expected_put_back` (required): the `put_back` you last read. When it is
+        something else by now, the answer is 422 and nothing changes, so the same
+        request sent twice counts once
+
+
+        `operation_id`: optional UUID. Send the same one again when you got no answer:
+        the first answer is returned and nothing changes twice. The same id with another
+        body gets 409 `operation_id_reused`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity:
+                  type: integer
+                expected_put_back:
+                  type: integer
+                operation_id:
+                  type: string
+              example:
+                quantity: 48
+                expected_put_back: 0
+                operation_id: 6f1f2c1e-3b0f-4d53-9a53-0a4c1d7be210
+      parameters:
+      - name: addition
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The `id` from List Items Added to Shipments
+        example: '77'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      item_id:
+                        type: integer
+                      network:
+                        type: string
+                      tab:
+                        type: string
+                      destination_warehouse_id:
+                        type: integer
+                      destination:
+                        type: string
+                      stock_source:
+                        type: string
+                      product_id:
+                        type: integer
+                      product:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          sku:
+                            type: string
+                          name:
+                            type: string
+                      listing_sku:
+                        type: string
+                      reason:
+                        type: string
+                      reason_label:
+                        type: string
+                      note:
+                        type: string
+                        nullable: true
+                      quantity:
+                        type: integer
+                      put_back:
+                        type: integer
+                      can_put_back:
+                        type: integer
+                      shipment:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                          id:
+                            type: integer
+                          name:
+                            type: string
+                          route:
+                            type: string
+                      hint:
+                        type: string
+                        nullable: true
+                      added_by:
+                        type: string
+                      added_at:
+                        type: string
+                      put_back_by:
+                        type: string
+                      put_back_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 77
+                    item_id: 412
+                    network: amazon_fba
+                    tab: amazon
+                    destination_warehouse_id: 31
+                    destination: Amazon FBA US
+                    stock_source: warehouse
+                    product_id: 1842
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                    listing_sku: TOWEL-GREY-L-FBA
+                    reason: restock
+                    reason_label: Restock
+                    note: null
+                    quantity: 48
+                    put_back: 48
+                    can_put_back: 0
+                    shipment:
+                      type: amazon_plan
+                      id: 905
+                      name: FBA plan Dec 29
+                      route: /integrations/amazon/fba/draft-inbound-plans/905
+                    hint: null
+                    added_by: Jordan Lee
+                    added_at: '2026-12-29T09:12:00+00:00'
+                    put_back_by: Jordan Lee
+                    put_back_at: '2026-12-29T10:03:00+00:00'
+                  message: 48 wait in the queue again. The shipment itself was not
+                    changed.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      quantity:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: 48 of these units were put back already. Look at it again.
+                  errors:
+                    quantity:
+                    - 48 of these units were put back already. Look at it again.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: send-plans:write
+      operationId: post-api-inbound-queue-additions-addition-put-back
+  /api/inbound-queue/additions:
+    get:
+      tags:
+      - Inbound Queue
+      summary: List Items Added to Shipments
+      description: 'What was put on shipments from the queue, newest first: the units,
+        the shipment, who added them and when.
+
+
+        :::info[Required scope: `send-plans:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `quantity` was added, `put_back` was put back since, and `can_put_back` is
+        the most that can still be put back. `shipment.id` is null when no shipment
+        was recorded, for example because the marketplace refused it. `hint` says
+        when the shipment was cancelled, deleted or holds fewer units now. It is only
+        a hint: nothing is put back by itself.'
+      parameters:
+      - name: filter[tab]
+        in: query
+        schema:
+          type: string
+        description: '`amazon` or `walmart`'
+        example: amazon
+      - name: filter[destination_warehouse_id]
+        in: query
+        schema:
+          type: integer
+        description: One destination
+        example: '31'
+      - name: filter[product_id]
+        in: query
+        schema:
+          type: integer
+        description: One product
+        example: '1842'
+      - name: filter[draft_type]
+        in: query
+        schema:
+          type: string
+        description: 'With `filter[draft_id]`: one shipment'
+        example: amazon_plan
+      - name: filter[draft_id]
+        in: query
+        schema:
+          type: integer
+        description: The shipment's ID
+        example: '905'
+      - name: page
+        in: query
+        schema:
+          type: integer
+        description: Page
+        example: '1'
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+        description: Rows per page, up to 200
+        example: '10'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_page:
+                    type: integer
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        item_id:
+                          type: integer
+                        network:
+                          type: string
+                        tab:
+                          type: string
+                        destination_warehouse_id:
+                          type: integer
+                        destination:
+                          type: string
+                        stock_source:
+                          type: string
+                        product_id:
+                          type: integer
+                        product:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            sku:
+                              type: string
+                            name:
+                              type: string
+                        listing_sku:
+                          type: string
+                        reason:
+                          type: string
+                        reason_label:
+                          type: string
+                        note:
+                          type: string
+                          nullable: true
+                        quantity:
+                          type: integer
+                        put_back:
+                          type: integer
+                        can_put_back:
+                          type: integer
+                        shipment:
+                          type: object
+                          properties:
+                            type:
+                              type: string
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            route:
+                              type: string
+                        hint:
+                          type: string
+                          nullable: true
+                        added_by:
+                          type: string
+                        added_at:
+                          type: string
+                        put_back_by:
+                          type: string
+                          nullable: true
+                        put_back_at:
+                          type: string
+                          nullable: true
+                  from:
+                    type: integer
+                  last_page:
+                    type: integer
+                  per_page:
+                    type: integer
+                  to:
+                    type: integer
+                  total:
+                    type: integer
+                example:
+                  current_page: 1
+                  data:
+                  - id: 77
+                    item_id: 412
+                    network: amazon_fba
+                    tab: amazon
+                    destination_warehouse_id: 31
+                    destination: Amazon FBA US
+                    stock_source: warehouse
+                    product_id: 1842
+                    product:
+                      id: 1842
+                      sku: TOWEL-GREY-L
+                      name: Bath Towel, Grey, Large
+                    listing_sku: TOWEL-GREY-L-FBA
+                    reason: restock
+                    reason_label: Restock
+                    note: null
+                    quantity: 48
+                    put_back: 0
+                    can_put_back: 48
+                    shipment:
+                      type: amazon_plan
+                      id: 905
+                      name: FBA plan Dec 29
+                      route: /integrations/amazon/fba/draft-inbound-plans/905
+                    hint: null
+                    added_by: Jordan Lee
+                    added_at: '2026-12-29T09:12:00+00:00'
+                    put_back_by: null
+                    put_back_at: null
+                  from: 1
+                  last_page: 1
+                  per_page: 10
+                  to: 1
+                  total: 1
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: send-plans:read
+      operationId: get-api-inbound-queue-additions
   /api/3pl-inventory/integration-instances/{integrationInstance}/summary:
     get:
       tags:
@@ -2390806,6 +2393770,7 @@ x-tagGroups:
   - Cost Change Inbox
   - Inventory Debt
   - Send Planner
+  - Inbound Queue
   - 3PL Inventory Comparison
   - Network Inventory
   - Supply Map
