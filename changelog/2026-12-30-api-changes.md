@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-30
-description: This release includes 27 additions, 38 changes.
+description: This release includes 40 additions, 38 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-30
 ---
 
-This release includes 27 additions, 38 changes.
+This release includes 40 additions, 38 changes.
 
 <!-- truncate -->
 
@@ -14,10 +14,16 @@ This release includes 27 additions, 38 changes.
 
 ## Added
 
+### Adjustments & Transfers
+- `PATCH /api/warehouses/transfers/{transfer}/lines/{warehouse_transfer_line}` — Update Transfer Line
+
 ### BILL.com
 - `DELETE /api/billcom/payments/allocations/{allocation}/recorded-as` — Unlink Recorded Payment from BILL Payment
 - `PUT /api/billcom/payments/allocations/{allocation}/recorded-as` — Link Recorded Payment to BILL Payment
 - `PUT /api/billcom/payments/recorded/{payment}/made-by-bill` — Say Whether BILL Made a Payment
+
+### Inbound Shipments
+- `PATCH /api/inbound-shipments/{inbound_shipment}/lines/{inbound_shipment_line}` — Update Inbound Shipment Line
 
 ### Integration Instances
 - `GET /api/integration-instances/{integration_instance}/order-start-hours` — Get Left Out Order Start Hours
@@ -41,11 +47,24 @@ This release includes 27 additions, 38 changes.
 ### Merged Shipments
 - `PUT /api/sales-orders/{salesOrder}/channel-payment-matches/{channelPaymentMatch}` — Decide Whether Two Payments Are the Same
 
+### MRP Planning
+- `POST /api/manufacturing/mrp/planned-orders/release/preview` — Preview Release of Planned Orders
+
+### Payment Check
+- `GET /api/bills/{id}/provider-payment-check` — Get Bill Payment Check
+- `PUT /api/bills/{id}/provider-payment-check` — Answer Bill Payment Check
+- `GET /api/provider-payment-checks` — Count Bills Waiting For A Payment Check
+- `GET /api/purchase-invoices/{id}/provider-payment-check` — Get Purchase Invoice Payment Check
+- `PUT /api/purchase-invoices/{id}/provider-payment-check` — Answer Purchase Invoice Payment Check
+
 ### Payment Runs
 - `POST /api/payment-runs/{id}/items/{itemId}/take-out` — Take Bill Out of Payment Run
 
 ### Product Lifecycle
 - `POST /api/v2/clearance-plans/{id}/confirm-sold-units` — Confirm Sold Units
+
+### Sales Credits
+- `PATCH /api/sales-credits/{sales_credit}/lines/{sales_credit_line}` — Update Sales Credit Line
 
 ### Sales Orders
 - `GET /api/v2/sales-orders/{salesOrder}/product-prices` — Get Product Prices for Sales Order
@@ -56,9 +75,15 @@ This release includes 27 additions, 38 changes.
 - `POST /api/magento2/integration-instances/{magento2IntegrationInstance}/open-charges/{salesOrderFulfillment}/check` — Check Open Charge
 - `POST /api/magento2/integration-instances/{magento2IntegrationInstance}/open-charges/{salesOrderFulfillment}/close` — Mark Open Charge as Paid
 - `POST /api/magento2/integration-instances/{magento2IntegrationInstance}/open-charges/{salesOrderFulfillment}/take-back-paid` — Take Back Already Paid
+- `POST /api/magento2/integration-instances/{magento2IntegrationInstance}/pending-fulfillments/bulk-push` — Push or Mark Pending Fulfillments
 
 ### ShipMyOrders
 - `GET /api/shipmyorders/invoices/process-all` — Count Open ShipMyOrders Invoices
+
+### Warehouses
+- `DELETE /api/v2/lpns/{warehouseLpn}/contents/{content}` — Remove Product from LPN
+- `PUT /api/v2/lpns/{warehouseLpn}/contents/{content}` — Change Quantity on LPN
+- `POST /api/v2/lpns/{warehouseLpn}/contents/{content}/transfer` — Transfer Product to Another LPN
 
 ### Worldpay
 - `POST /api/worldpay/transactions/{id}/refund-outcome` — Record Worldpay Refund Outcome
