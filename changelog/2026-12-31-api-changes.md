@@ -1,21 +1,52 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 1 change.
+description: This release includes 21 additions, 3 changes.
 authors: [product-team]
-tags: [changed]
+tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 1 change.
+This release includes 21 additions, 3 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
+
+## Added
+
+### Lot Compliance
+- `POST /api/v2/retention-sample-destinations` — Create Sample Destination
+- `PATCH /api/v2/retention-sample-destinations/{destination}` — Update Sample Destination
+- `POST /api/v2/retention-sample-library-setup` — Set Up Sample Library
+- `POST /api/v2/retention-sample-locations` — Create Sample Storage Location
+- `PATCH /api/v2/retention-sample-locations/{location}` — Update Sample Storage Location
+- `POST /api/v2/retention-sample-types` — Create Sample Type
+- `PATCH /api/v2/retention-sample-types/{type}` — Update Sample Type
+- `POST /api/v2/retention-samples` — Create Sample Outside Stock
+- `GET /api/v2/retention-samples/for-purchase-order/{purchase_order}` — List Samples For Purchase Order
+- `GET /api/v2/retention-samples/for-sales-order/{sales_order}` — List Samples For Sales Order
+- `GET /api/v2/retention-samples/options` — Get Sample Options
+- `DELETE /api/v2/retention-samples/{sample}` — Delete Sample
+- `GET /api/v2/retention-samples/{sample}` — Get Sample
+- `PATCH /api/v2/retention-samples/{sample}` — Update Sample
+- `POST /api/v2/retention-samples/{sample}/photos` — Upload Sample Photo
+- `DELETE /api/v2/retention-samples/{sample}/photos/{photo}` — Delete Sample Photo
+- `PATCH /api/v2/retention-samples/{sample}/photos/{photo}` — Make Sample Photo The Main Picture
+- `GET /api/v2/retention-samples/{sample}/submissions` — List Sample Submissions
+- `POST /api/v2/retention-samples/{sample}/submissions` — Create Sample Submission
+- `DELETE /api/v2/retention-samples/{sample}/submissions/{submission}` — Delete Sample Submission
+- `PATCH /api/v2/retention-samples/{sample}/submissions/{submission}` — Update Sample Submission
 
 ## Changed
 
 ### Freight
 - `GET /api/freight/shipments` — List Freight Loads
   - new parameter(s): `filter[purchase_order_id]`
+
+### Lot Compliance
+- `GET /api/v2/retention-samples` — List Retention Samples
+  - new parameter(s): `filter[customer_id]`, `filter[overdue]`, `filter[purchase_order_id]`, `filter[sales_order_id]`, `filter[sample_type_id]`
+- `GET /api/v2/retention-samples/export` — Export Retention Samples
+  - new parameter(s): `filter[customer_id]`, `filter[overdue]`, `filter[purchase_order_id]`, `filter[sales_order_id]`, `filter[sample_type_id]`
 
 _Spec version 1.0.0 → 1.0.0._
