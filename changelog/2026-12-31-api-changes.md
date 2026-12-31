@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 57 additions, 5 changes.
+description: This release includes 70 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 57 additions, 5 changes.
+This release includes 70 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -81,6 +81,21 @@ This release includes 57 additions, 5 changes.
 - `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/decision` — Record Proof Answer
 - `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/resend` — Resend Proof Link
 - `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/turn-off` — Turn Off Proof Link
+
+### USPS
+- `GET /api/stamps-endicia/instances` — List Stamps.com / Endicia Accounts
+- `POST /api/stamps-endicia/instances` — Create Stamps.com / Endicia Account
+- `DELETE /api/stamps-endicia/instances/{integrationInstance}` — Delete Stamps.com / Endicia Account
+- `PUT /api/stamps-endicia/instances/{integrationInstance}` — Update Stamps.com / Endicia Account
+- `POST /api/stamps-endicia/instances/{integrationInstance}/authorize` — Authorize Stamps.com / Endicia Account
+- `POST /api/stamps-endicia/instances/{integrationInstance}/test` — Test Stamps.com / Endicia Account
+- `GET /api/usps/instances` — List USPS Business Accounts
+- `POST /api/usps/instances` — Create USPS Business Account
+- `DELETE /api/usps/instances/{integrationInstance}` — Delete USPS Business Account
+- `PUT /api/usps/instances/{integrationInstance}` — Update USPS Business Account
+- `PUT /api/usps/instances/{integrationInstance}/account` — Save USPS Account Numbers
+- `POST /api/usps/instances/{integrationInstance}/authorize` — Authorize USPS Business Account
+- `POST /api/usps/instances/{integrationInstance}/test` — Test USPS Business Account
 
 ### Walmart
 - `GET /api/walmart/{integrationInstance}/deals` — List Deals
