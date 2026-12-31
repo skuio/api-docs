@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 24 additions, 5 changes.
+description: This release includes 27 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 24 additions, 5 changes.
+This release includes 27 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -40,6 +40,15 @@ This release includes 24 additions, 5 changes.
 - `POST /api/v2/retention-samples/{sample}/submissions` — Create Sample Submission
 - `DELETE /api/v2/retention-samples/{sample}/submissions/{submission}` — Delete Sample Submission
 - `PATCH /api/v2/retention-samples/{sample}/submissions/{submission}` — Update Sample Submission
+
+### Payment Check
+- `GET /api/paid-there-questions` — List Bills Paid in the Accounting Software
+
+### PayPal
+- `POST /api/public/paypal/pay/{token}/check` — Check a PayPal Payment
+
+### Sales Invoices
+- `PUT /api/sales-payment-requests/{salesPaymentRequest}/handed-over` — Mark Payment Request as Handed Over
 
 ### Sales Order Lines
 - `GET /api/v2/sales-order-lines/{salesOrderLine}/serial-suggestion` — Suggest Serial Numbers for a Line
