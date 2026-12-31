@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 27 additions, 5 changes.
+description: This release includes 34 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 27 additions, 5 changes.
+This release includes 34 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -52,6 +52,15 @@ This release includes 27 additions, 5 changes.
 
 ### Sales Order Lines
 - `GET /api/v2/sales-order-lines/{salesOrderLine}/serial-suggestion` — Suggest Serial Numbers for a Line
+
+### Walmart
+- `GET /api/walmart/{integrationInstance}/deals` — List Deals
+- `PUT /api/walmart/{integrationInstance}/deals/listings/{productListingId}/override` — Set Deal Override for a Listing
+- `POST /api/walmart/{integrationInstance}/deals/preview` — Preview Deal Rules
+- `PUT /api/walmart/{integrationInstance}/deals/rules` — Save Deal Rules
+- `POST /api/walmart/{integrationInstance}/deals/sync` — Check Walmart for Deals
+- `POST /api/walmart/{integrationInstance}/deals/{deal}/join` — Join Deal
+- `POST /api/walmart/{integrationInstance}/deals/{deal}/leave` — Leave Deal
 
 ## Changed
 
