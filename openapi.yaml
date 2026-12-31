@@ -52967,6 +52967,14 @@ paths:
         **Answer Whether a Xero Payment Is the Same One**.
 
 
+        `waiting_quickbooks_payments` lists other payments in QuickBooks that wait
+        until someone says whether the QuickBooks payment named in `last_sync_error`
+        is the same money as this one (`push_hold_reason` is `check_quickbooks_payment`):
+        `[{number, amount, currency_code, payment_date}]`. `number` is the payment''s
+        id in QuickBooks. `amount`, `currency_code` and `payment_date` are null when
+        SKU.io doesn''t know them. The list is empty when nothing waits.
+
+
         More values of `push_hold_reason`; treat a value you don''t know as "held
         back" and show `last_sync_error`:
 
@@ -53160,6 +53168,8 @@ paths:
                         waiting_xero_payment:
                           type: string
                           nullable: true
+                        waiting_quickbooks_payments:
+                          type: array
                         last_sync_error:
                           type: string
                           nullable: true
@@ -53218,6 +53228,7 @@ paths:
                     status: synced
                     push_hold_reason: null
                     waiting_xero_payment: null
+                    waiting_quickbooks_payments: []
                     last_sync_error: null
                     created_at: '2026-06-14T08:58:00+00:00'
                     ledger_posting:
@@ -54456,6 +54467,18 @@ paths:
         the field, not the batch list.
 
 
+        **`documents_not_in_imported_journal`** (a journal brought in from the old
+        system only): a document with `may_be_back_again: true` was not sent, as it
+        may be one that was deleted or cancelled here while the journal still has
+        it. `may_be` names that one (`id`, `reference`, `total`, and `may_be_any`
+        when every later document is asked about because its number is not known),
+        or is null when none is left. `can_be_other` is false when another document
+        was sent because this one was the deleted one. A person answers with POST
+        /api/ledger/batches/{batch}/imported-journal-answers. **`imported_journal_answers`**
+        lists what was answered: `id`, `entry_id`, `reference`, `total`, `answer`
+        (`same`, `other` or `not_back`, which is about the deleted document) and `can_take_back`.
+
+
         **Authentication:** Requires Bearer token.
 
 
@@ -55515,6 +55538,248 @@ paths:
         '422': *id004
       x-required-scope: accounting:write
       operationId: post-api-ledger-batches-batch-rebuild
+  /api/ledger/batches/{batch}/imported-journal-answers:
+    post:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Answer Whether the Imported Journal Has a Document
+      description: 'A month brought in from the old system is one journal. A document
+        of that month that came in after another one was deleted may be that one,
+        so it is held and nothing is sent for it. A person says what it is.
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        **Body:**
+
+        - `answer`: `same` (the journal already has it; nothing is sent), `other`
+        (it is sent like any other document) or `not_back` (like `other`, and nobody
+        is asked about the deleted document again)
+
+        - `entry_id` and `total`: as `documents_not_in_imported_journal` of the batch
+        shows them. The answer holds only for that amount.
+
+        - `deleted_id`: the `may_be.id` of the page. Required unless the answer is
+        `other`.
+
+
+        `422` with a `reason` when nothing was changed: `not_asked`, `changed`, `none_left`,
+        `later_one_went`, `month_locked` or `busy`.
+
+
+        **Authentication:** a person signed in to SKU.io. An API token gets `403`
+        with `reason: person_required`.
+
+
+        Permission: requires `accounting.sync`.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                answer:
+                  type: string
+                entry_id:
+                  type: integer
+                total:
+                  type: string
+                deleted_id:
+                  type: integer
+              example:
+                answer: same
+                entry_id: 5123
+                total: '100.0000'
+                deleted_id: 880
+      parameters:
+      - name: batch
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Ledger batch ID (numeric).
+        example: '57'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                  message:
+                    type: string
+                example:
+                  data: []
+                  message: Noted. The imported journal already has this document,
+                    so nothing is sent for it.
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    type: string
+                example:
+                  message: 'Nothing was changed. Only a person can say whether the
+                    imported journal already has this document: open the batch in
+                    SKU.io under Accounting and answer there.'
+                  reason: person_required
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    type: string
+                example:
+                  message: Nothing was changed. Somebody answered this already, or
+                    the document changed. Look at the page again.
+                  reason: not_asked
+        '429': *id001
+        '401': *id002
+        '404': *id003
+      x-required-scope: accounting:write
+      operationId: post-api-ledger-batches-batch-imported-journal-answers
+  /api/ledger/batches/{batch}/imported-journal-answers/{answerId}:
+    delete:
+      tags:
+      - Ledger (Accounting v2)
+      summary: Take Back an Answer About the Imported Journal
+      description: 'The document is asked about again. Possible while the month is
+        open and nothing was sent because of the answer (`can_take_back` in `imported_journal_answers`
+        of the batch).
+
+
+        :::info[Required scope: `accounting:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `422` with a `reason` when nothing was changed: `no_answer`, `journal_replaced`,
+        `month_locked_since`, `later_one_went`, `sent` or `busy`.
+
+
+        **Authentication:** a person signed in to SKU.io. An API token gets `403`
+        with `reason: person_required`.
+
+
+        Permission: requires `accounting.sync`.'
+      parameters:
+      - name: batch
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Ledger batch ID (numeric).
+        example: '57'
+      - name: answerId
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: The id of the answer, as the batch shows it.
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                  message:
+                    type: string
+                example:
+                  data: []
+                  message: Your answer was taken back.
+        '403':
+          description: Forbidden
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    type: string
+                example:
+                  message: 'Nothing was changed. Only a person can say whether the
+                    imported journal already has this document: open the batch in
+                    SKU.io under Accounting and answer there.'
+                  reason: person_required
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    type: string
+                example:
+                  message: Nothing was changed. This answer was taken back already,
+                    or its document is gone.
+                  reason: no_answer
+        '429': *id001
+        '401': *id002
+        '404': *id003
+      x-required-scope: accounting:write
+      operationId: delete-api-ledger-batches-batch-imported-journal-answers-answerid
   /api/ledger/accounts/roles:
     get:
       tags:
@@ -749571,7 +749836,13 @@ paths:
         `no`, it dispatches them as usual. `no` is refused on the location the Amazon
         app itself manages: that object is reported with success: false and an error,
         nothing in it is saved, and the request still returns 200 with a top-level
-        success of false.'
+        success of false.
+
+
+        Refused locations: the call still answers 200. success is false, each refused
+        location has its reason in data.results, and warnings lists the same reasons,
+        keyed ids.{shopify_location_id}.id. warnings is left out when nothing was
+        refused.'
       requestBody:
         content:
           application/json:
@@ -749621,68 +749892,67 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  success:
-                    type: boolean
-                  message:
-                    type: string
-                  data:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 200 OK
+                  value:
+                    success: true
+                    message: Updated 3 mapping(s)
+                    data:
                       results:
-                        type: array
-                        items:
-                          type: object
-                          properties:
-                            shopify_location_id:
-                              type: integer
-                            location_name:
-                              type: string
-                            success:
-                              type: boolean
-                            warehouse_id:
-                              type: integer
-                            no_warehouse_needed:
-                              type: boolean
-                            amazon_mcf_setting:
-                              type: string
-                              nullable: true
+                      - shopify_location_id: 74469278
+                        location_name: Main Warehouse
+                        success: true
+                        warehouse_id: 2
+                        no_warehouse_needed: false
+                        amazon_mcf_setting: null
+                      - shopify_location_id: 74469279
+                        location_name: Retail Store
+                        success: true
+                        warehouse_id: null
+                        no_warehouse_needed: false
+                        amazon_mcf_setting: 'no'
+                      - shopify_location_id: 74469280
+                        location_name: Loyalty App Pickup
+                        success: true
+                        warehouse_id: null
+                        no_warehouse_needed: true
+                        amazon_mcf_setting: null
                       summary:
-                        type: object
-                        properties:
-                          total:
-                            type: integer
-                          successful:
-                            type: integer
-                          failed:
-                            type: integer
-                example:
-                  success: true
-                  message: Updated 3 mapping(s)
-                  data:
-                    results:
-                    - shopify_location_id: 74469278
-                      location_name: Main Warehouse
-                      success: true
-                      warehouse_id: 2
-                      no_warehouse_needed: false
-                      amazon_mcf_setting: null
-                    - shopify_location_id: 74469279
-                      location_name: Retail Store
-                      success: true
-                      warehouse_id: null
-                      no_warehouse_needed: false
-                      amazon_mcf_setting: 'no'
-                    - shopify_location_id: 74469280
-                      location_name: Loyalty App Pickup
-                      success: true
-                      warehouse_id: null
-                      no_warehouse_needed: true
-                      amazon_mcf_setting: null
-                    summary:
-                      total: 3
-                      successful: 3
-                      failed: 0
+                        total: 3
+                        successful: 3
+                        failed: 0
+                example-1:
+                  summary: 200 OK - one location refused
+                  value:
+                    success: false
+                    message: Updated 1 mapping(s), 1 failed
+                    data:
+                      results:
+                      - shopify_location_id: 74469278
+                        location_name: Main Warehouse
+                        success: true
+                        warehouse_id: 2
+                        no_warehouse_needed: false
+                        amazon_mcf_setting: null
+                      - shopify_location_id: 74469279
+                        location_name: Amazon MCF
+                        success: false
+                        error: '"Amazon MCF" is the location of Amazon''s Multi-Channel
+                          Fulfillment app, so Amazon ships every order there. It cannot
+                          be set to No.'
+                      summary:
+                        total: 2
+                        successful: 1
+                        failed: 1
+                    warnings:
+                      ids.74469279.id:
+                      - message: '"Amazon MCF" is the location of Amazon''s Multi-Channel
+                          Fulfillment app, so Amazon ships every order there. It cannot
+                          be set to No.'
+                        code: IsUnacceptable
+                        data:
+                          resource_number: Amazon MCF
         '422':
           description: Unprocessable Entity
           headers:
@@ -1688641,6 +1688911,138 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: put-api-sales-orders-salesorder-channel-payment-matches-channelpaymentmatch
+  /api/sales-orders/{salesOrder}/payment-disputes/{paymentDispute}/ask-again:
+    post:
+      tags:
+      - Merged Shipments
+      summary: Ask the Customer Again After a Lost Dispute (Order)
+      description: 'Have the customer owe the payment of a lost dispute again. The
+        sales order lists its disputed Stripe and PayPal payments in `payment_disputes`
+        (`outcome`: `open`, `won` or `lost`). Nothing becomes owed by itself: this
+        request takes the payment off, so the order no longer counts as paid. The
+        customer is not told.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Only when `can_ask_again` is true. Otherwise `ask_again_refusal` says why,
+        for example when only a part of the payment was taken back, or part of it
+        was refunded before.
+
+
+        `payment_id` (integer) and `amount` (number) are required: send `payment_id`
+        and `payment_amount` as the dispute shows them. When they no longer match,
+        nothing changes.
+
+
+        Sent again, it changes nothing and answers `is_new: false`. `notes` lists
+        what is left for a person to look at, for example a payment that the accounting
+        software keeps because its month is closed.
+
+
+        Authentication: Requires Bearer token.
+
+
+        **Requires permission:** `sales_orders.manage_payments`
+
+
+        Returns 422 on `payment_dispute` when the payment can''t be taken off.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                payment_id:
+                  type: integer
+                amount:
+                  type: integer
+              example:
+                payment_id: 7
+                amount: 1000
+      parameters:
+      - name: salesOrder
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales Order ID
+        example: '500'
+      - name: paymentDispute
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID from `payment_disputes` on the sales order
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      is_new:
+                        type: boolean
+                      notes:
+                        type: array
+                example:
+                  message: 'The payment came off, so the customer owes it again. They
+                    have not been told: send the invoice or a payment request.'
+                  data:
+                    is_new: true
+                    notes: []
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      payment_dispute:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The payment has changed since you opened this window. Nothing
+                    was changed. Load the page again and look at the amount.
+                  errors:
+                    payment_dispute:
+                    - The payment has changed since you opened this window. Nothing
+                      was changed. Load the page again and look at the amount.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:write
+      operationId: post-api-sales-orders-salesorder-payment-disputes-paymentdispute-ask-again
   /api/sales-orders/{salesOrderId}/payments:
     post:
       tags:
@@ -1702022,6 +1702424,138 @@ paths:
         '404': *id003
       x-required-scope: orders:write
       operationId: post-api-sales-invoices-salesinvoice-allocations
+  /api/sales-invoices/{salesInvoice}/payment-disputes/{paymentDispute}/ask-again:
+    post:
+      tags:
+      - Sales Invoices
+      summary: Ask the Customer Again After a Lost Dispute (Invoice)
+      description: 'Have the customer owe the payment of a lost dispute again. The
+        sales invoice lists its disputed Stripe and PayPal payments in `payment_disputes`
+        (`outcome`: `open`, `won` or `lost`). Nothing becomes owed by itself: this
+        request takes the payment off, so the invoice no longer counts as paid. The
+        customer is not told.
+
+
+        :::info[Required scope: `orders:write`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Only when `can_ask_again` is true. Otherwise `ask_again_refusal` says why,
+        for example when only a part of the payment was taken back, or part of it
+        was refunded before.
+
+
+        `payment_id` (integer) and `amount` (number) are required: send `payment_id`
+        and `payment_amount` as the dispute shows them. When they no longer match,
+        nothing changes.
+
+
+        Sent again, it changes nothing and answers `is_new: false`. `notes` lists
+        what is left for a person to look at, for example a payment that the accounting
+        software keeps because its month is closed.
+
+
+        Authentication: Requires Bearer token.
+
+
+        **Requires permission:** `sales_orders.manage_payments`
+
+
+        Returns 422 on `payment_dispute` when the payment can''t be taken off.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                payment_id:
+                  type: integer
+                amount:
+                  type: integer
+              example:
+                payment_id: 7
+                amount: 1000
+      parameters:
+      - name: salesInvoice
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: Sales Invoice ID
+        example: '500'
+      - name: paymentDispute
+        in: path
+        schema:
+          type: integer
+        required: true
+        description: ID from `payment_disputes` on the sales invoice
+        example: '12'
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      is_new:
+                        type: boolean
+                      notes:
+                        type: array
+                example:
+                  message: 'The payment came off, so the customer owes it again. They
+                    have not been told: send the invoice or a payment request.'
+                  data:
+                    is_new: true
+                    notes: []
+        '422':
+          description: Unprocessable Content
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      payment_dispute:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: The payment has changed since you opened this window. Nothing
+                    was changed. Load the page again and look at the amount.
+                  errors:
+                    payment_dispute:
+                    - The payment has changed since you opened this window. Nothing
+                      was changed. Load the page again and look at the amount.
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: orders:write
+      operationId: post-api-sales-invoices-salesinvoice-payment-disputes-paymentdispute-ask-again
   /api/sales-invoice-allocations/{salesInvoiceAllocation}:
     delete:
       tags:

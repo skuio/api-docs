@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 53 additions, 5 changes.
+description: This release includes 57 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 53 additions, 5 changes.
+This release includes 57 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -20,6 +20,8 @@ This release includes 53 additions, 5 changes.
 - `GET /api/customers/{customer}/conversation/linkable-documents` — List Linkable Documents For Customer
 
 ### Ledger (Accounting v2)
+- `POST /api/ledger/batches/{batch}/imported-journal-answers` — Answer Whether the Imported Journal Has a Document
+- `DELETE /api/ledger/batches/{batch}/imported-journal-answers/{answerId}` — Take Back an Answer About the Imported Journal
 - `GET /api/ledger/reconciliation/bills-settled-only-in-xero` — List Bills Settled Only in Xero
 - `GET /api/ledger/reconciliation/payments/import-preview` — Preview Provider Payment Import
 
@@ -46,6 +48,9 @@ This release includes 53 additions, 5 changes.
 - `DELETE /api/v2/retention-samples/{sample}/submissions/{submission}` — Delete Sample Submission
 - `PATCH /api/v2/retention-samples/{sample}/submissions/{submission}` — Update Sample Submission
 
+### Merged Shipments
+- `POST /api/sales-orders/{salesOrder}/payment-disputes/{paymentDispute}/ask-again` — Ask the Customer Again After a Lost Dispute (Order)
+
 ### Payment Check
 - `GET /api/paid-there-questions` — List Bills Paid in the Accounting Software
 
@@ -53,6 +58,7 @@ This release includes 53 additions, 5 changes.
 - `POST /api/public/paypal/pay/{token}/check` — Check a PayPal Payment
 
 ### Sales Invoices
+- `POST /api/sales-invoices/{salesInvoice}/payment-disputes/{paymentDispute}/ask-again` — Ask the Customer Again After a Lost Dispute (Invoice)
 - `PUT /api/sales-payment-requests/{salesPaymentRequest}/handed-over` — Mark Payment Request as Handed Over
 
 ### Sales Order Lines
