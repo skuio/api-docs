@@ -1,18 +1,23 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 34 additions, 5 changes.
+description: This release includes 53 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 34 additions, 5 changes.
+This release includes 53 additions, 5 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Customers
+- `POST /api/customer-messages/{message}/add-to-order` — Add Message Attachment To Sales Order
+- `PUT /api/customer-messages/{message}/link` — Link Customer Message To Document
+- `GET /api/customers/{customer}/conversation/linkable-documents` — List Linkable Documents For Customer
 
 ### Ledger (Accounting v2)
 - `GET /api/ledger/reconciliation/bills-settled-only-in-xero` — List Bills Settled Only in Xero
@@ -52,6 +57,24 @@ This release includes 34 additions, 5 changes.
 
 ### Sales Order Lines
 - `GET /api/v2/sales-order-lines/{salesOrderLine}/serial-suggestion` — Suggest Serial Numbers for a Line
+
+### Sales Orders
+- `GET /api/sales-orders/{salesOrder}/files` — List Sales Order Files
+- `POST /api/sales-orders/{salesOrder}/files` — Upload Sales Order File
+- `DELETE /api/sales-orders/{salesOrder}/files/{document}` — Remove Sales Order File
+- `PATCH /api/sales-orders/{salesOrder}/files/{document}` — Update Sales Order File
+- `GET /api/sales-orders/{salesOrder}/files/{document}/file` — Download Sales Order File
+- `GET /api/v2/sales-orders/{salesOrder}/proofs` — List Sales Order Proofs
+- `POST /api/v2/sales-orders/{salesOrder}/proofs` — Send Sales Order Proof
+- `GET /api/v2/sales-orders/{salesOrder}/proofs/reusable` — List Reusable Proof Approvals
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/reuse` — Reuse Proof Approval
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/cancel` — Cancel Proof
+- `GET /api/v2/sales-orders/{salesOrder}/proofs/{proof}/purchase-order-lines` — List Purchase Order Lines for Proof
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/purchase-order-lines` — Add Proof to Purchase Order Line
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds` — Send New Proof Version
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/decision` — Record Proof Answer
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/resend` — Resend Proof Link
+- `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/turn-off` — Turn Off Proof Link
 
 ### Walmart
 - `GET /api/walmart/{integrationInstance}/deals` — List Deals
