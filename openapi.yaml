@@ -156926,8 +156926,9 @@ paths:
       - Integration Instances
       summary: Get Provider Cutover
       description: 'Gets the provider cutover for a shipping-provider integration:
-        switching one sales channel from the provider''s own store integration to
-        SKU.io dispatch, without any order going to the provider twice or not at all.
+        switching one or more sales channels from the provider''s own store integration
+        to SKU.io dispatch, without any order going to the provider twice or not at
+        all.
 
 
         :::info[Required scope: `integrations:read`]
@@ -156939,23 +156940,25 @@ paths:
 
 
         **Response (`data`):** `status` (not_started|planned|in_progress|complete);
-        `sales_channel`, `planned_at`, `owner`, `boundary_at`, `boundary_order_number`;
-        `suggested_boundary` (`at` is the confirmed disconnect time, the default cutover
-        time; `channel_order_number` is null; the whole object is null until the disconnect
-        is confirmed); `native_orders` `{count, latest}`; `disconnect` `{confirmed_at,
-        foreign_orders_since_confirm, latest_since_confirm, quiet_minutes, quiet_until,
-        state: pending|quiet|still_importing|awaiting_sync, instructions, sync_status_available,
-        last_order_sync_at, sync_requested_at, sync_running, requires_acknowledgement}`
-        — still_importing as soon as the provider receives an order from its own integration
-        after the confirmation (judged on when the provider received it, not when
-        it was placed); otherwise the provider''s sync interval/import delay plus
-        a 15-minute margin must pass. When the provider reports its order syncs (`sync_status_available`)
-        it is quiet only once a Sync Provider Orders requested at or after `quiet_until`
-        (`sync_requested_at`) has completed (`last_order_sync_at` after it; `awaiting_sync`
-        until then, with `sync_running` true while that sync runs); otherwise the
-        check is time-based and `requires_acknowledgement` is true, so Start also
-        needs `acknowledge_native_import`; `checklist[]` `{key, passed, blocking,
-        message, acknowledgeable}` with keys native_import_stopped, boundary_set,
+        `planned_at`, `owner`; one entry in `channels[]` per sales channel, each with
+        its own date, disconnect, cutover time and start (see below); `start_channel_ids`:
+        the channels Start would start now, which `disconnect`, `checklist` and `can_start`
+        are about; `planned_at`: the next planned date; `sales_channel`, `boundary_at`,
+        `boundary_order_number`, `suggested_boundary`, `started_at`, `completed_at`
+        describe one channel only (the first live one, or else the first that has
+        not started), so read `channels` for a plan that covers several; `native_orders`
+        `{count, latest}`; `disconnect` `{confirmed_at, foreign_orders_since_confirm,
+        latest_since_confirm, quiet_minutes, quiet_until, state: pending|quiet|still_importing,
+        instructions, sync_status_available, last_order_sync_at, sync_requested_at,
+        sync_running, requires_acknowledgement}` — for the channels in `start_channel_ids`;
+        `confirmed_at` stays null (state `pending`) while one of them is not confirmed;
+        `still_importing` when the provider received an order from such a channel
+        after its confirmation; otherwise the provider''s sync interval or import
+        delay plus a 15-minute margin must pass before it is `quiet`. In a plan with
+        several channels an order that cannot be matched to a channel does not block:
+        it is counted in `unplaced_orders_since_confirm`, the newest in `latest_unplaced`.
+        Start also needs `acknowledge_native_import`; `checklist[]` `{key, passed,
+        blocking, message, acknowledgeable}` with keys native_import_stopped, boundary_set,
         no_blocked_orders, outbound_orders_sync_on, auto_dispatch_enabled (blocking)
         and inventory_sync_to_channel, tracking_push_to_channel (advisory); `can_start`;
         `can_sync_orders` (the provider can queue its own order sync, used by Sync
@@ -156965,10 +156968,51 @@ paths:
         `{starts_at, ends_at}` (default: 7 days before Black Friday through Cyber
         Monday); `monitor` (in progress only) `{pre_boundary_waiting, awaiting_native_order,
         linked, linked_shipped, duplicate_holds, sku_sent, sku_shipped}`; `complete_suggested`
-        (in progress 14+ days); `history[]` of completed/cancelled cutovers.
+        (a channel is live for 14+ days); `history[]` of completed/cancelled cutovers.
 
 
         Returns 422 for an integration that is not a shipping provider.
+
+
+        **Each entry of `channels[]`:**
+
+        - `id`, `name`, `integration_name`
+
+        - `status` — planned, disconnected, live or complete. A channel that is not
+        live is not affected by the ones that are
+
+        - `planned_at`, `disconnect_confirmed_at`, `started_at`, `completed_at`
+
+        - `boundary_at` — its cutover time: orders placed before it stay with the
+        provider
+
+        - `boundary_source` — `last_order` (right after the last order the provider
+        imported from the channel; follows newer order syncs until the channel starts),
+        `disconnect` (the moment of the disconnect) or `typed` (set by you, never
+        moved)
+
+        - `boundary_checking` — true while no order sync has finished since shortly
+        after the disconnect, so a later order may still turn up; the channel cannot
+        start on such a time
+
+        - `no_last_order_reason` — why a `last_order` time is the moment of the disconnect:
+        none_known, no_order_sync, orders_not_visible, or null
+
+        - `last_order`, `first_order` — the orders on either side of the cutover time
+        `{sales_order_id, sales_order_number, order_date, in_provider}`, kept as they
+        were once the channel started
+
+        - `last_imported_order` — the last order the provider imported from the channel
+        until its disconnect, or so far
+
+        - `earlier_not_in_provider` — open orders placed before the cutover time that
+        the provider does not have
+
+        - `disconnect_state`, `quiet_until`, `imported_after_disconnect` — the disconnect
+        check of this channel alone
+
+        - `initial_holds_applied_at`, `monitor`, `complete_suggested` — once it is
+        live
 
 
         **Required permission:** `integrations.show`. A token also needs its `integrations`
@@ -157015,6 +157059,104 @@ paths:
                             type: integer
                           name:
                             type: string
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_name:
+                              type: string
+                            status:
+                              type: string
+                            planned_at:
+                              type: string
+                            boundary_at:
+                              type: string
+                            boundary_order_number:
+                              type: string
+                            boundary_source:
+                              type: string
+                            boundary_checking:
+                              type: boolean
+                            no_last_order_reason:
+                              type: string
+                              nullable: true
+                            last_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            first_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            earlier_not_in_provider:
+                              type: integer
+                            disconnect_confirmed_at:
+                              type: string
+                            disconnect_state:
+                              type: string
+                            quiet_until:
+                              type: string
+                            imported_after_disconnect:
+                              type: object
+                              properties:
+                                channel_order_number:
+                                  type: string
+                                provider_order_number:
+                                  type: string
+                                provider_order_id:
+                                  type: string
+                                source_label:
+                                  type: string
+                                provider_created_at:
+                                  type: string
+                            last_imported_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            started_at:
+                              type: string
+                              nullable: true
+                            initial_holds_applied_at:
+                              type: string
+                              nullable: true
+                            completed_at:
+                              type: string
+                              nullable: true
+                            monitor:
+                              type: string
+                              nullable: true
+                            complete_suggested:
+                              type: boolean
+                      start_channel_ids:
+                        type: array
+                        items:
+                          type: integer
                       planned_at:
                         type: string
                       owner:
@@ -157100,6 +157242,11 @@ paths:
                             type: boolean
                           requires_acknowledgement:
                             type: boolean
+                          unplaced_orders_since_confirm:
+                            type: integer
+                          latest_unplaced:
+                            type: string
+                            nullable: true
                       checklist:
                         type: array
                         items:
@@ -157152,6 +157299,76 @@ paths:
                     sales_channel:
                       id: 3
                       name: GoDark Shopify
+                    channels:
+                    - id: 3
+                      name: GoDark Shopify
+                      integration_name: Shopify
+                      status: disconnected
+                      planned_at: '2026-11-04T15:00:00Z'
+                      boundary_at: '2026-10-27T09:14:00Z'
+                      boundary_order_number: '#1288'
+                      boundary_source: last_order
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      first_order:
+                        sales_order_id: 88127
+                        sales_order_number: '#1289'
+                        order_date: '2026-10-27T09:21:12Z'
+                        in_provider: false
+                      earlier_not_in_provider: 0
+                      disconnect_confirmed_at: '2026-10-27T10:00:00Z'
+                      disconnect_state: still_importing
+                      quiet_until: '2026-10-27T10:30:00Z'
+                      imported_after_disconnect:
+                        channel_order_number: '#1290'
+                        provider_order_number: '#1290'
+                        provider_order_id: '98770'
+                        source_label: Shopify
+                        provider_created_at: '2026-10-27T10:03:00Z'
+                      last_imported_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      started_at: null
+                      initial_holds_applied_at: null
+                      completed_at: null
+                      monitor: null
+                      complete_suggested: false
+                    - id: 5
+                      name: GoDark Amazon
+                      integration_name: Amazon
+                      status: planned
+                      planned_at: '2026-11-18T15:00:00Z'
+                      boundary_at: null
+                      boundary_order_number: null
+                      boundary_source: null
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order: null
+                      first_order: null
+                      earlier_not_in_provider: null
+                      disconnect_confirmed_at: null
+                      disconnect_state: pending
+                      quiet_until: null
+                      imported_after_disconnect: null
+                      last_imported_order:
+                        sales_order_id: 88101
+                        sales_order_number: 114-5531092-2217061
+                        order_date: '2026-10-27T08:40:03Z'
+                        in_provider: true
+                      started_at: null
+                      initial_holds_applied_at: null
+                      completed_at: null
+                      monitor: null
+                      complete_suggested: false
+                    start_channel_ids:
+                    - 3
                     planned_at: '2026-11-04T15:00:00Z'
                     owner:
                       id: 12
@@ -157190,6 +157407,8 @@ paths:
                       sync_requested_at: '2026-10-27T10:40:00Z'
                       sync_running: false
                       requires_acknowledgement: true
+                      unplaced_orders_since_confirm: 0
+                      latest_unplaced: null
                     checklist:
                     - key: native_import_stopped
                       passed: false
@@ -157256,64 +157475,72 @@ paths:
       tags:
       - Integration Instances
       summary: Update Provider Cutover Plan
-      description: 'Saves the cutover plan and sets the status to `planned`. Re-planning
-        after a completed cutover starts a new one (the old one stays in `history`).
-
-
-        :::info[Required scope: `integrations:write`]
-
-        Grant this scope to your token under [Settings → Developer → Personal Access
-        Tokens](https://app.sku.io/settings/api).
-
-        :::
-
-
-        **Body:**
-
-        - `sales_channel_id` (integer, required) — the sales channel being cut over
-
-        - `planned_at` (date-time UTC, required)
-
-        - `owner_user_id` (integer, optional)
-
-        - `boundary_at` (date-time UTC, optional; send null to clear, omit to keep)
-        — orders placed before it stay with the provider''s own integration
-
-        - `boundary_order_number` (string, optional) — informational: the latest provider-imported
-        order at the boundary
-
-
-        **Errors:** 422 for validation errors, an unknown sales channel, or a cutover
-        already in progress (cancel it to change the plan or boundary).
-
-
-        Returns the full cutover state (see Get Provider Cutover).
-
-
-        **Required permission:** `integrations.update`. A token also needs its `integrations`
-        scope.'
+      description: "Saves the cutover plan and sets the status to `planned`. Re-planning\
+        \ after a completed cutover starts a new one (the old one stays in `history`).\n\
+        \n:::info[Required scope: `integrations:write`]\nGrant this scope to your\
+        \ token under [Settings → Developer → Personal Access Tokens](https://app.sku.io/settings/api).\n\
+        :::\n\n**Body:**\n- `channels` (array, 1 to 100) — every sales channel being\
+        \ cut over. A channel left out is removed from the plan; one that stays keeps\
+        \ its confirmation and its cutover time, and a completed one always stays\n\
+        \  - `channels[].sales_channel_id` (integer, required, each channel once)\n\
+        \  - `channels[].planned_at` (date-time UTC) — this channel's own date; required\
+        \ unless the plan has a `planned_at`\n  - `channels[].boundary_source` (`last_order`\
+        \ or `disconnect`, optional, not together with `boundary_at`) — let SKU.io\
+        \ work out the cutover time again\n  - `channels[].boundary_at` (date-time\
+        \ UTC, optional; send null to clear, omit to keep) — this channel's orders\
+        \ placed before it stay with the provider's own integration\n  - `channels[].boundary_order_number`\
+        \ (string, optional, max 128) — informational: the latest provider-imported\
+        \ order at the boundary\n- `known_channel_ids` (array of integers, optional)\
+        \ — the channel ids the plan had when you read it. The save is refused if\
+        \ the plan's channels were changed since\n- `planned_at` (date-time UTC) —\
+        \ the date of every channel that does not send its own; required for the short\
+        \ form\n- `owner_user_id` (integer, optional)\n\n**One sales channel, short\
+        \ form:** instead of `channels`, send `sales_channel_id` (required then) with\
+        \ optional top-level `boundary_at` and `boundary_order_number`. It is refused\
+        \ for a plan that already covers several channels.\n\n**Errors:** 422 for\
+        \ validation errors, an unknown or repeated sales channel, a plan whose channels\
+        \ changed since `known_channel_ids`, the short form on a plan with several\
+        \ channels, or a change to a live channel's cutover time, or leaving a live\
+        \ channel out (cancel its cutover first). Channels that are not live can be\
+        \ added, changed and removed at any time.\n\nReturns the full cutover state\
+        \ (see Get Provider Cutover).\n\n**Required permission:** `integrations.update`.\
+        \ A token also needs its `integrations` scope."
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
-                sales_channel_id:
-                  type: integer
-                planned_at:
-                  type: string
+                channels:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      sales_channel_id:
+                        type: integer
+                      boundary_at:
+                        type: string
+                      boundary_order_number:
+                        type: string
+                      planned_at:
+                        type: string
+                known_channel_ids:
+                  type: array
+                  items:
+                    type: integer
                 owner_user_id:
                   type: integer
-                boundary_at:
-                  type: string
-                boundary_order_number:
-                  type: string
               example:
-                sales_channel_id: 3
-                planned_at: '2026-11-04T15:00:00Z'
+                channels:
+                - sales_channel_id: 3
+                  boundary_at: '2026-10-27T09:14:00Z'
+                  boundary_order_number: '#1288'
+                  planned_at: '2026-11-04T15:00:00Z'
+                - sales_channel_id: 5
+                  planned_at: '2026-11-18T15:00:00Z'
+                known_channel_ids:
+                - 3
                 owner_user_id: 12
-                boundary_at: '2026-10-27T09:14:00Z'
-                boundary_order_number: '#1288'
       parameters:
       - name: integration_instance
         in: path
@@ -157356,6 +157583,104 @@ paths:
                             type: integer
                           name:
                             type: string
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_name:
+                              type: string
+                            status:
+                              type: string
+                            planned_at:
+                              type: string
+                            boundary_at:
+                              type: string
+                            boundary_order_number:
+                              type: string
+                            boundary_source:
+                              type: string
+                            boundary_checking:
+                              type: boolean
+                            no_last_order_reason:
+                              type: string
+                              nullable: true
+                            last_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            first_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            earlier_not_in_provider:
+                              type: integer
+                            disconnect_confirmed_at:
+                              type: string
+                            disconnect_state:
+                              type: string
+                            quiet_until:
+                              type: string
+                            imported_after_disconnect:
+                              type: object
+                              properties:
+                                channel_order_number:
+                                  type: string
+                                provider_order_number:
+                                  type: string
+                                provider_order_id:
+                                  type: string
+                                source_label:
+                                  type: string
+                                provider_created_at:
+                                  type: string
+                            last_imported_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            started_at:
+                              type: string
+                              nullable: true
+                            initial_holds_applied_at:
+                              type: string
+                              nullable: true
+                            completed_at:
+                              type: string
+                              nullable: true
+                            monitor:
+                              type: string
+                              nullable: true
+                            complete_suggested:
+                              type: boolean
+                      start_channel_ids:
+                        type: array
+                        items:
+                          type: integer
                       planned_at:
                         type: string
                       owner:
@@ -157441,6 +157766,11 @@ paths:
                             type: boolean
                           requires_acknowledgement:
                             type: boolean
+                          unplaced_orders_since_confirm:
+                            type: integer
+                          latest_unplaced:
+                            type: string
+                            nullable: true
                       checklist:
                         type: array
                         items:
@@ -157493,6 +157823,76 @@ paths:
                     sales_channel:
                       id: 3
                       name: GoDark Shopify
+                    channels:
+                    - id: 3
+                      name: GoDark Shopify
+                      integration_name: Shopify
+                      status: disconnected
+                      planned_at: '2026-11-04T15:00:00Z'
+                      boundary_at: '2026-10-27T09:14:00Z'
+                      boundary_order_number: '#1288'
+                      boundary_source: last_order
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      first_order:
+                        sales_order_id: 88127
+                        sales_order_number: '#1289'
+                        order_date: '2026-10-27T09:21:12Z'
+                        in_provider: false
+                      earlier_not_in_provider: 0
+                      disconnect_confirmed_at: '2026-10-27T10:00:00Z'
+                      disconnect_state: still_importing
+                      quiet_until: '2026-10-27T10:30:00Z'
+                      imported_after_disconnect:
+                        channel_order_number: '#1290'
+                        provider_order_number: '#1290'
+                        provider_order_id: '98770'
+                        source_label: Shopify
+                        provider_created_at: '2026-10-27T10:03:00Z'
+                      last_imported_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      started_at: null
+                      initial_holds_applied_at: null
+                      completed_at: null
+                      monitor: null
+                      complete_suggested: false
+                    - id: 5
+                      name: GoDark Amazon
+                      integration_name: Amazon
+                      status: planned
+                      planned_at: '2026-11-18T15:00:00Z'
+                      boundary_at: null
+                      boundary_order_number: null
+                      boundary_source: null
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order: null
+                      first_order: null
+                      earlier_not_in_provider: null
+                      disconnect_confirmed_at: null
+                      disconnect_state: pending
+                      quiet_until: null
+                      imported_after_disconnect: null
+                      last_imported_order:
+                        sales_order_id: 88101
+                        sales_order_number: 114-5531092-2217061
+                        order_date: '2026-10-27T08:40:03Z'
+                        in_provider: true
+                      started_at: null
+                      initial_holds_applied_at: null
+                      completed_at: null
+                      monitor: null
+                      complete_suggested: false
+                    start_channel_ids:
+                    - 3
                     planned_at: '2026-11-04T15:00:00Z'
                     owner:
                       id: 12
@@ -157531,6 +157931,8 @@ paths:
                       sync_requested_at: '2026-10-27T10:40:00Z'
                       sync_running: false
                       requires_acknowledgement: true
+                      unplaced_orders_since_confirm: 0
+                      latest_unplaced: null
                     checklist:
                     - key: native_import_stopped
                       passed: false
@@ -157630,13 +158032,8 @@ paths:
       tags:
       - Integration Instances
       summary: Confirm Native Integration Disconnected
-      description: 'Records that the provider''s own store integration was disconnected
-        and starts the quiet-period check. No body. Any order the provider imports
-        after this moment turns `disconnect.state` to `still_importing`. Changing
-        the plan''s sales channel later clears this confirmation and the boundary.
-        That moment also becomes `boundary_at`, the cutover date and time, unless
-        the plan already has a boundary you set yourself; confirming again moves it
-        only while it still equals the previous confirmation.
+      description: 'Records that one sales channel was disconnected from the provider''s
+        own store integration. Its own quiet-period check starts then.
 
 
         :::info[Required scope: `integrations:write`]
@@ -157647,7 +158044,25 @@ paths:
         :::
 
 
-        **Errors:** 422 when no cutover is planned.
+        **Body (optional for a plan with one channel):**
+
+        - `sales_channel_id` (integer) — the channel that was disconnected. Required
+        when the plan covers several
+
+        - `confirmed` (boolean, default true) — send false to take the confirmation
+        back, for a channel confirmed by mistake
+
+
+        Any order the provider imports after this moment turns `disconnect.state`
+        to `still_importing`. Removing the channel from the plan clears its confirmation
+        and boundary. The channel''s cutover time (`boundary_at`) is then filled in:
+        right after the last order the provider imported from it, or the moment of
+        the disconnect when none is known. An order sync is queued to check for a
+        later one. A cutover time you set yourself is not moved.
+
+
+        **Errors:** 422 when no cutover is planned, the channel is not in the plan,
+        or `sales_channel_id` is missing for a plan with several channels.
 
 
         Returns the full cutover state.
@@ -157656,7 +158071,18 @@ paths:
         **Required permission:** `integrations.update`. A token also needs its `integrations`
         scope.'
       requestBody:
-        content: {}
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sales_channel_id:
+                  type: integer
+                confirmed:
+                  type: boolean
+              example:
+                sales_channel_id: 3
+                confirmed: true
       parameters:
       - name: integration_instance
         in: path
@@ -157699,6 +158125,104 @@ paths:
                             type: integer
                           name:
                             type: string
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_name:
+                              type: string
+                            status:
+                              type: string
+                            planned_at:
+                              type: string
+                            boundary_at:
+                              type: string
+                            boundary_order_number:
+                              type: string
+                            boundary_source:
+                              type: string
+                            boundary_checking:
+                              type: boolean
+                            no_last_order_reason:
+                              type: string
+                              nullable: true
+                            last_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            first_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            earlier_not_in_provider:
+                              type: integer
+                            disconnect_confirmed_at:
+                              type: string
+                            disconnect_state:
+                              type: string
+                            quiet_until:
+                              type: string
+                            imported_after_disconnect:
+                              type: object
+                              properties:
+                                channel_order_number:
+                                  type: string
+                                provider_order_number:
+                                  type: string
+                                provider_order_id:
+                                  type: string
+                                source_label:
+                                  type: string
+                                provider_created_at:
+                                  type: string
+                            last_imported_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            started_at:
+                              type: string
+                              nullable: true
+                            initial_holds_applied_at:
+                              type: string
+                              nullable: true
+                            completed_at:
+                              type: string
+                              nullable: true
+                            monitor:
+                              type: string
+                              nullable: true
+                            complete_suggested:
+                              type: boolean
+                      start_channel_ids:
+                        type: array
+                        items:
+                          type: integer
                       planned_at:
                         type: string
                       owner:
@@ -157784,6 +158308,11 @@ paths:
                             type: boolean
                           requires_acknowledgement:
                             type: boolean
+                          unplaced_orders_since_confirm:
+                            type: integer
+                          latest_unplaced:
+                            type: string
+                            nullable: true
                       checklist:
                         type: array
                         items:
@@ -157836,6 +158365,76 @@ paths:
                     sales_channel:
                       id: 3
                       name: GoDark Shopify
+                    channels:
+                    - id: 3
+                      name: GoDark Shopify
+                      integration_name: Shopify
+                      status: disconnected
+                      planned_at: '2026-11-04T15:00:00Z'
+                      boundary_at: '2026-10-27T09:14:00Z'
+                      boundary_order_number: '#1288'
+                      boundary_source: last_order
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      first_order:
+                        sales_order_id: 88127
+                        sales_order_number: '#1289'
+                        order_date: '2026-10-27T09:21:12Z'
+                        in_provider: false
+                      earlier_not_in_provider: 0
+                      disconnect_confirmed_at: '2026-10-27T10:00:00Z'
+                      disconnect_state: still_importing
+                      quiet_until: '2026-10-27T10:30:00Z'
+                      imported_after_disconnect:
+                        channel_order_number: '#1290'
+                        provider_order_number: '#1290'
+                        provider_order_id: '98770'
+                        source_label: Shopify
+                        provider_created_at: '2026-10-27T10:03:00Z'
+                      last_imported_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      started_at: null
+                      initial_holds_applied_at: null
+                      completed_at: null
+                      monitor: null
+                      complete_suggested: false
+                    - id: 5
+                      name: GoDark Amazon
+                      integration_name: Amazon
+                      status: planned
+                      planned_at: '2026-11-18T15:00:00Z'
+                      boundary_at: null
+                      boundary_order_number: null
+                      boundary_source: null
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order: null
+                      first_order: null
+                      earlier_not_in_provider: null
+                      disconnect_confirmed_at: null
+                      disconnect_state: pending
+                      quiet_until: null
+                      imported_after_disconnect: null
+                      last_imported_order:
+                        sales_order_id: 88101
+                        sales_order_number: 114-5531092-2217061
+                        order_date: '2026-10-27T08:40:03Z'
+                        in_provider: true
+                      started_at: null
+                      initial_holds_applied_at: null
+                      completed_at: null
+                      monitor: null
+                      complete_suggested: false
+                    start_channel_ids:
+                    - 3
                     planned_at: '2026-11-04T15:00:00Z'
                     owner:
                       id: 12
@@ -157874,6 +158473,8 @@ paths:
                       sync_requested_at: '2026-10-27T10:40:00Z'
                       sync_running: false
                       requires_acknowledgement: true
+                      unplaced_orders_since_confirm: 0
+                      latest_unplaced: null
                     checklist:
                     - key: native_import_stopped
                       passed: false
@@ -158043,7 +158644,7 @@ paths:
       - Integration Instances
       summary: Preview Provider Cutover
       description: 'Dry run: every open, not-yet-sent fulfillment order on the cutover''s
-        sales channel routed to this provider, with the outcome the cutover would
+        sales channels routed to this provider, with the outcome the cutover would
         produce. Nothing is written.
 
 
@@ -158060,12 +158661,16 @@ paths:
         waiting for the provider''s order to appear), `sku_will_send` (after the boundary,
         no match), `held_possible_duplicate` (after the boundary, the provider already
         holds an order with the same number), `blocked` (outbound order sync off,
-        warehouse not mapped, or unmapped order lines — see `blocked_reason`). Until
-        the plan has a boundary, the preview assumes the store is disconnected now.
+        warehouse not mapped, or unmapped order lines — see `blocked_reason`). Each
+        order is judged by the boundary of its own sales channel. Until a channel
+        has one, the preview assumes it is disconnected now.
 
 
         Standard pagination (default 10 per page, max 100), newest order first. `meta.outcome_counts`
-        gives the count per outcome across all pages.
+        gives the count per outcome across all pages. With `filter[sales_channel_id]`,
+        `meta.orders_around` gives the last order before that channel''s cutover time
+        and the first one after it `{last_order, first_order}`; add `filter[boundary_at]`
+        to see both for another time before saving it.
 
 
         **Errors:** 422 when no sales channel is planned or `filter[outcome]` is invalid.
@@ -158081,6 +158686,13 @@ paths:
         description: 'Only rows with this outcome: stays_with_provider_link, stays_with_provider_waiting,
           sku_will_send, held_possible_duplicate, blocked'
         example: sku_will_send
+      - name: filter[sales_channel_id]
+        in: query
+        schema:
+          type: integer
+        description: Only orders of this sales channel. meta.outcome_counts then counts
+          this channel only
+        example: '3'
       - name: page
         in: query
         schema:
@@ -158093,6 +158705,19 @@ paths:
           type: integer
         description: Rows per page (default 10, max 100)
         example: '10'
+      - name: filter[boundary_at]
+        in: query
+        schema:
+          type: string
+        description: Preview this cutover time (UTC) instead of the planned one. Needs
+          filter[sales_channel_id]
+        example: '2026-10-27T09:00:00Z'
+      - name: filter[stage]
+        in: query
+        schema:
+          type: string
+        description: 'Only the channels at this stage: not_started or live'
+        example: not_started
       - name: integration_instance
         in: path
         schema:
@@ -158123,6 +158748,10 @@ paths:
                         sales_order_id:
                           type: integer
                         sales_order_number:
+                          type: string
+                        sales_channel_id:
+                          type: integer
+                        sales_channel_name:
                           type: string
                         order_date:
                           type: string
@@ -158194,11 +158823,16 @@ paths:
                             type: integer
                           blocked:
                             type: integer
+                      orders_around:
+                        type: string
+                        nullable: true
                 example:
                   current_page: 1
                   data:
                   - sales_order_id: 1201
                     sales_order_number: '#1288'
+                    sales_channel_id: 3
+                    sales_channel_name: GoDark Shopify
                     order_date: '2026-10-27T09:10:00Z'
                     fulfillment_order_id: 9
                     warehouse_id: 7
@@ -158215,6 +158849,8 @@ paths:
                     cutover_hold: null
                   - sales_order_id: 1205
                     sales_order_number: '#1291'
+                    sales_channel_id: 3
+                    sales_channel_name: GoDark Shopify
                     order_date: '2026-10-27T11:00:00Z'
                     fulfillment_order_id: 12
                     warehouse_id: 7
@@ -158241,6 +158877,7 @@ paths:
                       sku_will_send: 11
                       held_possible_duplicate: 1
                       blocked: 0
+                    orders_around: null
         '429': *id001
         '401': *id002
         '403': *id005
@@ -158252,12 +158889,12 @@ paths:
       tags:
       - Integration Instances
       summary: Start Provider Cutover
-      description: 'Starts a planned cutover after re-checking the readiness checklist.
-        Sets the status to `in_progress`, freezes the boundary, switches duplicate
-        protection to link strong matches (the previous setting is restored on complete/cancel),
-        and links or holds every open order placed before the boundary: those are
-        never sent by SKU.io, are linked to the provider''s own order as it appears,
-        and move to needs-attention after 72 hours without one.
+      description: 'Starts one or more planned channels after re-checking the readiness
+        checklist. Sets the status to `in_progress`, freezes the boundary, switches
+        duplicate protection to link strong matches (the previous setting is restored
+        on complete/cancel), and links or holds every open order placed before the
+        boundary: those are never sent by SKU.io, are linked to the provider''s own
+        order as it appears, and move to needs-attention after 72 hours without one.
 
 
         :::info[Required scope: `integrations:write`]
@@ -158270,15 +158907,18 @@ paths:
 
         **Body (optional):**
 
+        - `sales_channel_ids` (array of integers) — start only these channels; without
+        it, every channel that has not started. The others keep running through the
+        provider untouched
+
         - `acknowledge_blocked` (boolean) — start despite blocked orders
 
         - `manual_submit` (boolean) — start although auto-dispatch is off (orders
         will be submitted manually)
 
-        - `acknowledge_native_import` (boolean) — for a provider that cannot report
-        its order syncs (`disconnect.requires_acknowledgement`): the operator confirmed
-        the provider no longer imports from the channel. Needed in addition to a quiet
-        disconnect check
+        - `acknowledge_native_import` (boolean) — the operator confirmed the provider
+        no longer imports from the channel. Needed in addition to a quiet disconnect
+        check
 
 
         **Errors:** 422 when the cutover is not planned, or naming every failing blocking
@@ -158302,10 +158942,16 @@ paths:
                   type: boolean
                 acknowledge_native_import:
                   type: boolean
+                sales_channel_ids:
+                  type: array
+                  items:
+                    type: integer
               example:
                 acknowledge_blocked: false
                 manual_submit: false
                 acknowledge_native_import: false
+                sales_channel_ids:
+                - 3
       parameters:
       - name: integration_instance
         in: path
@@ -158348,6 +158994,108 @@ paths:
                             type: integer
                           name:
                             type: string
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_name:
+                              type: string
+                            status:
+                              type: string
+                            planned_at:
+                              type: string
+                            boundary_at:
+                              type: string
+                            boundary_order_number:
+                              type: string
+                            boundary_source:
+                              type: string
+                            boundary_checking:
+                              type: boolean
+                            no_last_order_reason:
+                              type: string
+                              nullable: true
+                            last_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            first_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            earlier_not_in_provider:
+                              type: integer
+                            disconnect_confirmed_at:
+                              type: string
+                            disconnect_state:
+                              type: string
+                              nullable: true
+                            quiet_until:
+                              type: string
+                              nullable: true
+                            imported_after_disconnect:
+                              type: object
+                              properties:
+                                channel_order_number:
+                                  type: string
+                                provider_order_number:
+                                  type: string
+                                provider_order_id:
+                                  type: string
+                                source_label:
+                                  type: string
+                                provider_created_at:
+                                  type: string
+                            last_imported_order:
+                              type: string
+                              nullable: true
+                            started_at:
+                              type: string
+                            initial_holds_applied_at:
+                              type: string
+                            completed_at:
+                              type: string
+                              nullable: true
+                            monitor:
+                              type: object
+                              properties:
+                                pre_boundary_waiting:
+                                  type: integer
+                                awaiting_native_order:
+                                  type: integer
+                                linked:
+                                  type: integer
+                                linked_shipped:
+                                  type: integer
+                                duplicate_holds:
+                                  type: integer
+                                sku_sent:
+                                  type: integer
+                                sku_shipped:
+                                  type: integer
+                            complete_suggested:
+                              type: boolean
+                      start_channel_ids:
+                        type: array
                       planned_at:
                         type: string
                       owner:
@@ -158421,6 +159169,11 @@ paths:
                             type: boolean
                           requires_acknowledgement:
                             type: boolean
+                          unplaced_orders_since_confirm:
+                            type: integer
+                          latest_unplaced:
+                            type: string
+                            nullable: true
                       checklist:
                         type: array
                         items:
@@ -158487,6 +159240,81 @@ paths:
                     sales_channel:
                       id: 3
                       name: GoDark Shopify
+                    channels:
+                    - id: 3
+                      name: GoDark Shopify
+                      integration_name: Shopify
+                      status: live
+                      planned_at: '2026-11-04T15:00:00Z'
+                      boundary_at: '2026-10-27T09:14:00Z'
+                      boundary_order_number: '#1288'
+                      boundary_source: last_order
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      first_order:
+                        sales_order_id: 88127
+                        sales_order_number: '#1289'
+                        order_date: '2026-10-27T09:21:12Z'
+                        in_provider: false
+                      earlier_not_in_provider: 0
+                      disconnect_confirmed_at: '2026-10-27T10:00:00Z'
+                      disconnect_state: null
+                      quiet_until: null
+                      imported_after_disconnect:
+                        channel_order_number: '#1290'
+                        provider_order_number: '#1290'
+                        provider_order_id: '98770'
+                        source_label: Shopify
+                        provider_created_at: '2026-10-27T10:03:00Z'
+                      last_imported_order: null
+                      started_at: '2026-11-04T15:05:00Z'
+                      initial_holds_applied_at: '2026-11-04T15:00:20Z'
+                      completed_at: null
+                      monitor:
+                        pre_boundary_waiting: 2
+                        awaiting_native_order: 0
+                        linked: 37
+                        linked_shipped: 30
+                        duplicate_holds: 1
+                        sku_sent: 11
+                        sku_shipped: 4
+                      complete_suggested: false
+                    - id: 5
+                      name: GoDark Amazon
+                      integration_name: Amazon
+                      status: live
+                      planned_at: '2026-11-18T15:00:00Z'
+                      boundary_at: null
+                      boundary_order_number: null
+                      boundary_source: null
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order: null
+                      first_order: null
+                      earlier_not_in_provider: null
+                      disconnect_confirmed_at: null
+                      disconnect_state: null
+                      quiet_until: null
+                      imported_after_disconnect: null
+                      last_imported_order: null
+                      started_at: '2026-11-04T15:05:00Z'
+                      initial_holds_applied_at: '2026-11-04T15:00:20Z'
+                      completed_at: null
+                      monitor:
+                        pre_boundary_waiting: 2
+                        awaiting_native_order: 0
+                        linked: 37
+                        linked_shipped: 30
+                        duplicate_holds: 1
+                        sku_sent: 11
+                        sku_shipped: 4
+                      complete_suggested: false
+                    start_channel_ids: []
                     planned_at: '2026-11-04T15:00:00Z'
                     owner:
                       id: 12
@@ -158520,6 +159348,8 @@ paths:
                       sync_requested_at: '2026-10-27T10:40:00Z'
                       sync_running: false
                       requires_acknowledgement: true
+                      unplaced_orders_since_confirm: 0
+                      latest_unplaced: null
                     checklist:
                     - key: native_import_stopped
                       passed: false
@@ -158639,6 +159469,9 @@ paths:
 
         **Body (optional):**
 
+        - `sales_channel_ids` (array of integers) — complete only these live channels;
+        without it, all of them. The status turns `complete` with the last one
+
         - `force` (boolean) — complete even though pre-boundary orders are still waiting
         for the provider''s order (they stay held for review)
 
@@ -158668,9 +159501,15 @@ paths:
                   type: boolean
                 keep_link_policy:
                   type: boolean
+                sales_channel_ids:
+                  type: array
+                  items:
+                    type: integer
               example:
                 force: false
                 keep_link_policy: false
+                sales_channel_ids:
+                - 3
       parameters:
       - name: integration_instance
         in: path
@@ -158713,6 +159552,93 @@ paths:
                             type: integer
                           name:
                             type: string
+                      channels:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            name:
+                              type: string
+                            integration_name:
+                              type: string
+                            status:
+                              type: string
+                            planned_at:
+                              type: string
+                            boundary_at:
+                              type: string
+                            boundary_order_number:
+                              type: string
+                            boundary_source:
+                              type: string
+                            boundary_checking:
+                              type: boolean
+                            no_last_order_reason:
+                              type: string
+                              nullable: true
+                            last_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            first_order:
+                              type: object
+                              properties:
+                                sales_order_id:
+                                  type: integer
+                                sales_order_number:
+                                  type: string
+                                order_date:
+                                  type: string
+                                in_provider:
+                                  type: boolean
+                            earlier_not_in_provider:
+                              type: integer
+                            disconnect_confirmed_at:
+                              type: string
+                            disconnect_state:
+                              type: string
+                              nullable: true
+                            quiet_until:
+                              type: string
+                              nullable: true
+                            imported_after_disconnect:
+                              type: object
+                              properties:
+                                channel_order_number:
+                                  type: string
+                                provider_order_number:
+                                  type: string
+                                provider_order_id:
+                                  type: string
+                                source_label:
+                                  type: string
+                                provider_created_at:
+                                  type: string
+                            last_imported_order:
+                              type: string
+                              nullable: true
+                            started_at:
+                              type: string
+                            initial_holds_applied_at:
+                              type: string
+                            completed_at:
+                              type: string
+                            monitor:
+                              type: string
+                              nullable: true
+                            complete_suggested:
+                              type: boolean
+                      start_channel_ids:
+                        type: array
                       planned_at:
                         type: string
                       owner:
@@ -158785,6 +159711,11 @@ paths:
                             type: boolean
                           requires_acknowledgement:
                             type: boolean
+                          unplaced_orders_since_confirm:
+                            type: integer
+                          latest_unplaced:
+                            type: string
+                            nullable: true
                       checklist:
                         type: array
                         items:
@@ -158873,6 +159804,67 @@ paths:
                     sales_channel:
                       id: 3
                       name: GoDark Shopify
+                    channels:
+                    - id: 3
+                      name: GoDark Shopify
+                      integration_name: Shopify
+                      status: complete
+                      planned_at: '2026-11-04T15:00:00Z'
+                      boundary_at: '2026-10-27T09:14:00Z'
+                      boundary_order_number: '#1288'
+                      boundary_source: last_order
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order:
+                        sales_order_id: 88120
+                        sales_order_number: '#1288'
+                        order_date: '2026-10-27T09:13:59Z'
+                        in_provider: true
+                      first_order:
+                        sales_order_id: 88127
+                        sales_order_number: '#1289'
+                        order_date: '2026-10-27T09:21:12Z'
+                        in_provider: false
+                      earlier_not_in_provider: 0
+                      disconnect_confirmed_at: '2026-10-27T10:00:00Z'
+                      disconnect_state: null
+                      quiet_until: null
+                      imported_after_disconnect:
+                        channel_order_number: '#1290'
+                        provider_order_number: '#1290'
+                        provider_order_id: '98770'
+                        source_label: Shopify
+                        provider_created_at: '2026-10-27T10:03:00Z'
+                      last_imported_order: null
+                      started_at: '2026-11-04T15:05:00Z'
+                      initial_holds_applied_at: '2026-11-04T15:00:20Z'
+                      completed_at: '2026-11-18T16:00:00Z'
+                      monitor: null
+                      complete_suggested: false
+                    - id: 5
+                      name: GoDark Amazon
+                      integration_name: Amazon
+                      status: complete
+                      planned_at: '2026-11-18T15:00:00Z'
+                      boundary_at: null
+                      boundary_order_number: null
+                      boundary_source: null
+                      boundary_checking: false
+                      no_last_order_reason: null
+                      last_order: null
+                      first_order: null
+                      earlier_not_in_provider: null
+                      disconnect_confirmed_at: null
+                      disconnect_state: null
+                      quiet_until: null
+                      imported_after_disconnect: null
+                      last_imported_order: null
+                      started_at: '2026-11-04T15:05:00Z'
+                      initial_holds_applied_at: '2026-11-04T15:00:20Z'
+                      completed_at: '2026-11-18T16:00:00Z'
+                      monitor: null
+                      complete_suggested: false
+                    start_channel_ids: []
                     planned_at: '2026-11-04T15:00:00Z'
                     owner:
                       id: 12
@@ -158906,6 +159898,8 @@ paths:
                       sync_requested_at: '2026-10-27T10:40:00Z'
                       sync_running: false
                       requires_acknowledgement: true
+                      unplaced_orders_since_confirm: 0
+                      latest_unplaced: null
                     checklist:
                     - key: native_import_stopped
                       passed: false
@@ -159034,6 +160028,12 @@ paths:
         :::
 
 
+        **Body (optional):**
+
+        - `sales_channel_ids` (array of integers) — take only these channels out of
+        the cutover; without it, the whole cutover is cancelled
+
+
         **Errors:** 422 when there is no planned or in-progress cutover.
 
 
@@ -159043,7 +160043,18 @@ paths:
         **Required permission:** `integrations.update`. A token also needs its `integrations`
         scope.'
       requestBody:
-        content: {}
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sales_channel_ids:
+                  type: array
+                  items:
+                    type: integer
+              example:
+                sales_channel_ids:
+                - 5
       parameters:
       - name: integration_instance
         in: path
@@ -336369,7 +337380,10 @@ paths:
         name for a connected channel (so two stores on the same integration are listed
         separately, e.g. "FS Shopify" and "FS Shopify USA"), "Customer Portal" for
         the B2B portal channel, and "SKU.io" for manually created orders. These are
-        the same values the sales order channel name filter matches on.
+        the same values the sales order channel name filter matches on. `integration_name`
+        is the integration the channel belongs to (e.g. "Shopify"), `is_b2b_portal`
+        marks the portal channel, and `is_imported` is true when the channel''s orders
+        are imported from a connected store.
 
 
         Authentication: Requires Bearer token.
@@ -336399,16 +337413,34 @@ paths:
                           type: integer
                         name:
                           type: string
+                        integration_name:
+                          type: string
+                        is_b2b_portal:
+                          type: boolean
+                        is_imported:
+                          type: boolean
                 example:
                   data:
                   - id: 3
                     name: Customer Portal
+                    integration_name: SKU.io
+                    is_b2b_portal: true
+                    is_imported: false
                   - id: 2
                     name: FS Shopify
+                    integration_name: Shopify
+                    is_b2b_portal: false
+                    is_imported: true
                   - id: 4
                     name: FS Shopify USA
+                    integration_name: Shopify
+                    is_b2b_portal: false
+                    is_imported: true
                   - id: 1
                     name: SKU.io
+                    integration_name: SKU.io
+                    is_b2b_portal: false
+                    is_imported: false
         '429': *id001
         '401': *id002
         '403': *id005

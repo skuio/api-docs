@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 21 additions, 4 changes.
+description: This release includes 21 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 21 additions, 4 changes.
+This release includes 21 additions, 5 changes.
 
 <!-- truncate -->
 
@@ -46,6 +46,10 @@ This release includes 21 additions, 4 changes.
 ### Fulfillment Orders
 - `GET /api/fulfillment-orders/list` — List Fulfillment Orders
   - new parameter(s): `filter[slip_status]`
+
+### Integration Instances
+- `GET /api/integration-instances/{integration_instance}/cutover/preview` — Preview Provider Cutover
+  - new parameter(s): `filter[boundary_at]`, `filter[sales_channel_id]`, `filter[stage]`
 
 ### Lot Compliance
 - `GET /api/v2/retention-samples` — List Retention Samples
