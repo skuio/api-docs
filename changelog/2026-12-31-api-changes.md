@@ -1,18 +1,22 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 21 additions, 5 changes.
+description: This release includes 24 additions, 5 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 21 additions, 5 changes.
+This release includes 24 additions, 5 changes.
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
 
 ## Added
+
+### Ledger (Accounting v2)
+- `GET /api/ledger/reconciliation/bills-settled-only-in-xero` — List Bills Settled Only in Xero
+- `GET /api/ledger/reconciliation/payments/import-preview` — Preview Provider Payment Import
 
 ### Lot Compliance
 - `POST /api/v2/retention-sample-destinations` — Create Sample Destination
@@ -36,6 +40,9 @@ This release includes 21 additions, 5 changes.
 - `POST /api/v2/retention-samples/{sample}/submissions` — Create Sample Submission
 - `DELETE /api/v2/retention-samples/{sample}/submissions/{submission}` — Delete Sample Submission
 - `PATCH /api/v2/retention-samples/{sample}/submissions/{submission}` — Update Sample Submission
+
+### Sales Order Lines
+- `GET /api/v2/sales-order-lines/{salesOrderLine}/serial-suggestion` — Suggest Serial Numbers for a Line
 
 ## Changed
 
