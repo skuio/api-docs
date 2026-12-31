@@ -1,12 +1,12 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 21 additions, 3 changes.
+description: This release includes 21 additions, 4 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2026-12-31
 ---
 
-This release includes 21 additions, 3 changes.
+This release includes 21 additions, 4 changes.
 
 <!-- truncate -->
 
@@ -42,6 +42,10 @@ This release includes 21 additions, 3 changes.
 ### Freight
 - `GET /api/freight/shipments` — List Freight Loads
   - new parameter(s): `filter[purchase_order_id]`
+
+### Fulfillment Orders
+- `GET /api/fulfillment-orders/list` — List Fulfillment Orders
+  - new parameter(s): `filter[slip_status]`
 
 ### Lot Compliance
 - `GET /api/v2/retention-samples` — List Retention Samples
