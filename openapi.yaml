@@ -9905,6 +9905,10 @@ paths:
         :::
 
 
+        `supplier_name` and `supplier_type` can both be null when there is no linked
+        supplier.
+
+
         **Bill kinds.** A bill is either an `expense` bill (no purchase document:
         `link_type` `supplier`, linked to its own supplier) or a `landed_cost` bill
         (linked to a purchase order, warehouse transfer or inbound shipment, its cost
@@ -22787,6 +22791,10 @@ paths:
         :::
 
 
+        The allocation''s `allocatable_type` can be `category` for a product category,
+        as well as `product`, `brand`, `supplier` or `sales_channel`.
+
+
         An amortization schedule spreads a cost entry''s unallocated amount over a
         series of periods (for example, an annual customs bond premium spread over
         four quarterly periods). Schedules are created with `POST /api/cost-entries/:costEntry/amortization-schedule`
@@ -22894,7 +22902,6 @@ paths:
                             type: integer
                           allocatable_name:
                             type: string
-                            nullable: true
                           proration_strategy:
                             type: string
                       created_at:
@@ -22943,9 +22950,9 @@ paths:
                     pending_periods_count: 2
                     processed_periods_count: 2
                     allocation_config:
-                      allocatable_type: product
+                      allocatable_type: category
                       allocatable_id: 123
-                      allocatable_name: null
+                      allocatable_name: Accessories
                       proration_strategy: specific_line
                     created_at: '2026-01-05T09:30:00.000000Z'
                     updated_at: '2026-07-01T02:15:03.000000Z'
@@ -45537,13 +45544,7 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: Rebuild Journal Entry
-      description: 'Rebuild the entry''s SOURCE document INLINE (single-entry action):
-        the user clicked Rebuild on the entry detail page and expects the regenerated
-        entry to be current the instant the request returns, not after the async drain
-        catches up. The rebuild writes the same `updated` outbox row a real source
-        mutation rides, then processes JUST that row synchronously through the shared
-        outbox processor (build → persistSet → batch-assign → sync-select) — so posted-immutability
-        (reversal + replacement) holds exactly as on the async path.
+      description: 'Rebuild the source document for this journal entry.
 
 
         :::info[Required scope: `accounting:write`]
@@ -45554,19 +45555,15 @@ paths:
         :::
 
 
-        Two cases fall back to the queue instead of running inline (the message says
-        which):
-
-        - **Batch-aggregate entries** (source = a LedgerBatch) ride the batch state
-        machine (markDirty + a background job) — identical effect to POST /api/ledger/batches/{batch}/rebuild.
-
-        - **Generation disabled** (the `ledger.generation_enabled` kill-switch is
-        off): the `updated` row is parked for whenever the drain next runs.
+        Check `data.rebuild.outcome` and `data.rebuild.changed` when present. Only
+        `rebuilt`, `others_rebuilt` and `taken_off` indicate a change. A successful
+        request can also leave a correct entry intact, preserve an entry in a locked
+        period or queue work. The message explains the outcome.
 
 
-        **With an API token** the call changes this entry only, and at once. The shipments,
-        credits and prepaid plans that go along with a sales invoice are rebuilt only
-        by a person in SKU.io. When a discount on the order''s charges therefore stays
+        **With an API token** the call targets only this entry. The shipments, credits
+        and prepaid plans that go along with a sales invoice are rebuilt only by a
+        person in SKU.io. When a discount on the order''s charges therefore stays
         as it was booked, `message` says so. Do not send `preview_hash`: without a
         list it is refused with `409`.
 
@@ -45637,7 +45634,10 @@ paths:
                 example-0:
                   summary: 200 OK — rebuilt inline
                   value:
-                    data: []
+                    data:
+                      rebuild:
+                        outcome: rebuilt
+                        changed: true
                     message: Entry rebuilt from its source document.
                 example-1:
                   summary: 200 OK — rebuild queued
@@ -45950,6 +45950,11 @@ paths:
         :::
 
 
+        The response includes `groups` and `total`. Use `total` for the number of
+        items requiring attention. A cancelled order from a locked period can require
+        a manual entry.
+
+
         **Authentication:** Requires Bearer token.
 
 
@@ -46126,6 +46131,8 @@ paths:
                                   action:
                                     type: string
                                     nullable: true
+                      total:
+                        type: integer
                 example:
                   data:
                     groups:
@@ -46237,6 +46244,7 @@ paths:
                       entry_ids:
                       - 1755
                       latest_error_payload: null
+                    total: 19
         '403':
           description: Forbidden
           headers:
@@ -46264,6 +46272,152 @@ paths:
         '401': *id002
       x-required-scope: accounting:read
       operationId: get-api-ledger-entries-needs-attention
+  /api/ledger/entries/needs-attention/cancelled-orders/marked:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: List Cancelled Orders Marked as Entered or Reversed
+      description: 'List cancelled orders that someone marked as entered (`done`)
+        or reversed (`taken_back`) in the accounting system. `data.count` is the full
+        count. `data.orders` contains up to 50 orders, most recently marked first.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        Each row identifies the order and shows the amounts in the order currency.
+        `figures` compares balances before and after the steps when available. `entered_by`
+        and `entered_at` describe the last answer. Marking an order or undoing an
+        answer requires a person signed in to SKU.io.
+
+
+        Requires a bearer token with `accounting:read` or `accounting:write` access.
+        The user needs `accounting.index` access to read the ledger.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      count:
+                        type: integer
+                      orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            version:
+                              type: integer
+                            currency_code:
+                              type: string
+                            state:
+                              type: string
+                            credit:
+                              type: integer
+                            tax:
+                              type: integer
+                            credit_again:
+                              type: integer
+                            credit_again_tax:
+                              type: integer
+                            receipt:
+                              type: integer
+                            refund:
+                              type: integer
+                            payment_out:
+                              type: integer
+                            figures:
+                              type: object
+                              properties:
+                                now:
+                                  type: object
+                                  properties:
+                                    customer:
+                                      type: integer
+                                    money:
+                                      type: integer
+                                    sales:
+                                      type: integer
+                                    tax:
+                                      type: integer
+                                after:
+                                  type: object
+                                  properties:
+                                    customer:
+                                      type: integer
+                                    money:
+                                      type: integer
+                                    sales:
+                                      type: integer
+                                    tax:
+                                      type: integer
+                            payout_may_bring_it:
+                              type: boolean
+                            is_income_on_shipment:
+                              type: boolean
+                            sales_order_id:
+                              type: integer
+                            sales_order_number:
+                              type: string
+                            entered_by:
+                              type: string
+                            entered_at:
+                              type: string
+                example:
+                  data:
+                    count: 1
+                    orders:
+                    - id: 13
+                      version: 2
+                      currency_code: USD
+                      state: done
+                      credit: 110
+                      tax: 10
+                      credit_again: 0
+                      credit_again_tax: 0
+                      receipt: 0
+                      refund: 110
+                      payment_out: 0
+                      figures:
+                        now:
+                          customer: 0
+                          money: 110
+                          sales: 100
+                          tax: 10
+                        after:
+                          customer: 0
+                          money: 0
+                          sales: 0
+                          tax: 0
+                      payout_may_bring_it: false
+                      is_income_on_shipment: false
+                      sales_order_id: 481
+                      sales_order_number: SO-481
+                      entered_by: Alex
+                      entered_at: '2026-12-17T14:05:00+00:00'
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-entries-needs-attention-cancelled-orders-marked
   /api/ledger/entries/needs-attention/assignments:
     put:
       tags:
@@ -51737,6 +51891,12 @@ paths:
         :::
 
 
+        For `sync_now`, a token cannot overwrite entries that conflict with the accounting
+        provider. The response counts them in `conflicts_left_out` and includes them
+        in `excluded_count`. Supplying `overwrite_conflicts` does not override this
+        protection.
+
+
         **Authentication:** Requires Bearer token + `accounting.sync` permission (403
         without it).
 
@@ -52937,6 +53097,11 @@ paths:
         :::
 
 
+        `send_refusal` can explain why the payment cannot be sent. `waiting_quickbooks_payments`
+        lists possible QuickBooks matches. A payment with unsent changes can have
+        `status` set to `not_synced` even when an earlier version reached the provider.
+
+
         Authenticate with a Personal Access Token (PAT).
 
 
@@ -53191,6 +53356,9 @@ paths:
                           nullable: true
                         kept_in_sku:
                           type: boolean
+                        send_refusal:
+                          type: string
+                          nullable: true
                   current_page:
                     type: integer
                   last_page:
@@ -53238,6 +53406,7 @@ paths:
                       skip_reason: null
                     waits_for_document: null
                     kept_in_sku: false
+                    send_refusal: null
                   current_page: 1
                   last_page: 2704
                   per_page: 15
@@ -53289,6 +53458,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        If the payment also covers other documents, the request can return HTTP 422.
+        A person must decide whether to remove it from all of them. A token that supplies
+        `also_others=true` or retries a payment left there before the release receives
+        HTTP 403 with `reason` set to `person_required`.
 
 
         Returns `422` when `can_retry` is false or the payment is off the list already.
@@ -53404,6 +53579,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        While a removal is awaiting confirmation from QuickBooks Desktop, dismissing
+        the payment can return HTTP 422. For a payment left there before the release,
+        only a person can dismiss it. An API token receives HTTP 403 with `reason`
+        set to `person_required`.
 
 
         Authentication: Requires Bearer token (PAT) with the `accounting` scope.
@@ -53655,6 +53836,12 @@ paths:
         :::
 
 
+        A payment awaiting a decision about a QuickBooks match or a reconnected accounting
+        company requires a person. A token cannot answer with `quickbooks_payment`
+        (HTTP 403). An earlier credit application awaiting a person can return HTTP
+        422. In both cases `reason` is `person_required`.
+
+
         Requires Bearer token + `accounting.sync` permission and an active ledger
         cutover.
 
@@ -53836,7 +54023,7 @@ paths:
         :::
 
 
-        Requires Bearer token + `accounting.sync` permission.
+        Requires a signed-in user with `accounting.sync` permission.
 
 
         - `answer`: `same` links the two and sends nothing. SKU.io never changes or
@@ -53869,8 +54056,8 @@ paths:
         `code: cost_visibility`.
 
 
-        Only a person signed in to SKU.io can give this answer. An API token gets
-        `403` and nothing is changed.'
+        A person must answer this question in SKU.io. An API token receives HTTP 403
+        with `reason` set to `person_required`.'
       requestBody:
         content:
           application/json:
@@ -53929,18 +54116,19 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  code:
-                    type: string
-                  message:
-                    type: string
-                example:
-                  error: cost_visibility
-                  code: cost_visibility
-                  message: This page shows what products cost. Ask an admin for the
-                    "See costs and margins" permission.
+              examples:
+                example-0:
+                  summary: 403 A person must answer
+                  value:
+                    message: A person must answer this question in SKU.io.
+                    reason: person_required
+                example-1:
+                  summary: 403 Your role can't see costs
+                  value:
+                    error: cost_visibility
+                    code: cost_visibility
+                    message: This page shows what products cost. Ask an admin for
+                      the "See costs and margins" permission.
         '422':
           description: Unprocessable Entity
           headers:
@@ -65136,6 +65324,122 @@ paths:
         '401': *id002
       x-required-scope: accounting:read
       operationId: get-api-ledger-settings-channel-sync
+  /api/ledger/settings/channel-sync/{integrationInstance}/cancelled-order-credits:
+    get:
+      tags:
+      - Ledger (Accounting v2)
+      summary: List Cancelled Order Credits for a Sales Channel
+      description: 'Check whether the credits and refunds for cancelled orders have
+        been recorded in QuickBooks or Xero. Supply the numeric sales channel connection
+        ID as `integrationInstance`. An unknown connection returns HTTP 404.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `data.is_asked` indicates whether the question applies to this channel. Each
+        row in `data.orders` identifies the order, the amount in its currency, the
+        account and any credit already sent. `obstacle` explains what prevents confirmation.
+        `is_entered` is null until a person answers. Only a person signed in to SKU.io
+        can confirm or undo an answer.
+
+
+        Requires a bearer token with `accounting:read` or `accounting:write` access.
+        The user needs `accounting.index` access to read the ledger.'
+      parameters:
+      - name: integrationInstance
+        in: path
+        schema:
+          type: string
+        required: true
+        description: The integration instance ID.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      is_asked:
+                        type: boolean
+                      orders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            sales_order_id:
+                              type: integer
+                            sales_order_number:
+                              type: string
+                            amount:
+                              type: number
+                            currency_code:
+                              type: string
+                            nominal_code_id:
+                              type: integer
+                            account_name:
+                              type: string
+                            sales_credit_id:
+                              type: string
+                              nullable: true
+                            sales_credit_number:
+                              type: string
+                              nullable: true
+                            obstacle:
+                              type: string
+                              nullable: true
+                            answer_id:
+                              type: string
+                              nullable: true
+                            is_entered:
+                              type: string
+                              nullable: true
+                            answered_by:
+                              type: string
+                              nullable: true
+                            answered_at:
+                              type: string
+                              nullable: true
+                            can_be_taken_back:
+                              type: boolean
+                example:
+                  data:
+                    is_asked: true
+                    orders:
+                    - sales_order_id: 481
+                      sales_order_number: SO-481
+                      amount: 89.5
+                      currency_code: USD
+                      nominal_code_id: 24
+                      account_name: Sales channel clearing
+                      sales_credit_id: null
+                      sales_credit_number: null
+                      obstacle: null
+                      answer_id: null
+                      is_entered: null
+                      answered_by: null
+                      answered_at: null
+                      can_be_taken_back: false
+        '429': *id001
+        '401': *id002
+        '403': *id005
+        '404': *id003
+      x-required-scope: accounting:read
+      operationId: get-api-ledger-settings-channel-sync-integrationinstance-cancelled-order-credits
   /api/ledger/settings/channel-sync/{integrationInstance}:
     get:
       tags:
@@ -99903,6 +100207,12 @@ paths:
         :::
 
 
+        The optional `q` search string (up to 255 characters) narrows the selection.
+        Entries changed at the provider are excluded from token requests. When no
+        entries remain eligible, `eligible_count` is zero and `tracked_job_log_id`
+        is null. Check `excluded_count` before retrying.
+
+
         The entry ids are resolved SERVER-SIDE from the same population the drill-down
         lists, using the same eligibility rule that stamps can_sync on each row —
         so a client never has to fetch hundreds of entries just to filter them, and
@@ -109627,6 +109937,10 @@ paths:
         :::
 
 
+        If the fix would overwrite a conflicting provider entry, a token request returns
+        HTTP 409 with `conflicts_left_out` and sends nothing.
+
+
         Authentication: Bearer token.
 
 
@@ -109913,6 +110227,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        A token request leaves out conflicting provider entries. `conflicts_left_out`
+        counts them when present. If conflicts prevent all work, the response is HTTP
+        409 and no job starts.
 
 
         Body:
@@ -166046,6 +166365,10 @@ paths:
         :::
 
 
+        Use text for `name`, `code`, `zone`, `aisle`, `bay`, `shelf`, `bin` and `barcode`.
+        Arrays in these fields return HTTP 422.
+
+
         Fields:
 
         - `aisle`, `bay`, `shelf`, `bin` (max 255 each).
@@ -166200,6 +166523,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Use text for `name`, `code`, `zone`, `aisle`, `bay`, `shelf`, `bin` and `barcode`.
+        Arrays in these fields return HTTP 422.
 
 
         Fields:
@@ -179446,6 +179773,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        When payments are included, `payments[].waits_for_answer` is null or an object
+        with a nullable `since` timestamp in UTC. A non-null object indicates an accounting
+        question that needs a person''s answer.
 
 
         Authentication: Requires Bearer token.
@@ -238939,6 +239271,12 @@ paths:
         :::
 
 
+        `legal_entities` lists visible entities by `id` and `name`, or is null for
+        unrestricted coverage. `covers_other_legal_entities` indicates hidden entities.
+        `ad_account_ids` can be null for unrestricted coverage. `covers_fewer_than_made_for`
+        and `last_saver_is_limited` flag limits on the plan''s coverage.
+
+
         Filters: `filter[month]` (exact first-of-month date, `Y-m-d`, e.g. `2026-11-01`;
         other formats are ignored) and `filter[status]` (`draft`, `active`, `archived`).
         Pagination: `per_page` (default 10).
@@ -239407,6 +239745,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        `legal_entities` lists visible entities by `id` and `name`, or is null for
+        unrestricted coverage. `covers_other_legal_entities` indicates hidden entities.
+        `ad_account_ids` can be null for unrestricted coverage. `covers_fewer_than_made_for`
+        and `last_saver_is_limited` flag limits on the plan''s coverage.
 
 
         Requires the `advertising.view` permission.
@@ -252875,6 +253219,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        `legal_entities` lists visible entities by `id` and `name`, or is null for
+        unrestricted coverage. `covers_other_legal_entities` indicates additional
+        entities hidden from the caller. Check `may_change` before editing. `last_saver_is_limited`
+        flags restrictions on the last person who saved the policy.
 
 
         **Filters:** `filter[scope_type]` (or `scope_type`) and `filter[mode]` (or
@@ -274286,6 +274636,12 @@ paths:
         :::
 
 
+        If the transfer might already be recorded as a BILL payment, a person must
+        decide whether it is the same transaction. API tokens cannot supply `same_as_payment_id`
+        or `other_than_payment_ids` to answer the question. Doing so returns HTTP
+        403 with `reason` set to `person_required`.
+
+
         **Authentication:** Requires Bearer token and the Record bank transactions
         permission (`mercury.record`). It records money that has already moved, so
         it never needs the Pay with Mercury permission (`mercury.pay`); roles and
@@ -274466,18 +274822,19 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  code:
-                    type: string
-                  message:
-                    type: string
-                example:
-                  error: cost_visibility
-                  code: cost_visibility
-                  message: This page shows what products cost. Ask an admin for the
-                    "See costs and margins" permission.
+              examples:
+                example-0:
+                  summary: 403 A person must answer
+                  value:
+                    message: A person must answer this question in SKU.io.
+                    reason: person_required
+                example-1:
+                  summary: 403 Your role can't see costs
+                  value:
+                    error: cost_visibility
+                    code: cost_visibility
+                    message: This page shows what products cost. Ask an admin for
+                      the "See costs and margins" permission.
         '422':
           description: Unprocessable Entity
           headers:
@@ -274529,6 +274886,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        If the transfer might already be recorded as a BILL payment, a person must
+        decide whether it is the same transaction. API tokens cannot supply `same_as_payment_id`
+        or `other_than_payment_ids` to answer the question. Doing so returns HTTP
+        403 with `reason` set to `person_required`.
 
 
         **Authentication:** Requires Bearer token and the Record bank transactions
@@ -274710,18 +275073,19 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  code:
-                    type: string
-                  message:
-                    type: string
-                example:
-                  error: cost_visibility
-                  code: cost_visibility
-                  message: This page shows what products cost. Ask an admin for the
-                    "See costs and margins" permission.
+              examples:
+                example-0:
+                  summary: 403 A person must answer
+                  value:
+                    message: A person must answer this question in SKU.io.
+                    reason: person_required
+                example-1:
+                  summary: 403 Your role can't see costs
+                  value:
+                    error: cost_visibility
+                    code: cost_visibility
+                    message: This page shows what products cost. Ask an admin for
+                      the "See costs and margins" permission.
         '422':
           description: Unprocessable Entity
           headers:
@@ -277023,6 +277387,10 @@ paths:
         :::
 
 
+        `change_refusal` is null or a message explaining why the caller cannot change
+        a payment run spanning legal entities outside their access.
+
+
         `unchecked_bills[]`: bills that were paid although Xero or QuickBooks could
         not be asked first whether they were paid there already (`type`, `id`, `label`,
         `supplier`, `provider`). Empty when all could be checked.
@@ -277351,6 +277719,9 @@ paths:
                         type: boolean
                       revealed:
                         type: boolean
+                      change_refusal:
+                        type: string
+                        nullable: true
                 example:
                   data:
                     id: 12
@@ -277475,6 +277846,7 @@ paths:
                     supplier_payments: []
                     can_reveal_bank_details: true
                     revealed: false
+                    change_refusal: null
         '403':
           description: Forbidden
           headers:
@@ -389900,6 +390272,12 @@ paths:
         :::
 
 
+        `failed_payout_entries` lists affected accounting entries for a payout that
+        has failed permanently. Each row includes `id`, `type`, `type_label`, nullable
+        `document_number` and `provider_labels`. An empty array means no entries are
+        listed.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -390145,6 +390523,8 @@ paths:
                                   type: boolean
                                 provider_url:
                                   type: string
+                      failed_payout_entries:
+                        type: array
                 example:
                   data:
                     id: 12
@@ -390246,6 +390626,7 @@ paths:
                         date: '2026-07-07'
                         is_reconciled: true
                         provider_url: https://go.xero.com/Bank/ViewTransaction.aspx?bankTransactionID=1efb0a6d-b2c9-44d4-9736-f9c00256befc
+                    failed_payout_entries: []
         '403':
           description: Forbidden
           headers:
@@ -428878,6 +429259,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
 
 
         Body: `answers` (array of up to 500: `item_id` (required, a question of this
@@ -636384,7 +636770,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Each entry in `ids` must be an integer identifying an existing initial inventory
+        row.'
       requestBody:
         content:
           application/json:
@@ -636493,7 +636883,10 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Each entry in `ids` must be an integer identifying an existing FNSKU mapping.'
       requestBody:
         content:
           application/json:
@@ -636554,7 +636947,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Each entry in `ids` must be an integer identifying an existing initial inventory
+        row.'
       requestBody:
         content:
           application/json:
@@ -636885,6 +637282,9 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Each entry in `ids` must be an integer identifying an existing FNSKU mapping.
 
 
         Body fields:
@@ -693460,7 +693860,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Supply an array of `ids` when `apply_to_all` is omitted or false. Setting
+        `apply_to_all` to false without a selection fails validation.'
       parameters: []
       responses:
         '200':
@@ -694850,7 +695254,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Supply an array of `ids` when `apply_to_all` is omitted or false. Setting
+        `apply_to_all` to false without a selection fails validation.'
       requestBody:
         content:
           application/json:
@@ -694938,6 +695346,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Supply an array of `ids` when `apply_to_all` is omitted or false. Setting
+        `apply_to_all` to false without a selection fails validation.
 
 
         **Journal entries from before the year-end 2026 release:** when an API token
@@ -695114,7 +695526,11 @@ paths:
         Grant this scope to your token under [Settings → Developer → Personal Access
         Tokens](https://app.sku.io/settings/api).
 
-        :::'
+        :::
+
+
+        Supply an array of `ids` when `apply_to_all` is omitted or false. Setting
+        `apply_to_all` to false without a selection fails validation.'
       requestBody:
         content:
           application/json:
@@ -754996,6 +755412,12 @@ paths:
         :::
 
 
+        `failed_payout_entries` lists affected accounting entries for a payout that
+        has failed permanently. Each row includes `id`, `type`, `type_label`, nullable
+        `document_number` and `provider_labels`. An empty array means no entries are
+        listed.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -755318,6 +755740,8 @@ paths:
                                   type: boolean
                                 provider_url:
                                   type: string
+                      failed_payout_entries:
+                        type: array
                 example:
                   data:
                     id: 12
@@ -755453,6 +755877,7 @@ paths:
                         date: '2026-07-07'
                         is_reconciled: true
                         provider_url: https://go.xero.com/Bank/ViewTransaction.aspx?bankTransactionID=1efb0a6d-b2c9-44d4-9736-f9c00256befc
+                    failed_payout_entries: []
         '403':
           description: Forbidden
           headers:
@@ -995727,6 +996152,9 @@ paths:
         :::
 
 
+        Each item in `ids` must be an integer identifying an existing warehouse mapping.
+
+
         Authentication: Requires Bearer token + Power User access.'
       requestBody:
         content:
@@ -995745,9 +996173,24 @@ paths:
       parameters: []
       responses:
         '200':
-          description: Successful response
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
           content:
-            application/json: {}
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                  message:
+                    type: string
+                example:
+                  data: []
+                  message: Shipstation warehouses unmapped successfully.
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1116695,6 +1117138,83 @@ paths:
         '401': *id002
       x-required-scope: accounting:write
       operationId: delete-api-qbo-bills
+  /api/qbo/bill-payments/from-before:
+    get:
+      tags:
+      - QuickBooks Online
+      summary: Preview Previous QuickBooks Bill Payments
+      description: 'Compare local copies of QuickBooks bills with payments recorded
+        in SKU.io. This preview neither contacts QuickBooks nor imports payments.
+        It requires `accounting.sync` and access to all legal entities on the connection.
+
+
+        :::info[Required scope: `accounting:read`]
+
+        Grant this scope to your token under [Settings → Developer → Personal Access
+        Tokens](https://app.sku.io/settings/api).
+
+        :::
+
+
+        `data.bills` counts bills with payments to import. `amounts` groups their
+        bill counts and amounts by currency. Each amount is a decimal string. `to_compare`
+        counts bills that need a payment comparison and `to_look_at` counts bills
+        set aside for review. The `token` identifies this exact preview. Only a person
+        signed in to SKU.io can start the import.
+
+
+        Requires a bearer token with `accounting:read` or `accounting:write` access.'
+      parameters: []
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      bills:
+                        type: integer
+                      amounts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            currency:
+                              type: string
+                            bills:
+                              type: integer
+                            amount:
+                              type: string
+                      to_compare:
+                        type: integer
+                      to_look_at:
+                        type: integer
+                      token:
+                        type: string
+                example:
+                  data:
+                    bills: 2
+                    amounts:
+                    - currency: USD
+                      bills: 2
+                      amount: '128.50'
+                    to_compare: 1
+                    to_look_at: 0
+                    token: a1c9b041a1c9b041a1c9b041a1c9b041a1c9b041a1c9b041a1c9b041a1c9b041
+        '429': *id001
+        '401': *id002
+        '403': *id005
+      x-required-scope: accounting:read
+      operationId: get-api-qbo-bill-payments-from-before
   /api/qbo/bills/{id}:
     get:
       tags:
@@ -1143098,6 +1143618,13 @@ paths:
         :::
 
 
+        To include every day of March, send `filter[date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `updated_date_utc` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
+
+
         **Authentication:** Requires Bearer token.
 
 
@@ -1146166,6 +1146693,11 @@ paths:
         :::
 
 
+        Filter the local account timestamps with `created_at` or `updated_at`. For
+        example, `filter[updated_at.between]=2026-03-01,2026-03-31` includes the last
+        day of March in the account''s time zone.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1146587,6 +1147119,13 @@ paths:
         :::
 
 
+        To include every day of March, send `filter[Date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `UpdatedDateUTC` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1146799,6 +1147338,13 @@ paths:
         :::
 
 
+        To include every day of March, send `filter[Date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `UpdatedDateUTC` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1147001,6 +1147547,13 @@ paths:
         :::
 
 
+        To include every day of March, send `filter[Date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `UpdatedDateUTC` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1147106,6 +1147659,13 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        To include every day of March, send `filter[Date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `UpdatedDateUTC` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
 
 
         Authentication: Requires Bearer token.
@@ -1147215,6 +1147775,13 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        To include every day of March, send `filter[Date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `UpdatedDateUTC` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
 
 
         Authentication: Requires Bearer token.
@@ -1147713,6 +1148280,13 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        To include every day of March, send `filter[Date.between]=2026-03-01,2026-03-31`.
+        A date without a time includes the entire last day. The document date follows
+        the date recorded in Xero. Day filters on `UpdatedDateUTC` use the account''s
+        time zone. Date conditions include `is`, `is_not`, `before`, `after`, `today`
+        and `past_week`. Invalid ranges return HTTP 400.
 
 
         Authentication: Requires Bearer token.
@@ -1152529,6 +1153103,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Filter the local account timestamps with `created_at` or `updated_at`. For
+        example, `filter[updated_at.between]=2026-03-01,2026-03-31` includes the last
+        day of March in the account''s time zone.
 
 
         **Columns:** ID, AccountID, Name, Code, Type, Status, Class, SKU Account (the
@@ -1162232,10 +1162811,8 @@ paths:
       tags:
       - Stripe
       summary: Void Invoice
-      description: 'Voids an open Stripe Invoice. Voiding marks the invoice uncollectable
-        at Stripe so the customer cannot pay it anymore. Only valid for invoices in
-        `open` or `draft` status — paid invoices cannot be voided (issue a refund
-        instead).
+      description: 'Request a void for an invoice in `open`, `draft` or `uncollectible`
+        status. Requires the `integrations.manage` permission.
 
 
         :::info[Required scope: `accounting:write`]
@@ -1162246,32 +1162823,20 @@ paths:
         :::
 
 
-        Requires the `integrations.manage` permission.
+        On HTTP 200, check `data.status`, `data.metadata.voided_here_only` and `message`.
+        If the original Stripe account is no longer connected, or a non-draft invoice
+        cannot be found there, SKU.io can mark the invoice `void` locally. In that
+        case `voided_here_only` is true. The customer may still be able to pay. Check
+        the original account and void the invoice there before requesting another
+        payment. For older invoices, a token request may also mark the invoice void
+        locally without confirmation from Stripe. Verify those invoices in Stripe
+        even when the flag is absent.
 
 
-        For an invoice sent from the year-end 2026 release on, 200 means Stripe confirmed
-        the void. For an older one voided with an API token, SKU.io marks it void
-        whatever Stripe answers, as before: check it in Stripe. 422 with a `message`
-        when Stripe did not confirm the void:
-
-
-        - Stripe did not confirm it: "Stripe did not confirm that the open invoice
-        for USD 199.99 is cancelled, so the customer may still be able to pay it.
-        Try again in a few minutes." The invoice stays open. Call again later.
-
-        - The customer has already paid it: "The customer has already paid this Stripe
-        invoice, so it can''t be voided. The payment is recorded." The invoice then
-        has the status `paid`. Don''t call again.
-
-
-        An invoice of a Stripe account that is no longer connected is marked `void`
-        in SKU.io only.
-
-
-        **Breaking change (the year-end 2026 release):** The call used to answer 200
-        even when Stripe did not confirm the void. It now answers 422 in that case
-        and when the customer has already paid. A 200 proves the void only for an
-        invoice sent from the year-end 2026 release on. Check an older one in Stripe.'
+        HTTP 422 with a `message` can mean Stripe did not confirm the void. The invoice
+        may still be payable. If the message says the customer has already paid, the
+        payment is recorded and the invoice cannot be voided. Do not retry a void
+        on a paid invoice.'
       requestBody:
         content: {}
       parameters:
@@ -1162291,25 +1162856,213 @@ paths:
                 type: string
                 example: application/json
           content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      sales_order_id:
+                        type: integer
+                      sales_order_number:
+                        type: string
+                      user_id:
+                        type: integer
+                      stripe_invoice_id:
+                        type: string
+                      stripe_customer_id:
+                        type: string
+                      stripe_payment_intent_id:
+                        type: string
+                        nullable: true
+                      stripe_charge_id:
+                        type: string
+                        nullable: true
+                      amount:
+                        type: integer
+                      amount_paid:
+                        type: integer
+                      amount_refunded:
+                        type: integer
+                      currency:
+                        type: string
+                      status:
+                        type: string
+                      customer_email:
+                        type: string
+                      hosted_invoice_url:
+                        type: string
+                      invoice_pdf:
+                        type: string
+                      days_until_due:
+                        type: integer
+                      due_date:
+                        type: string
+                      finalized_at:
+                        type: string
+                      paid_at:
+                        type: string
+                        nullable: true
+                      voided_at:
+                        type: string
+                      last_refunded_at:
+                        type: string
+                        nullable: true
+                      metadata:
+                        type: object
+                        properties:
+                          sku9_sales_order_id:
+                            type: integer
+                          sku9_user_id:
+                            type: integer
+                          voided_here_only:
+                            type: boolean
+                      created_at:
+                        type: string
+                      updated_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 42
+                    integration_instance_id: 7
+                    sales_order_id: 1234
+                    sales_order_number: SO-2026-00100
+                    user_id: 8
+                    stripe_invoice_id: in_1Oabc123
+                    stripe_customer_id: cus_OabcDEF
+                    stripe_payment_intent_id: null
+                    stripe_charge_id: null
+                    amount: 19999
+                    amount_paid: 0
+                    amount_refunded: 0
+                    currency: USD
+                    status: void
+                    customer_email: buyer@example.com
+                    hosted_invoice_url: https://invoice.stripe.com/i/acct_1Oabc/test_YWNjdF8x
+                    invoice_pdf: https://pay.stripe.com/invoice/acct_1Oabc/invst_xxx/pdf
+                    days_until_due: 30
+                    due_date: '2026-06-01T00:00:00.000000Z'
+                    finalized_at: '2026-05-01T07:30:00.000000Z'
+                    paid_at: null
+                    voided_at: '2026-05-01T08:30:00.000000Z'
+                    last_refunded_at: null
+                    metadata:
+                      sku9_sales_order_id: 1234
+                      sku9_user_id: 8
+                      voided_here_only: true
+                    created_at: '2026-05-01T07:30:00.000000Z'
+                    updated_at: '2026-05-01T08:30:00.000000Z'
+                  message: The Stripe invoice for USD 199.99 is closed in SKU.io only.
+                    Its Stripe account is no longer connected, so the customer can
+                    still pay it. Void it in Stripe.
             text/plain:
               schema:
-                type: string
-                example: "{\"data\": {\"id\": 42, \"integration_instance_id\": 7,\
-                  \ \"sales_order_id\": 1234, \"sales_order_number\": \"SO-2026-00100\"\
-                  \x02 \"user_id\": 8, \"stripe_invoice_id\": \"in_1Oabc123\", \"\
-                  stripe_customer_id\": \"cus_OabcDEF\", \"stripe_payment_intent_id\"\
-                  : null, \"stripe_charge_id\": null, \"amount\": 19999, \"amount_paid\"\
-                  : 0, \"amount_refunded\": 0, \"currency\": \"USD\", \"status\":\
-                  \ \"void\", \"customer_email\": \"buyer@example.com\", \"hosted_invoice_url\"\
-                  : \"https://invoice.stripe.com/i/acct_1Oabc/test_YWNjdF8x\", \"\
-                  invoice_pdf\": \"https://pay.stripe.com/invoice/acct_1Oabc/invst_xxx/pdf\"\
-                  , \"days_until_due\": 30, \"due_date\": \"2026-06-01T00:00:00.000000Z\"\
-                  , \"finalized_at\": \"2026-05-01T07:30:00.000000Z\", \"paid_at\"\
-                  : null, \"voided_at\": \"2026-05-01T08:30:00.000000Z\", \"last_refunded_at\"\
-                  : null, \"metadata\": {\"sku9_sales_order_id\": 1234, \"sku9_user_id\"\
-                  : 8}, \"created_at\": \"2026-05-01T07:30:00.000000Z\", \"updated_at\"\
-                  : \"2026-05-01T08:30:00.000000Z\"}, \"message\": \"Invoice voided.\"\
-                  }"
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      integration_instance_id:
+                        type: integer
+                      sales_order_id:
+                        type: integer
+                      sales_order_number:
+                        type: string
+                      user_id:
+                        type: integer
+                      stripe_invoice_id:
+                        type: string
+                      stripe_customer_id:
+                        type: string
+                      stripe_payment_intent_id:
+                        type: string
+                        nullable: true
+                      stripe_charge_id:
+                        type: string
+                        nullable: true
+                      amount:
+                        type: integer
+                      amount_paid:
+                        type: integer
+                      amount_refunded:
+                        type: integer
+                      currency:
+                        type: string
+                      status:
+                        type: string
+                      customer_email:
+                        type: string
+                      hosted_invoice_url:
+                        type: string
+                      invoice_pdf:
+                        type: string
+                      days_until_due:
+                        type: integer
+                      due_date:
+                        type: string
+                      finalized_at:
+                        type: string
+                      paid_at:
+                        type: string
+                        nullable: true
+                      voided_at:
+                        type: string
+                      last_refunded_at:
+                        type: string
+                        nullable: true
+                      metadata:
+                        type: object
+                        properties:
+                          sku9_sales_order_id:
+                            type: integer
+                          sku9_user_id:
+                            type: integer
+                      created_at:
+                        type: string
+                      updated_at:
+                        type: string
+                  message:
+                    type: string
+                example:
+                  data:
+                    id: 42
+                    integration_instance_id: 7
+                    sales_order_id: 1234
+                    sales_order_number: SO-2026-00100
+                    user_id: 8
+                    stripe_invoice_id: in_1Oabc123
+                    stripe_customer_id: cus_OabcDEF
+                    stripe_payment_intent_id: null
+                    stripe_charge_id: null
+                    amount: 19999
+                    amount_paid: 0
+                    amount_refunded: 0
+                    currency: USD
+                    status: void
+                    customer_email: buyer@example.com
+                    hosted_invoice_url: https://invoice.stripe.com/i/acct_1Oabc/test_YWNjdF8x
+                    invoice_pdf: https://pay.stripe.com/invoice/acct_1Oabc/invst_xxx/pdf
+                    days_until_due: 30
+                    due_date: '2026-06-01T00:00:00.000000Z'
+                    finalized_at: '2026-05-01T07:30:00.000000Z'
+                    paid_at: null
+                    voided_at: '2026-05-01T08:30:00.000000Z'
+                    last_refunded_at: null
+                    metadata:
+                      sku9_sales_order_id: 1234
+                      sku9_user_id: 8
+                    created_at: '2026-05-01T07:30:00.000000Z'
+                    updated_at: '2026-05-01T08:30:00.000000Z'
+                  message: Invoice voided.
         '404':
           description: Not Found
           headers:
@@ -1163000,6 +1163753,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        If an earlier Stripe invoice could still be paid, validation may return HTTP
+        422 for `confirm_open_invoice`. Tell the user both payment requests could
+        be paid. Only after confirmation, repeat the same request with `confirm_open_invoice`
+        set to true (optional boolean).
 
 
         `operation_id` (UUID, optional): your own id for this one payment link. Send
@@ -1165756,6 +1166515,11 @@ paths:
         with their totals.
 
 
+        If `data.status` is `confirming`, Stripe took the payment and SKU.io is still
+        recording it. Show `data.status_message` to the customer. Do not offer another
+        payment while confirmation is pending.
+
+
         **Called by the public pay page, not by an integrator.** No bearer token:
         the payment link token in the URL is the only credential. The request must
         be sent to the seller''s own workspace host (e.g. `https://acme.sku.io`),
@@ -1165766,9 +1166530,10 @@ paths:
         **Response fields**
 
         - `status` — `pending` (payable), `processing` (a bank debit is settling),
-        `paid`, `expired`, `voided`, or `unavailable` (the seller''s Stripe account
-        cannot take payments, or the amount owed changed since the link was sent).
-        `status_message` explains a non-payable status, or is null.
+        `confirming` (wait for confirmation), `paid`, `expired`, `voided`, or `unavailable`
+        (the seller''s Stripe account cannot take payments, or the amount owed changed
+        since the link was sent). `status_message` explains a non-payable status,
+        or is null.
 
         - `merchant_name` — the store name on the document (falls back to the workspace
         name).
@@ -1165829,6 +1166594,38 @@ paths:
                 type: object
               examples:
                 example-0:
+                  summary: 200 Payment received and still being recorded
+                  value:
+                    data:
+                      status: confirming
+                      status_message: Stripe took your payment, so please don't pay
+                        again. We couldn't save it yet. We keep trying, and the seller
+                        will see it once it's saved.
+                      merchant_name: Acme Wholesale
+                      document_type: sales_order
+                      order_number: SO-1042
+                      request_number: SO-1042-PR2
+                      quote_number: null
+                      amount: '1250.00'
+                      currency: USD
+                      note: Deposit for the November restock.
+                      methods:
+                      - method: card
+                        surcharge: 37.5
+                        total: 1287.5
+                      - method: us_bank_account
+                        surcharge: 0
+                        total: 1250
+                      show_method_choice: true
+                      surcharge_percentage: '3'
+                      surcharge_disclosure: A 3% surcharge applies to card payments,
+                        which is not greater than our cost of acceptance. Pay by bank
+                        transfer to avoid it.
+                      paid_amount: null
+                      paid_at: null
+                      expires_at: '2026-11-05T15:04:11.000000Z'
+                      earlier_paypal_payment: null
+                example-1:
                   summary: 200 OK
                   value:
                     data:
@@ -1165857,7 +1166654,7 @@ paths:
                       paid_amount: null
                       paid_at: null
                       expires_at: '2026-11-05T15:04:11.000000Z'
-                example-1:
+                example-2:
                   summary: 200 Unavailable
                   value:
                     data:
@@ -1165915,6 +1166712,14 @@ paths:
       description: 'Starts a Stripe-hosted checkout for the payment method the customer
         picked and returns its URL; redirect the customer there. The amount and any
         card surcharge are computed on the server — only the method is accepted.
+
+
+        If another Worldpay payment page is still open, HTTP 422 with `reason` set
+        to `payment_page_open` includes `open_page.reference`, `open_page.expires_at`
+        (UTC) and a nullable `open_page.url`. Warn the customer that paying on both
+        pages would charge them twice. Only if they choose to continue, repeat the
+        request with the returned reference in `confirm_open_page` (optional string,
+        up to 64 characters).
 
 
         **Called by the public pay page, not by an integrator.** No bearer token:
@@ -1166004,12 +1166809,24 @@ paths:
                 type: object
               examples:
                 example-0:
+                  summary: 422 Another payment page is open
+                  value:
+                    reason: payment_page_open
+                    open_page:
+                      reference: wpl-123-1
+                      expires_at: '2026-12-17T14:15:00Z'
+                      url: null
+                    message: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                    error: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                example-1:
                   summary: 422 Link Expired
                   value:
                     message: This payment link has expired. Please contact the seller
                       for a new one.
                     status: expired
-                example-1:
+                example-2:
                   summary: 422 Method Not Accepted
                   value:
                     message: This payment link does not accept that payment method.
@@ -1170966,6 +1171783,12 @@ paths:
         and the settings it needs to load PayPal''s JavaScript SDK.
 
 
+        While `data.status` is `confirming`, wait for the payment to be confirmed.
+        When PayPal took the payment and SKU.io is still recording it, the response
+        also includes a top-level `message`. Show it to the customer and do not offer
+        another payment.
+
+
         **Called by the public pay page, not by an integrator.** No bearer token:
         the pay link token in the URL is the only credential. The request must be
         sent to the seller''s own workspace host (e.g. `https://acme.sku.io`), because
@@ -1170977,10 +1171800,10 @@ paths:
 
         **Response fields**
 
-        - `status` — `active` (payable), `pending` (a payment is processing), `paid`,
-        `expired`, `cancelled` (also when the order was deleted), or `unavailable`
-        (the seller''s PayPal account is disconnected, its API keys were rejected,
-        or PayPal is not available).
+        - `status` — `active` (payable), `pending` (a payment is processing), `confirming`
+        (wait for confirmation), `paid`, `expired`, `cancelled` (also when the order
+        was deleted), or `unavailable` (the seller''s PayPal account is disconnected,
+        its API keys were rejected, or PayPal is not available).
 
         - `company_name` — the store name on the order (falls back to the workspace
         name).
@@ -1171029,48 +1171852,43 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      status:
-                        type: string
-                      company_name:
-                        type: string
-                      order_number:
-                        type: string
-                      amount:
-                        type: string
-                      order_total:
-                        type: string
-                      is_part_payment:
-                        type: boolean
-                      currency:
-                        type: string
-                      paypal_client_id:
-                        type: string
-                      merchant_id:
-                        type: string
-                      bn_code:
-                        type: string
-                      environment:
-                        type: string
-                      account_needs_attention:
-                        type: boolean
-                example:
-                  data:
-                    status: active
-                    company_name: Acme Wholesale
-                    order_number: SO-10482
-                    amount: '249.00'
-                    order_total: '498.00'
-                    is_part_payment: true
-                    currency: USD
-                    paypal_client_id: AZr1T9q7xKpL2mN8vB4cH6sD0fG3jQ5wE
-                    merchant_id: 7QHN2KX4T9Y2E
-                    bn_code: SKUio_SP_PPCP
-                    environment: production
-                    account_needs_attention: false
+              examples:
+                example-0:
+                  summary: 200 Payment received and still being recorded
+                  value:
+                    data:
+                      status: confirming
+                      company_name: Acme Wholesale
+                      order_number: SO-10482
+                      amount: '249.00'
+                      order_total: '498.00'
+                      is_part_payment: true
+                      currency: USD
+                      paypal_client_id: example-public-client-id
+                      merchant_id: 7QHN2KX4T9Y2E
+                      bn_code: SKUio_SP_PPCP
+                      environment: production
+                      account_needs_attention: false
+                      earlier_paypal_payment: null
+                    message: PayPal took your payment, so please don't pay again.
+                      We couldn't save it on your order yet. We keep trying, and the
+                      seller will see it once it's saved.
+                example-1:
+                  summary: 200 OK
+                  value:
+                    data:
+                      status: active
+                      company_name: Acme Wholesale
+                      order_number: SO-10482
+                      amount: '249.00'
+                      order_total: '498.00'
+                      is_part_payment: true
+                      currency: USD
+                      paypal_client_id: AZr1T9q7xKpL2mN8vB4cH6sD0fG3jQ5wE
+                      merchant_id: 7QHN2KX4T9Y2E
+                      bn_code: SKUio_SP_PPCP
+                      environment: production
+                      account_needs_attention: false
         '404':
           description: Not Found
           headers:
@@ -1171104,6 +1171922,14 @@ paths:
         its id. The pay page''s PayPal button calls this from its `createOrder` callback,
         then the buyer approves the order in the PayPal window. The order carries
         the sales order or invoice number as its invoice id. No request body.
+
+
+        If another Worldpay payment page is still open, HTTP 422 with `reason` set
+        to `payment_page_open` includes `open_page.reference`, `open_page.expires_at`
+        (UTC) and a nullable `open_page.url`. Warn the customer that paying on both
+        pages would charge them twice. Only if they choose to continue, repeat the
+        request with the returned reference in `confirm_open_page` (optional string,
+        up to 64 characters).
 
 
         **Called by the public pay page, not by an integrator.** No bearer token:
@@ -1171186,10 +1172012,22 @@ paths:
                 type: object
               examples:
                 example-0:
+                  summary: 422 Another payment page is open
+                  value:
+                    reason: payment_page_open
+                    open_page:
+                      reference: wpl-123-1
+                      expires_at: '2026-12-17T14:15:00Z'
+                      url: null
+                    message: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                    error: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                example-1:
                   summary: 422 Link Already Paid
                   value:
                     message: This order has already been paid.
-                example-1:
+                example-2:
                   summary: 422 PayPal Error
                   value:
                     message: We couldn't start the PayPal payment. Please try again
@@ -1171206,6 +1172044,14 @@ paths:
         Public Pay Page Checkout**) and records the payment on the sales order or
         invoice. The pay page calls this from its `onApprove` callback. No request
         body.
+
+
+        If another Worldpay payment page is still open, HTTP 422 with `reason` set
+        to `payment_page_open` includes `open_page.reference`, `open_page.expires_at`
+        (UTC) and a nullable `open_page.url`. Warn the customer that paying on both
+        pages would charge them twice. Only if they choose to continue, repeat the
+        request with the returned reference in `confirm_open_page` (optional string,
+        up to 64 characters).
 
 
         **Called by the public pay page, not by an integrator.** No bearer token:
@@ -1171298,12 +1172144,24 @@ paths:
                 type: object
               examples:
                 example-0:
+                  summary: 422 Another payment page is open
+                  value:
+                    reason: payment_page_open
+                    open_page:
+                      reference: wpl-123-1
+                      expires_at: '2026-12-17T14:15:00Z'
+                      url: null
+                    message: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                    error: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                example-1:
                   summary: 422 Instrument Declined
                   value:
                     message: Your card or bank was declined. Please choose another
                       way to pay.
                     retry_funding_source: true
-                example-1:
+                example-2:
                   summary: 422 Capture Failed
                   value:
                     message: Your payment wasn't completed. Please try again, or choose
@@ -1181053,6 +1181911,14 @@ paths:
         Pay Page Payment. No body is needed.
 
 
+        If another Worldpay payment page is still open, HTTP 422 with `reason` set
+        to `payment_page_open` includes `open_page.reference`, `open_page.expires_at`
+        (UTC) and a nullable `open_page.url`. Warn the customer that paying on both
+        pages would charge them twice. Only if they choose to continue, repeat the
+        request with the returned reference in `confirm_open_page` (optional string,
+        up to 64 characters).
+
+
         **Called by the public pay page, not by an integrator.** No bearer token:
         the payment link token in the URL is the only credential. The token is the
         last part of the pay link URL sent to the customer (`https://<workspace>.sku.io/pay/worldpay/{token}`,
@@ -1181150,72 +1182016,42 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  status:
-                    type: string
-                  data:
-                    type: object
-                    properties:
-                      status:
-                        type: string
-                      status_message:
-                        type: string
-                      can_pay:
-                        type: boolean
-                      merchant_name:
-                        type: string
-                      merchant_logo_url:
-                        type: string
-                        nullable: true
-                      document_type:
-                        type: string
-                      document_number:
-                        type: string
-                      order_number:
-                        type: string
-                      currency:
-                        type: string
-                      currency_exponent:
-                        type: integer
-                      amount_due:
-                        type: string
-                      surcharge:
-                        type: string
-                      total:
-                        type: string
-                      surcharge_label:
-                        type: string
-                        nullable: true
-                      test_mode:
-                        type: boolean
-                      paid_at:
-                        type: string
-                      expires_at:
-                        type: string
-                        nullable: true
-                example:
-                  message: This has already been paid. Thank you.
-                  status: paid
-                  data:
+              examples:
+                example-0:
+                  summary: 422 Another payment page is open
+                  value:
+                    reason: payment_page_open
+                    open_page:
+                      reference: wpl-123-1
+                      expires_at: '2026-12-17T14:15:00Z'
+                      url: null
+                    message: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                    error: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                example-1:
+                  summary: 422 Link Already Paid
+                  value:
+                    message: This has already been paid. Thank you.
                     status: paid
-                    status_message: This has already been paid. Thank you.
-                    can_pay: false
-                    merchant_name: Acme Ltd
-                    merchant_logo_url: null
-                    document_type: sales_invoice
-                    document_number: INV-9801
-                    order_number: SO-1042
-                    currency: GBP
-                    currency_exponent: 2
-                    amount_due: '0.00'
-                    surcharge: '0.00'
-                    total: '0.00'
-                    surcharge_label: null
-                    test_mode: false
-                    paid_at: '2026-12-14T16:05:12.000000Z'
-                    expires_at: null
+                    data:
+                      status: paid
+                      status_message: This has already been paid. Thank you.
+                      can_pay: false
+                      merchant_name: Acme Ltd
+                      merchant_logo_url: null
+                      document_type: sales_invoice
+                      document_number: INV-9801
+                      order_number: SO-1042
+                      currency: GBP
+                      currency_exponent: 2
+                      amount_due: '0.00'
+                      surcharge: '0.00'
+                      total: '0.00'
+                      surcharge_label: null
+                      test_mode: false
+                      paid_at: '2026-12-14T16:05:12.000000Z'
+                      expires_at: null
         '502':
           description: Bad Gateway
           headers:
@@ -1181615,6 +1182451,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Only a person can settle the outcome of an uncertain refund. An API token
+        receives HTTP 422 with `reason` set to `person_required`.
 
 
         `id` is the transaction id of the refund or cancel, not of the payment. Read
@@ -1182045,7 +1182885,7 @@ paths:
                       Nothing was changed now.'
                     reason: already_settled
         '422':
-          description: Unprocessable Content
+          description: Unprocessable Entity
           headers:
             Content-Type:
               schema:
@@ -1182055,14 +1182895,17 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  reason:
-                    type: string
-                example:
-                  message: This is not a refund of a Worldpay payment.
-                  reason: not_a_refund
+              examples:
+                example-0:
+                  summary: 422 A person must answer
+                  value:
+                    message: A person must answer this question in SKU.io.
+                    reason: person_required
+                example-1:
+                  summary: 422 Not a Refund
+                  value:
+                    message: This is not a refund of a Worldpay payment.
+                    reason: not_a_refund
         '429': *id001
         '401': *id002
         '403': *id005
@@ -1639677,6 +1640520,12 @@ paths:
         :::
 
 
+        Supply a nonempty `sales_order_lines` array. Each `id` must identify a line
+        on this order and each `quantity` must be greater than zero. If the same line
+        occurs more than once, the sum of those quantities must also fit the original
+        order quantity. Invalid rows return HTTP 422.
+
+
         The new order is a draft copy of the original with:
 
         - order number `{original}-R-{YYYYMMDD}` and order date set to now
@@ -1655081,6 +1655930,11 @@ paths:
         :::
 
 
+        When loaded, `payment_disputes` lists disputed payments. Check `can_ask_again`
+        and `ask_again_refusal` before requesting payment again. A cancellation leaves
+        no outstanding amount to collect on the cancelled order.
+
+
         Line items are loaded separately via the lineItems endpoint for parallel loading.
 
 
@@ -1656380,6 +1657234,8 @@ paths:
                       due_after_raise:
                         type: string
                         nullable: true
+                      payment_disputes:
+                        type: array
                   use_sales_order_line_nominal_codes:
                     type: boolean
                 example:
@@ -1656801,6 +1657657,7 @@ paths:
                     is_intercompany: false
                     intercompany: null
                     due_after_raise: null
+                    payment_disputes: []
                   use_sales_order_line_nominal_codes: false
         '429': *id001
         '401': *id002
@@ -1656996,6 +1657853,13 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        If two cancellations arrive together, the first saved cancellation date stays
+        on the order. If a shipment prevents a return to draft, HTTP 400 with `ShipmentNotVoided`
+        on `order_status` means the local update rolled back. A carrier may already
+        have cancelled another shipment. Check `message` and the order notes for those
+        cancellations before retrying.
 
 
         **Tax of a line (`sales_order_lines[].tax_allocation`)**
@@ -1680163,6 +1681027,10 @@ paths:
         :::
 
 
+        Send integer IDs in `line_ids`. Each ID must identify an existing sales order
+        line.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1685180,6 +1686048,11 @@ paths:
         :::
 
 
+        For Mirakl, Target Plus and NuORDER, this call resubmits immediately. It returns
+        HTTP 422 if the channel cannot confirm the shipment. Check `message` for the
+        reason.
+
+
         **Amazon shipments from before the year-end 2026 release with part of a bundle:**
         the submission is cleared, but an API token does not send all of the shipment.
         The answer is 200 and `message` starts with "Not all sent to Amazon: this
@@ -1685287,6 +1686160,17 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Mirakl, Target Plus and NuORDER must confirm the submission. A cancellation,
+        an unshipped fulfillment, a shipment imported from that channel or a channel
+        refusal can return HTTP 422 with a reason in `message`. A previous submission
+        flag alone does not establish that the channel accepted the tracking details.
+
+
+        Square accepts one shipment per order. Check `message` even on HTTP 200. A
+        parcel may be waiting for the last parcel of the order. Square refusals return
+        HTTP 422.
 
 
         TikTok Shop: the shipment is pushed to TikTok in this request and the answer
@@ -1691322,6 +1692206,11 @@ paths:
         :::
 
 
+        For each payment, `waits_for_answer` is null or an object with a nullable
+        `since` timestamp in UTC. A non-null object indicates an accounting question
+        that needs a person''s answer.
+
+
         Fields about sending the payment to the accounting system:
 
         - push_hold_reason (string|null): why the payment waits there, or null. `credit_use_not_sent`
@@ -1691457,6 +1692346,9 @@ paths:
                         sales_credit_allocation:
                           type: string
                           nullable: true
+                        waits_for_answer:
+                          type: string
+                          nullable: true
                 example:
                   data:
                   - id: 88
@@ -1691470,6 +1692362,7 @@ paths:
                     type: direct
                     currency_code: USD
                     sales_credit_allocation: null
+                    waits_for_answer: null
                   - id: 91
                     amount: 25
                     cost: null
@@ -1691484,6 +1692377,7 @@ paths:
                       id: 41
                       sales_credit_id: 205
                       sales_credit_number: SC-0205
+                    waits_for_answer: null
                   - id: 95
                     amount: 100
                     cost: 3.2
@@ -1691498,6 +1692392,7 @@ paths:
                     paypal_refunded_amount: 40
                     paypal_remaining_refundable: 60
                     paypal_capture_status: PARTIALLY_REFUNDED
+                    waits_for_answer: null
                   - id: 97
                     amount: 500
                     cost: null
@@ -1691512,6 +1692407,7 @@ paths:
                     unallocated_amount: '120.67'
                     payment_type_name: Bank Transfer
                     reference: ACH 771203
+                    waits_for_answer: null
         '404':
           description: Not Found
           headers:
@@ -1696627,6 +1697523,12 @@ paths:
         :::
 
 
+        `payments_not_needed` lists payments the invoice no longer needs, with `id`,
+        `payment_date`, `payment_type_name`, `reference`, `amount` and `unused_amount`.
+        When loaded, `payment_disputes` lists disputes and whether the payment can
+        be requested again. A lost dispute alone does not increase the balance.
+
+
         Requires `orders:read` and `sales_invoices.show`.
 
 
@@ -1697153,6 +1698055,10 @@ paths:
                       intercompany:
                         type: string
                         nullable: true
+                      payments_not_needed:
+                        type: array
+                      payment_disputes:
+                        type: array
                 example:
                   data:
                     id: 4812
@@ -1697353,6 +1698259,8 @@ paths:
                       change_blocked_reason: null
                     is_intercompany: false
                     intercompany: null
+                    payments_not_needed: []
+                    payment_disputes: []
         '404':
           description: Not Found
           headers:
@@ -1719035,6 +1719943,12 @@ paths:
         :::
 
 
+        A token cannot confirm that a previous refund was never paid. If the outcome
+        is uncertain, have a person verify it with the channel before continuing.
+        A token that supplies `confirmed_not_paid_refunds` to settle the question
+        receives HTTP 422 with `reason` set to `person_required`.
+
+
         Fields:
 
         - `lines` (array, required, may be empty when only shipping or a custom amount
@@ -1719285,6 +1720199,17 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    type: string
+                example:
+                  message: A person must answer this question in SKU.io.
+                  reason: person_required
+            text/plain:
+              schema:
+                type: string
               examples:
                 example-0:
                   summary: 422 Validation error
@@ -1719326,6 +1720251,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Only a person can confirm that an earlier attempt did not pay out. A token
+        that supplies `confirmed_not_paid` for an uncertain refund receives HTTP 422
+        with `reason` set to `person_required`.
 
 
         Requires a Bearer token and refund permission.
@@ -1719462,6 +1720392,17 @@ paths:
                 example: application/json
           content:
             application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  reason:
+                    type: string
+                example:
+                  message: A person must answer this question in SKU.io.
+                  reason: person_required
+            text/plain:
               schema:
                 type: object
                 properties:
@@ -1742296,6 +1743237,11 @@ paths:
         :::
 
 
+        Activity rows include `subject_type` and `subject_id`. For a repair line,
+        `repair_order_line_id` identifies the line. The optional `line_number` comes
+        from the event metadata.
+
+
         Permission: `repairs.view`.
 
         Authentication: Bearer token with the repairs:read / write scope.'
@@ -1763896,6 +1764842,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        The accrual period must be over. A request for a month still in progress is
+        refused.
 
 
         Request fields:
@@ -1824150,6 +1825100,11 @@ paths:
         :::
 
 
+        Omit `supplier_id` or `product_id`, or send null, to keep that part of the
+        existing link. A supplier and product can have only one link. Moving the link
+        clears inventory for the old pair.
+
+
         **Requires permission:** `suppliers.update`
 
 
@@ -1828154,7 +1829109,7 @@ paths:
         '404': *id003
       x-required-scope: suppliers:write
       operationId: put-api-supplier-inventories-id
-  /api/supplier-inventories/{id}/export:
+  /api/supplier-inventories/{supplier}/export:
     get:
       tags:
       - Suppliers
@@ -1828169,6 +1829124,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        In the `in_stock` column, `1` means in stock, `0` means out of stock and a
+        blank cell means the supplier has not reported availability. Use `scope=selected`
+        with comma-separated `ids` to limit the download to specific inventory rows.
+        The optional `columns` list controls which stock fields to include.
 
 
         Authentication: Requires Bearer token.
@@ -1828190,12 +1829151,12 @@ paths:
         keys made, and apps connected, before the year-end 2026 release read as before,
         without it.'
       parameters:
-      - name: id
+      - name: supplier
         in: path
-        required: true
         schema:
           type: string
-        description: The id identifier
+        required: true
+        description: The supplier ID.
       responses:
         '200':
           description: OK
@@ -1828212,15 +1829173,21 @@ paths:
             text/plain:
               schema:
                 type: string
-                example: '"SKU","Product Name","Warehouse","Quantity","In Stock","Discontinued","ETA","Source"
+                example: 'Sr No.,id,sku,supplier_sku,warehouse_name,warehouse_id,quantity,in_stock,eta,source
 
-                  "WIDGET-001","Blue Widget","Main Warehouse","500","","No","","user"'
+                  1,17,BOOT-8,B08,Main,1,4,1,,csv
+
+                  2,18,BOOT-9,B09,Main,1,0,0,,csv
+
+                  3,19,BOOT-10,B10,Main,1,,,,csv
+
+                  '
         '429': *id001
         '401': *id002
         '403': *id005
         '404': *id003
       x-required-scope: suppliers:read
-      operationId: get-api-supplier-inventories-id-export
+      operationId: get-api-supplier-inventories-supplier-export
   /api/supplier-inventories/{id}/archive:
     put:
       tags:
@@ -1903998,6 +1904965,14 @@ paths:
         :::
 
 
+        Identify each invoice line by `purchase_order_line_id` or by a `purchase_order_line_reference`
+        unique within the billed purchase order. Missing or ambiguous references fail
+        validation. For new bills on tax-exclusive orders between independent parties,
+        a positive line `tax` (rounded to four decimals) supplies the tax amount.
+        Zero does not override calculated tax. Tax-inclusive orders, intercompany
+        orders and earlier bills keep their existing calculation.
+
+
         **Currency:** an invoice is saved in the currency of its purchase order. Leave
         `currency_id` out. Another currency on lines without prices of their own is
         not used, nor are the rates sent with it: the invoice is billed at the order''s
@@ -1904512,6 +1905487,10 @@ paths:
         :::
 
 
+        Each returned invoice line includes `own_discount_rate` (nullable) and `is_tax_given`.
+        The latter indicates that the bill supplied the tax amount.
+
+
         `document_currency_accounting.receipt_rate` is the rate at which the goods
         of the invoice are valued: the invoice''s own `currency_rate`, or the rate
         of the purchase order when the invoice has none.
@@ -1904863,6 +1905842,11 @@ paths:
                                   type: string
                                 name:
                                   type: string
+                            is_tax_given:
+                              type: boolean
+                            own_discount_rate:
+                              type: string
+                              nullable: true
                       financial_lines:
                         type: array
                         items:
@@ -1905250,6 +1906234,8 @@ paths:
                         id: 12
                         code: '1050'
                         name: Prepaid Purchases
+                      is_tax_given: false
+                      own_discount_rate: null
                     - id: 202
                       purchase_order_line_id: 102
                       quantity_invoiced: 150
@@ -1905265,6 +1906251,8 @@ paths:
                         id: 12
                         code: '1050'
                         name: Prepaid Purchases
+                      is_tax_given: false
+                      own_discount_rate: null
                     financial_lines:
                     - id: 5123
                       description: Boxes
@@ -1905531,6 +1906519,14 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Identify each invoice line by `purchase_order_line_id` or by a `purchase_order_line_reference`
+        unique within the billed purchase order. Missing or ambiguous references fail
+        validation. For new bills on tax-exclusive orders between independent parties,
+        a positive line `tax` (rounded to four decimals) supplies the tax amount.
+        Zero does not override calculated tax. Tax-inclusive orders, intercompany
+        orders and earlier bills keep their existing calculation.
 
 
         **Currency:** a saved invoice keeps the currency it has. Leave `currency_id`
@@ -1911733,6 +1912729,11 @@ paths:
         :::
 
 
+        For each payment, `waits_for_answer` is null or an object with a nullable
+        `since` timestamp in UTC. A non-null object indicates an accounting question
+        that needs a person''s answer.
+
+
         Authentication: Requires Bearer token.
 
 
@@ -1911789,6 +1912790,9 @@ paths:
                           nullable: true
                         currency_code:
                           type: string
+                        waits_for_answer:
+                          type: string
+                          nullable: true
                 example:
                   data:
                   - id: 10
@@ -1911802,6 +1912806,7 @@ paths:
                     paid_outside_approval: false
                     type: null
                     currency_code: USD
+                    waits_for_answer: null
         '403':
           description: Forbidden
           headers:
@@ -1951278,6 +1952283,12 @@ paths:
         :::
 
 
+        When using `receipt_lines[].purchase_order_line_reference`, the reference
+        must identify a single applicable purchase order line. If several lines share
+        the reference, use `purchase_order_line_id`. An unknown or ambiguous reference
+        fails validation before the receipt changes.
+
+
         **One receive at a time:** a receive waits for another one of the same purchase
         order. When the other one takes too long, the answer is 409 and nothing is
         received: wait a moment and send it again. When the other one changed the
@@ -1952778,6 +1953789,12 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        When using `receipt_lines[].purchase_order_line_reference`, the reference
+        must identify a single applicable purchase order line. If several lines share
+        the reference, use `purchase_order_line_id`. An unknown or ambiguous reference
+        fails validation before the receipt changes.
 
 
         **Lines of another order:** a line you add must be on the receipt''s own purchase
@@ -2010373,6 +2011390,11 @@ paths:
         :::
 
 
+        `payment_notes` lists events about payments when events are loaded. Each row
+        contains `type`, `note` (nullable) and `occurred_at`. A refund may reduce
+        the deposit shown on a quote.
+
+
         **`discount_approval`** — the quote''s most recent discount approval, or `null`
         when none has been requested: `status` (`pending`, `approved`, `rejected`),
         `discount_percent` (number or null — the discount level captured for review),
@@ -2010757,6 +2011779,7 @@ paths:
                         id: 154
                         name: Cape Cycles - spring commuter range
                       tax_rate: null
+                      payment_notes: []
                 example-1:
                   summary: 200 OK (Accepted Quote)
                   value:
@@ -2014016,6 +2015039,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        When events are included, `payment_notes` lists payment events with `type`,
+        nullable `note` and `occurred_at`.
 
 
         **Nobody to email is an error.** When `to` is empty and the customer has no
@@ -2111454,6 +2112481,14 @@ paths:
         :::
 
 
+        If another Worldpay payment page is still open, HTTP 422 with `reason` set
+        to `payment_page_open` includes `open_page.reference`, `open_page.expires_at`
+        (UTC) and a nullable `open_page.url`. Warn the customer that paying on both
+        pages would charge them twice. Only if they choose to continue, repeat the
+        request with the returned reference in `confirm_open_page` (optional string,
+        up to 64 characters).
+
+
         Body: `invoice_ids` (array of integers, required, 1-100) and either `payment`
         or `payment_method` (one of the two is required).
 
@@ -2111631,6 +2112666,18 @@ paths:
                 type: object
               examples:
                 example-0:
+                  summary: 422 Another payment page is open
+                  value:
+                    reason: payment_page_open
+                    open_page:
+                      reference: wpl-123-1
+                      expires_at: '2026-12-17T14:15:00Z'
+                      url: null
+                    message: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                    error: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                example-1:
                   summary: 422 Declined
                   value:
                     error: This transaction has been declined.
@@ -2111638,7 +2112685,7 @@ paths:
                     context:
                       status: declined
                       decline_code: '2'
-                example-1:
+                example-2:
                   summary: 422 Payment Method Missing
                   value:
                     message: A payment method is required to complete payment. (and
@@ -2111648,7 +2112695,7 @@ paths:
                       - A payment method is required to complete payment.
                       payment:
                       - A payment method is required to complete payment.
-                example-2:
+                example-3:
                   summary: 422 Total Changed
                   value:
                     error: The amount to pay changed to 2,412.50 USD. Review it and
@@ -2111656,7 +2112703,7 @@ paths:
                     reason: total_changed
                     context:
                       total: 2412.5
-                example-3:
+                example-4:
                   summary: 422 Payment Already Processing
                   value:
                     error: A payment on these invoices is already being processed.
@@ -2111686,6 +2112733,14 @@ paths:
         returns (or the buyer''s feed key) — not with a staff Personal Access Token.
 
         :::
+
+
+        If another Worldpay payment page is still open, HTTP 422 with `reason` set
+        to `payment_page_open` includes `open_page.reference`, `open_page.expires_at`
+        (UTC) and a nullable `open_page.url`. Warn the customer that paying on both
+        pages would charge them twice. Only if they choose to continue, repeat the
+        request with the returned reference in `confirm_open_page` (optional string,
+        up to 64 characters).
 
 
         The invoice''s open Worldpay pay link is reused, or one is created; a fresh
@@ -2111814,26 +2112869,29 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  error:
-                    type: string
-                  message:
-                    type: string
-                  reason:
-                    type: string
-                  context:
-                    type: object
-                    properties:
-                      total:
-                        type: integer
-                example:
-                  error: The amount to pay changed to 110.00 USD. Review it and pay
-                    again.
-                  message: The amount to pay changed to 110.00 USD. Review it and
-                    pay again.
-                  reason: total_changed
-                  context:
-                    total: 110
+              examples:
+                example-0:
+                  summary: 422 Another payment page is open
+                  value:
+                    reason: payment_page_open
+                    open_page:
+                      reference: wpl-123-1
+                      expires_at: '2026-12-17T14:15:00Z'
+                      url: null
+                    message: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                    error: A Worldpay payment page for this is still open. If you
+                      pay on both, you pay twice.
+                example-1:
+                  summary: 422 Total changed
+                  value:
+                    error: The amount to pay changed to 110.00 USD. Review it and
+                      pay again.
+                    message: The amount to pay changed to 110.00 USD. Review it and
+                      pay again.
+                    reason: total_changed
+                    context:
+                      total: 110
         '429': *id001
         '401': *id002
         '403': *id005
@@ -2141521,6 +2142579,11 @@ paths:
         :::
 
 
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
+
+
         Returns 403 with `code: feature_disabled` while Quality, or Audits & audit
         packs, is turned off for the account.
 
@@ -2150994,6 +2152057,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
 
 
         Body: `skipped_site_ids` (optional, an environmental swab round: the planned
@@ -2244744,6 +2245812,11 @@ paths:
         :::
 
 
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
+
+
         **Fields**
 
         - `purchase_order_id` (required), `lines` (required, 1-500): `purchase_order_line_id`
@@ -2252559,6 +2253632,11 @@ paths:
         :::
 
 
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
+
+
         Returns the updated inspection.
 
 
@@ -2253191,6 +2254269,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
 
 
         What happens next follows the module settings: a pass is released automatically
@@ -2254392,6 +2255475,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        New file references require permission to read the attached document unless
+        the caller uploaded it or it is already attached to this record. An inaccessible
+        file returns HTTP 403. The error identifies the file by ID.
 
 
         A refusal by the inspection''s state answers 422 `{message, code}` (for example
@@ -2349536,6 +2350624,11 @@ paths:
         :::
 
 
+        When payments are included, `payments[].waits_for_answer` is null or an object
+        with a nullable `since` timestamp in UTC. A non-null object indicates an accounting
+        question that needs a person''s answer.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.'
@@ -2349969,6 +2351062,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        When payments are included, `payments[].waits_for_answer` is null or an object
+        with a nullable `since` timestamp in UTC. A non-null object indicates an accounting
+        question that needs a person''s answer.
 
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
@@ -2377881,7 +2378979,12 @@ paths:
       description: 'Every deal Walmart runs or offers on this account, judged by the
         saved rules, with the profit at the normal price and in the deal. `state`
         is running, joining, leaving, stopped or offered. `reasons` says why a deal
-        is not allowed. Requires a Bearer token.
+        is not allowed. `shipping_source` says where `shipping` comes from: `orders`
+        (typical cost of recent one-unit orders), `estimate` (a carrier rate from
+        the account''s EasyPost connection, for items you ship that have no such orders),
+        `fallback` (the amount in the rules) or null (not known). The reason `shipping_pending`
+        means that rate is still on its way: a running deal is kept for up to 24 hours
+        meanwhile. Requires a Bearer token.
 
 
         :::info[Required scope: `integrations:read`]
@@ -2378086,7 +2379189,8 @@ paths:
         level a deal may not go below, or null); `aging_only` and `aging_min_days`
         (average age of the units on hand); `breach_action` (`leave` or `warn`); `auto_join`;
         `fallback_shipping_cost_seller` and `fallback_shipping_cost_wfs` (used when
-        there are no recent one-unit orders, or null). Requires a Bearer token.
+        there are no recent one-unit orders and, for items you ship, no carrier rate;
+        or null). Requires a Bearer token.
 
 
         :::info[Required scope: `integrations:write`]
@@ -2378329,8 +2379433,8 @@ paths:
         (a US-dollar price level a deal may not go below, or null); `aging_only` and
         `aging_min_days` (average age of the units on hand); `breach_action` (`leave`
         or `warn`); `auto_join`; `fallback_shipping_cost_seller` and `fallback_shipping_cost_wfs`
-        (used when there are no recent one-unit orders, or null). Requires a Bearer
-        token.
+        (used when there are no recent one-unit orders and, for items you ship, no
+        carrier rate; or null). Requires a Bearer token.
 
 
         :::info[Required scope: `integrations:write`]

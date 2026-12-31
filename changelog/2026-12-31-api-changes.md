@@ -1,16 +1,27 @@
 ---
 title: API changes — 2026-12-31
-description: This release includes 70 additions, 5 changes.
+description: This release includes 74 additions, 5 changes, 1 removal. 1 breaking change — action required.
 authors: [product-team]
-tags: [added, changed]
+tags: [added, changed, removed, breaking]
 date: 2026-12-31
 ---
 
-This release includes 70 additions, 5 changes.
+This release includes 74 additions, 5 changes, 1 removal. 1 breaking change — action required.
+
+:::danger Breaking changes — action required
+This release removes endpoints or tightens request requirements. Review the **Breaking changes** section below before upgrading your integration.
+:::
 
 <!-- truncate -->
 
 > 📖 Full endpoint details are in the [API reference](/docs/api/introduction).
+
+## ⚠️ Breaking changes
+
+### Removed endpoints
+
+#### Suppliers
+- **Removed** `GET /api/supplier-inventories/{id}/export` — Export Supplier Inventories
 
 ## Added
 
@@ -22,8 +33,10 @@ This release includes 70 additions, 5 changes.
 ### Ledger (Accounting v2)
 - `POST /api/ledger/batches/{batch}/imported-journal-answers` — Answer Whether the Imported Journal Has a Document
 - `DELETE /api/ledger/batches/{batch}/imported-journal-answers/{answerId}` — Take Back an Answer About the Imported Journal
+- `GET /api/ledger/entries/needs-attention/cancelled-orders/marked` — List Cancelled Orders Marked as Entered or Reversed
 - `GET /api/ledger/reconciliation/bills-settled-only-in-xero` — List Bills Settled Only in Xero
 - `GET /api/ledger/reconciliation/payments/import-preview` — Preview Provider Payment Import
+- `GET /api/ledger/settings/channel-sync/{integrationInstance}/cancelled-order-credits` — List Cancelled Order Credits for a Sales Channel
 
 ### Lot Compliance
 - `POST /api/v2/retention-sample-destinations` — Create Sample Destination
@@ -57,6 +70,9 @@ This release includes 70 additions, 5 changes.
 ### PayPal
 - `POST /api/public/paypal/pay/{token}/check` — Check a PayPal Payment
 
+### QuickBooks Online
+- `GET /api/qbo/bill-payments/from-before` — Preview Previous QuickBooks Bill Payments
+
 ### Sales Invoices
 - `POST /api/sales-invoices/{salesInvoice}/payment-disputes/{paymentDispute}/ask-again` — Ask the Customer Again After a Lost Dispute (Invoice)
 - `PUT /api/sales-payment-requests/{salesPaymentRequest}/handed-over` — Mark Payment Request as Handed Over
@@ -81,6 +97,9 @@ This release includes 70 additions, 5 changes.
 - `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/decision` — Record Proof Answer
 - `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/resend` — Resend Proof Link
 - `POST /api/v2/sales-orders/{salesOrder}/proofs/{proof}/rounds/{round}/turn-off` — Turn Off Proof Link
+
+### Suppliers
+- `GET /api/supplier-inventories/{supplier}/export` — Export Supplier Inventories
 
 ### USPS
 - `GET /api/stamps-endicia/instances` — List Stamps.com / Endicia Accounts
