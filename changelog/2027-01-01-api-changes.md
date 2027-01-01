@@ -1,12 +1,12 @@
 ---
 title: API changes — 2027-01-01
-description: This release includes 28 additions, 3 changes.
+description: This release includes 28 additions, 7 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2027-01-01
 ---
 
-This release includes 28 additions, 3 changes.
+This release includes 28 additions, 7 changes.
 
 <!-- truncate -->
 
@@ -64,7 +64,20 @@ This release includes 28 additions, 3 changes.
 
 ## Changed
 
+### Amortization Schedules
+- `DELETE /api/amortization-schedules/{amortizationSchedule}` — Delete Amortization Schedule
+  - new response code(s): `422`
+
+### Costing
+- `DELETE /api/cost-entries/{costEntry}` — Delete Cost Entry
+  - new response code(s): `422`
+- `DELETE /api/cost-entries/{costEntry}/allocations` — Delete Cost Entry Allocations
+  - new response code(s): `422`
+
 ### Ledger (Accounting v2)
+- `GET /api/ledger/facilitator-tax/status` — Get Facilitator Tax Status
+  - new parameter(s): `connection`
+  - new response code(s): `422`
 - `GET /api/ledger/reconciliation/inventory/accounts` — Inventory Recon Accounts (Earmark Suggestions)
   - new parameter(s): `connection_id`
   - new response code(s): `422`

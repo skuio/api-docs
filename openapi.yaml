@@ -23059,12 +23059,10 @@ paths:
         :::
 
 
-        There is no guard against deleting a schedule that has already-processed periods:
-        any cost allocations that were created by processing this schedule''s periods
-        are also deleted, effectively reversing those allocations. The whole operation
-        runs in a single transaction, and the parent cost entry''s allocation status
-        is recalculated afterwards (for example back to `pending_allocation` if nothing
-        else is allocated against it).
+        Deleting a schedule also removes allocations created by its processed periods.
+        The whole operation runs in a single transaction, and the parent cost entry''s
+        allocation status is recalculated afterwards (for example back to `pending_allocation`
+        if nothing else is allocated against it).
 
 
         The cost entry itself is not deleted - a new schedule can be created for it
@@ -23079,7 +23077,17 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Locked periods**
+
+
+        Deletion checks the cost entry date, its allocations and the start of each
+        amortization period. If a date is locked, the schedule and allocations stay
+        in place. A blocked request returns HTTP 422 with `errors.date[0].code` set
+        to `InventoryPeriodLocked`. The error includes the affected date and the lock
+        date.'
       parameters:
       - name: amortizationSchedule
         in: path
@@ -23148,6 +23156,57 @@ paths:
                 example:
                   message: No query results for model [App\Models\AmortizationSchedule]
                     999
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                            data:
+                              type: object
+                              properties:
+                                date:
+                                  type: string
+                                lock_date:
+                                  type: string
+                example:
+                  status: failure
+                  message: 'Cannot change a cost entry dated 2026-05-01: it falls
+                    within a locked accounting period (locked through 2026-05-31).
+                    To correct it, lower the hard close date first (Accounting › Settings
+                    › Close).'
+                  errors:
+                    date:
+                    - message: 'Cannot change a cost entry dated 2026-05-01: it falls
+                        within a locked accounting period (locked through 2026-05-31).
+                        To correct it, lower the hard close date first (Accounting
+                        › Settings › Close).'
+                      code: InventoryPeriodLocked
+                      data:
+                        date: '2026-05-01'
+                        lock_date: '2026-05-31'
         '429': *id001
         '401': *id002
       x-required-scope: purchase-orders:write
@@ -61902,8 +61961,8 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: List Connections
-      description: 'The connections panel view-model: one row per supported accounting
-        integration instance (QuickBooks Online / Xero).
+      description: 'Lists the supported accounting connections you can see (QuickBooks
+        Online, QuickBooks Desktop and Xero).
 
 
         :::info[Required scope: `accounting:read`]
@@ -61919,7 +61978,12 @@ paths:
 
         **Per-connection fields:**
 
-        - `id` / `provider` (`qbo` | `xero`) / `name`
+        - `id` / `provider` (`qbo` | `qbd` | `xero`) / `name`
+
+        - `is_posting_company` (optional boolean) appears as `true` only on the company
+        the legal entity currently posts to. The API includes this field only when
+        the account has one legal entity and the response contains several supported
+        connections. If none is assigned, the field is absent from every row.
 
         - `health.sync_status` — the connection''s sync status value; `health.paused`
         — true when sync is not active
@@ -61947,9 +62011,10 @@ paths:
         `code: cost_visibility`.
 
 
-        `legal_entity_id` and `legal_entity` name the legal entity that posts to the
-        company. Both are null when several legal entities share it, or when none
-        is assigned; see List Accounting Assignments.
+        With one legal entity, `legal_entity_id` and `legal_entity` can be the same
+        on every connection. Use `is_posting_company` to identify the current one.
+        With several operating legal entities, both fields are null when the company
+        is shared or unassigned. See List Accounting Assignments.
 
 
         `legal_entity_id` (optional, integer): the legal entity whose books to show.
@@ -62035,6 +62100,10 @@ paths:
                                   type: boolean
                                 supports_webhooks:
                                   type: boolean
+                            is_posting_company:
+                              type: boolean
+                  status:
+                    type: string
                 example:
                   data:
                     connections:
@@ -62062,6 +62131,7 @@ paths:
                         supports_trial_balance: true
                         supports_bank_statement_lines: false
                         supports_webhooks: false
+                      is_posting_company: true
                     - id: 7
                       provider: xero
                       name: Xero AU
@@ -62081,6 +62151,7 @@ paths:
                         supports_trial_balance: true
                         supports_bank_statement_lines: true
                         supports_webhooks: true
+                  status: success
         '403':
           description: Forbidden
           headers:
@@ -93572,10 +93643,9 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: Save Earmarked Inventory Accounts
-      description: 'Replace the earmarked inventory control account set and return
-        the refreshed candidate list. The submitted set replaces existing earmarks
-        wholesale — an empty array clears them. The earmarked accounts are what the
-        daily series and rebuild job operate on.
+      description: 'Replace the inventory control accounts for the selected legal
+        entity and return the refreshed list of candidates. Send an empty array to
+        clear the selection. The daily series and rebuild job use the selected accounts.
 
 
         :::info[Required scope: `accounting:write`]
@@ -93586,31 +93656,29 @@ paths:
         :::
 
 
-        **Authentication:** Requires Bearer token + `accounting.sync` permission.
+        **Authentication** requires a Bearer token and the `accounting.sync` permission.
 
 
-        **Request body:**
+        **Request body**
 
-        - `nominal_code_ids` (array, **required/present** — may be empty): nominal
-        code ids to earmark. Each must exist in `nominal_codes`.
+        - `nominal_code_ids` (required array of integers) lists the accounts to select.
+        Each ID must exist in `nominal_codes`.
 
-        - `connection_id` (integer, optional): the accounting connection whose accounts
-        the list in the answer is matched with. It does not limit what is saved: the
-        earmarked set is one for the whole account.
-
-
-        Returns the same payload shape as `GET .../inventory/accounts` with `is_earmarked`
-        reflecting the new set.
+        - `connection_id` (optional integer or null) identifies the accounting company
+        whose accounts to match in the response. If you have several companies, send
+        the ID to avoid ambiguity.
 
 
-        **Several accounting companies:** always send `connection_id`. Without it
-        the answer can be `422` with `code: accounting_company_not_chosen`; the set
-        of accounts was saved all the same, only the list could not be returned.
+        On success, the response has the same fields as `GET /api/ledger/reconciliation/inventory/accounts`.
+        The `is_earmarked` flag reflects the new selection.
 
 
-        **Costs and margins:** Only users whose role has the **See costs and margins**
-        permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        If the API cannot determine which company to use, it returns `422` with `code:
+        accounting_company_not_chosen` and leaves the existing account selection unchanged.
+
+
+        Users without the **See costs and margins** permission (`costs.view`) receive
+        `403` with `code: cost_visibility`.'
       requestBody:
         content:
           application/json:
@@ -93621,10 +93689,13 @@ paths:
                   type: array
                   items:
                     type: integer
+                connection_id:
+                  type: integer
               example:
                 nominal_code_ids:
                 - 87
                 - 88
+                connection_id: 5
       parameters: []
       responses:
         '200':
@@ -93674,8 +93745,8 @@ paths:
                             type: string
                         current_sku_value:
                           type: number
-                  success:
-                    type: boolean
+                  status:
+                    type: string
                 example:
                   data:
                   - nominal_code_id: 87
@@ -93704,13 +93775,13 @@ paths:
                     provider_account_id: d35c45a4-aa11-4b22-8c33-9d44e55f6071
                     warehouse_count: 0
                     warehouse_names: []
-                    is_earmarked: false
+                    is_earmarked: true
                     is_suggested: true
                     suggestion_reasons:
                     - SKU account type is Inventory
                     - Name looks like inventory
                     current_sku_value: null
-                  success: true
+                  status: success
         '403':
           description: Forbidden
           headers:
@@ -93745,21 +93816,29 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Validation Error
+                  value:
+                    message: The nominal code ids field must be present.
+                    errors:
                       nominal_code_ids:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: The nominal code ids field must be present.
-                  errors:
-                    nominal_code_ids:
-                    - The nominal code ids field must be present.
+                      - The nominal code ids field must be present.
+                example-1:
+                  summary: 422 No Accounting Company Chosen
+                  value:
+                    message: Choose an accounting company. This account has 2.
+                    code: accounting_company_not_chosen
+                    errors:
+                      connection:
+                      - Choose an accounting company. This account has 2.
+                    connections:
+                    - id: 5
+                      name: Harbor Trading
+                      provider: Xero
+                    - id: 9
+                      name: Ridge Trading
+                      provider: QuickBooks Online
         '429': *id001
         '401': *id002
       x-required-scope: accounting:write
@@ -111132,16 +111211,16 @@ paths:
       tags:
       - Ledger (Accounting v2)
       summary: Get Facilitator Tax Status
-      description: 'Gets where the account stands on marketplace-facilitator sales
-        tax: the treatment in force (`clearing` when facilitator tax posts to a dedicated
-        clearing account, `liability_account` when it still posts to Sales Tax), the
-        history of clearing windows, the clearing and Sales Tax accounts, how many
-        settlement or payout tax codes still need review (with the facilitator codes
-        still mapped to Sales Tax, which must be re-pointed before adopting), the
-        accounts a repair counter leg or the clearing account may use, the channels
-        classified as marketplace facilitator and those still unclassified, whether
-        adopting or repairing is possible right now (and why not), a 12-month impact
-        summary, the locked-period policy and the active lock date.
+      description: 'Returns the current marketplace-facilitator sales tax treatment
+        (`clearing` when facilitator tax posts to a dedicated clearing account, `liability_account`
+        when it still posts to Sales Tax), the history of clearing windows, the clearing
+        and Sales Tax accounts, how many settlement or payout tax codes still need
+        review (with the facilitator codes still mapped to Sales Tax, which must be
+        re-pointed before adopting), the accounts a repair counter leg or the clearing
+        account may use, the channels classified as marketplace facilitator and those
+        still unclassified, whether adopting or repairing is possible right now (and
+        why not), a 12-month impact summary, the locked-period policy and the active
+        lock date.
 
 
         :::info[Required scope: `accounting:read`]
@@ -111152,33 +111231,39 @@ paths:
         :::
 
 
-        Accounting provider: `accounting_provider` is "Xero" or "QuickBooks Online"
-        when one is connected, otherwise null. With a provider, `clearing_account.linked_to_provider`
-        and each `clearing_account_options[].linked_to_provider` say whether the account
-        is linked to a provider account (null without a provider); only linked accounts
+        **Choosing an accounting company**
+
+
+        For one legal entity with several connections, use the optional integer query
+        parameter `connection` to choose a company, for example `?connection=5`. If
+        omitted, the report defaults to the company the legal entity currently posts
+        to when you have access to it. If the choice remains ambiguous, the API returns
+        `422` with `code: accounting_company_not_chosen`. This default applies to
+        the status report. Creating a clearing account still requires an unambiguous
+        company.
+
+
+        For several operating legal entities, pass `legal_entity_id` (optional integer)
+        to read the books of one legal entity.
+
+
+        `accounting_provider` gives the provider name or null when no provider is
+        connected. With a provider, `clearing_account.linked_to_provider` and each
+        `clearing_account_options[].linked_to_provider` say whether the account is
+        linked to a provider account (null without a provider). Only linked accounts
         can be picked when adopting, because postings to an unlinked account can''t
         sync. `suggested_clearing_account.create_in_provider` is true when adopting
         will also create the suggested account in the provider, and `clearing_account_provider_note`
         explains what adopting does there (null when nothing needs doing). `impact_summary.draft_only_tax`
-        is facilitator tax that sits only on SKU drafts the provider never received;
-        it is not counted in `posted_to_sales_tax` and there is nothing to repair
-        for it.
+        is facilitator tax that sits only on SKU drafts the provider never received.
+        It is excluded from `posted_to_sales_tax` and needs no repair.
 
 
         Amounts are in the base currency.
 
 
-        Authentication: Requires Bearer token. Open to API tokens with the accounting:read
-        scope.
-
-
-        **Costs and margins:** Only users whose role has the **See costs and margins**
-        permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.
-
-
-        `legal_entity_id` (optional, integer): the legal entity whose books to show.
-        Left out: every legal entity you may see.'
+        Use a Bearer token with the `accounting:read` scope. Users without the **See
+        costs and margins** permission (`costs.view`) receive `403` with `code: cost_visibility`.'
       parameters:
       - name: legal_entity_id
         in: query
@@ -111186,6 +111271,13 @@ paths:
           type: integer
         description: Show the books of this legal entity
         example: '1'
+      - name: connection
+        in: query
+        schema:
+          type: integer
+        description: Accounting connection ID for the status report in an account
+          with one legal entity
+        example: '5'
       responses:
         '200':
           description: OK
@@ -111250,6 +111342,8 @@ paths:
                               type: string
                             link:
                               type: string
+                            needs_review:
+                              type: boolean
                       sales_tax_account:
                         type: object
                         properties:
@@ -111340,6 +111434,8 @@ paths:
                             type: string
                           to:
                             type: string
+                          unpaid_residue:
+                            type: integer
                       locked_period_policy:
                         type: string
                       lock_date:
@@ -111366,6 +111462,7 @@ paths:
                       mapping_id: 44
                       financial_code: 'Sale: Product tax withheld'
                       link: /v2/integrations/walmart/finance/settlement-mappings?needs_review=1
+                      needs_review: true
                     sales_tax_account:
                       id: 205
                       code: '2200'
@@ -111419,6 +111516,7 @@ paths:
                       periods_affected: 1
                       from: 2025-11
                       to: 2026-10
+                      unpaid_residue: 0
                     locked_period_policy: redate
                     lock_date: '2026-06-30'
         '403':
@@ -111444,6 +111542,53 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      connection:
+                        type: array
+                        items:
+                          type: string
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        provider:
+                          type: string
+                example:
+                  message: Choose an accounting company. This account has 2.
+                  code: accounting_company_not_chosen
+                  errors:
+                    connection:
+                    - Choose an accounting company. This account has 2.
+                  connections:
+                  - id: 5
+                    name: Harbor Trading
+                    provider: Xero
+                  - id: 9
+                    name: Ridge Trading
+                    provider: QuickBooks Online
         '429': *id001
         '401': *id002
       x-required-scope: accounting:read
@@ -1463214,7 +1463359,18 @@ paths:
 
         `legal_entity_id` cannot be changed here: naming another one is refused with
         `legal_entity_locked`. Use the Change Legal Entity request of this document
-        type.'
+        type.
+
+
+        **Locked periods**
+
+
+        The period lock protects changes to dates, amounts, currency, cost type, account
+        and draft status that affect a locked period. You can still edit the description,
+        supplier or reference. A draft that stays a draft and has no allocations or
+        schedule is exempt. A blocked request returns HTTP 422 with `errors.date[0].code`
+        set to `InventoryPeriodLocked`. The error includes the affected date and the
+        lock date.'
       requestBody:
         content:
           application/json:
@@ -1463460,6 +1463616,24 @@ paths:
                       - The amount can't change because this cost entry has an amortization
                         schedule, and its periods were worked out from the current
                         amount. Delete the schedule first, then change the amount.
+                example-2:
+                  summary: 422 Locked Accounting Period
+                  value:
+                    status: failure
+                    message: 'Cannot change a cost entry dated 2026-05-20: it falls
+                      within a locked accounting period (locked through 2026-05-31).
+                      To correct it, lower the hard close date first (Accounting ›
+                      Settings › Close).'
+                    errors:
+                      date:
+                      - message: 'Cannot change a cost entry dated 2026-05-20: it
+                          falls within a locked accounting period (locked through
+                          2026-05-31). To correct it, lower the hard close date first
+                          (Accounting › Settings › Close).'
+                        code: InventoryPeriodLocked
+                        data:
+                          date: '2026-05-20'
+                          lock_date: '2026-05-31'
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1463485,7 +1463659,16 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Locked periods**
+
+
+        Deletion checks the entry date, its allocations and all amortization periods.
+        A draft with no allocations or schedule is exempt. A blocked request returns
+        HTTP 422 with `errors.date[0].code` set to `InventoryPeriodLocked`. The error
+        includes the affected date and the lock date.'
       parameters:
       - name: costEntry
         in: path
@@ -1463534,6 +1463717,57 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                            data:
+                              type: object
+                              properties:
+                                date:
+                                  type: string
+                                lock_date:
+                                  type: string
+                example:
+                  status: failure
+                  message: 'Cannot change a cost entry dated 2026-05-20: it falls
+                    within a locked accounting period (locked through 2026-05-31).
+                    To correct it, lower the hard close date first (Accounting › Settings
+                    › Close).'
+                  errors:
+                    date:
+                    - message: 'Cannot change a cost entry dated 2026-05-20: it falls
+                        within a locked accounting period (locked through 2026-05-31).
+                        To correct it, lower the hard close date first (Accounting
+                        › Settings › Close).'
+                      code: InventoryPeriodLocked
+                      data:
+                        date: '2026-05-20'
+                        lock_date: '2026-05-31'
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1463748,7 +1463982,17 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Locked periods**
+
+
+        If any allocation falls in a locked period, the request leaves all allocations
+        in place. The check uses the start of each complete period or the allocation
+        date. A blocked request returns HTTP 422 with `errors.date[0].code` set to
+        `InventoryPeriodLocked`. The error includes the affected date and the lock
+        date.'
       parameters:
       - name: costEntry
         in: path
@@ -1463797,6 +1464041,57 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                            data:
+                              type: object
+                              properties:
+                                date:
+                                  type: string
+                                lock_date:
+                                  type: string
+                example:
+                  status: failure
+                  message: 'Cannot change a cost allocation dated 2026-05-20: it falls
+                    within a locked accounting period (locked through 2026-05-31).
+                    To correct it, lower the hard close date first (Accounting › Settings
+                    › Close).'
+                  errors:
+                    date:
+                    - message: 'Cannot change a cost allocation dated 2026-05-20:
+                        it falls within a locked accounting period (locked through
+                        2026-05-31). To correct it, lower the hard close date first
+                        (Accounting › Settings › Close).'
+                      code: InventoryPeriodLocked
+                      data:
+                        date: '2026-05-20'
+                        lock_date: '2026-05-31'
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1465067,7 +1465362,17 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Locked periods**
+
+
+        If any allocation selected for removal falls in a locked period, the request
+        removes none of them. The check uses the start of each complete period or
+        the allocation date. A blocked request returns HTTP 422 with `errors.date[0].code`
+        set to `InventoryPeriodLocked`. The error includes the affected date and the
+        lock date.'
       requestBody:
         content:
           application/json:
@@ -1465148,21 +1465453,32 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Unprocessable Entity
+                  value:
+                    message: Choose the allocations to remove.
+                    errors:
                       ids:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: Choose the allocations to remove.
-                  errors:
-                    ids:
-                    - Choose the allocations to remove.
+                      - Choose the allocations to remove.
+                example-1:
+                  summary: 422 Locked Accounting Period
+                  value:
+                    status: failure
+                    message: 'Cannot change a cost allocation dated 2026-05-20: it
+                      falls within a locked accounting period (locked through 2026-05-31).
+                      To correct it, lower the hard close date first (Accounting ›
+                      Settings › Close).'
+                    errors:
+                      date:
+                      - message: 'Cannot change a cost allocation dated 2026-05-20:
+                          it falls within a locked accounting period (locked through
+                          2026-05-31). To correct it, lower the hard close date first
+                          (Accounting › Settings › Close).'
+                        code: InventoryPeriodLocked
+                        data:
+                          date: '2026-05-20'
+                          lock_date: '2026-05-31'
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1467788,7 +1468104,16 @@ paths:
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
-        `code: cost_visibility`.'
+        `code: cost_visibility`.
+
+
+        **Locked periods**
+
+
+        The period lock applies to the allocation’s period start, or its allocation
+        date if it has no complete period. A blocked request returns HTTP 422 with
+        `errors.date[0].code` set to `InventoryPeriodLocked`. The error includes the
+        affected date and the lock date.'
       parameters:
       - name: costAllocation
         in: path
@@ -1467845,7 +1468170,7 @@ paths:
                 type: string
                 example: application/json
           content:
-            application/json:
+            text/plain:
               schema:
                 type: object
                 properties:
@@ -1467854,6 +1468179,49 @@ paths:
                 example:
                   message: This allocation was created by an amortization schedule.
                     Delete the amortization schedule instead.
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      date:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            message:
+                              type: string
+                            code:
+                              type: string
+                            data:
+                              type: object
+                              properties:
+                                date:
+                                  type: string
+                                lock_date:
+                                  type: string
+                example:
+                  status: failure
+                  message: 'Cannot change a cost allocation dated 2026-05-20: it falls
+                    within a locked accounting period (locked through 2026-05-31).
+                    To correct it, lower the hard close date first (Accounting › Settings
+                    › Close).'
+                  errors:
+                    date:
+                    - message: 'Cannot change a cost allocation dated 2026-05-20:
+                        it falls within a locked accounting period (locked through
+                        2026-05-31). To correct it, lower the hard close date first
+                        (Accounting › Settings › Close).'
+                      code: InventoryPeriodLocked
+                      data:
+                        date: '2026-05-20'
+                        lock_date: '2026-05-31'
         '429': *id001
         '401': *id002
         '404': *id003
@@ -1570106,7 +1570474,7 @@ paths:
     post:
       tags:
       - Landed Cost Breakdown
-      summary: Generate Landed Cost Breakdown Report
+      summary: Generate Filtered Report Grouped by Brand and Product
       description: 'Dispatch a filtered, hierarchically-grouped report (brand > product)
         restricted to a specific sales channel and warehouse. Returns a `tracked_job_log_id`;
         fetch the payload from the result endpoint once the job completes.
@@ -2114689,6 +2115057,15 @@ paths:
                         type: integer
                       credit_limit_action:
                         type: string
+                      open_invoice_balances:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            currency_code:
+                              type: string
+                            amount:
+                              type: integer
                 example:
                   data:
                     payment_terms: Net 30
@@ -2114703,6 +2115080,11 @@ paths:
                     on_account_balance: 250
                     over_limit_by: 0
                     credit_limit_action: block
+                    open_invoice_balances:
+                    - currency_code: EUR
+                      amount: 800
+                    - currency_code: USD
+                      amount: 2240
         '429': *id001
         '401': *id002
         '403': *id005
