@@ -1,12 +1,12 @@
 ---
 title: API changes — 2027-01-01
-description: This release includes 2 additions, 2 changes.
+description: This release includes 5 additions, 2 changes.
 authors: [product-team]
 tags: [added, changed]
 date: 2027-01-01
 ---
 
-This release includes 2 additions, 2 changes.
+This release includes 5 additions, 2 changes.
 
 <!-- truncate -->
 
@@ -19,6 +19,11 @@ This release includes 2 additions, 2 changes.
 
 ### Product Listings
 - `GET /api/integration-instances/{integrationInstance}/content-sync/comparison-results` — List Content Sync Comparison Results
+
+### Reporting
+- `GET /api/reports/shipping-rate-savings` — Get Shipping Rate Savings Report
+- `GET /api/reports/shipping-rate-savings/shipments` — List Compared Shipments
+- `GET /api/reports/shipping-rate-savings/shipments/{itemId}/quotes` — Get Shipment Quote Snapshot
 
 ## Changed
 
