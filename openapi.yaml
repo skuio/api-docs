@@ -43869,7 +43869,10 @@ paths:
         \ null for unsynced entries. Backs the Provider Status column + filter.\n\n\
         **Costs and margins:** Only users whose role has the **See costs and margins**\
         \ permission (`costs.view`) can use this endpoint. Other users get `403` with\
-        \ `code: cost_visibility`.\n\nThe reason `in_disconnected_accounting_company`\
+        \ `code: cost_visibility`.\n\nThe reason `payout_booked_before_release` means\
+        \ a payout that is sent only because it pays an order whose revenue the payouts\
+        \ book, and that was booked before the year-end 2026 release. It is not sent\
+        \ by itself; a manual sync sends it.\n\nThe reason `in_disconnected_accounting_company`\
         \ means the document is already in an accounting company that was disconnected\
         \ since. It is not sent to the next company until the start date of sending\
         \ is set again; it is sent as before when the old company is connected again.\n\
@@ -48726,6 +48729,11 @@ paths:
         returns `422`.
 
 
+        The same goes for what is left of a production cost of a locked month: `data.sync.left_to_person`
+        is `true`, nothing is sent, and `message` says what to correct in the accounting
+        software. See **Set Sync Override**.
+
+
         **Authentication:** Requires Bearer token.
 
 
@@ -51061,6 +51069,14 @@ paths:
         was removed or failed, so it is not sent.
 
 
+        One more code in `reasons`, for payouts:
+
+        - `payout_booked_before_release`: a payout that is sent only because it pays
+        an order whose revenue the payouts book, and that was booked before the year-end
+        2026 release. It is not sent by itself. A manual sync sends it, so `can_sync_now`
+        stays true unless something else blocks it.
+
+
         **Authentication:** Requires Bearer token.
 
 
@@ -51234,6 +51250,13 @@ paths:
         \ send `null` to clear.\n\nAfter the write, sync work and display status are\
         \ re-evaluated. The response echoes the entry's id, the saved sync_override\
         \ and the recomputed display_status. Returns 404 when the entry does not exist.\n\
+        \n**Production cost changes of a locked month:** when units of a manufacturing\
+        \ order are undone after its month was locked, what is left of that cost can\
+        \ stand in an entry of its own that is switched off, because the accounting\
+        \ software still has the whole cost in the locked month. Only a person signed\
+        \ in to SKU.io can switch such an entry on. An API token that sends `force_enabled`\
+        \ or `null` for it gets `422`, `message` says what to correct in the accounting\
+        \ software, and nothing changes. `force_disabled` leaves the entry as it is.\n\
         \nPermission: requires `accounting.sync` (granular permissions; admins bypass;\
         \ unenforced when the tenant's granular_permissions feature flag is off).\
         \ Returns 403 without it.\n\nEvery write records provenance (who set the override\
@@ -51333,22 +51356,27 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: 422 Unprocessable Entity — override key missing
+                  value:
+                    message: The override field must be provided (use null to clear
+                      the override).
+                    errors:
                       override:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: The override field must be provided (use null to clear
-                    the override).
-                  errors:
-                    override:
-                    - The override field must be provided (use null to clear the override).
+                      - The override field must be provided (use null to clear the
+                        override).
+                example-1:
+                  summary: 422 A Person Has to Switch It On
+                  value:
+                    message: 'Not sent: your accounting software still has this production
+                      cost as it was before units were undone, in a journal of a locked
+                      month (its own, or that of a batch). With this entry beside
+                      it, the cost would be there twice. In that journal, lower the
+                      cost by the part that was undone and leave the rest as it is.
+                      If you take the whole of this cost out of it instead, open this
+                      entry in SKU.io and press Enable sync to send it.'
+                    status: failure
         '429': *id001
         '401': *id002
         '404': *id003
@@ -51895,6 +51923,11 @@ paths:
         provider. The response counts them in `conflicts_left_out` and includes them
         in `excluded_count`. Supplying `overwrite_conflicts` does not override this
         protection.
+
+
+        An entry that stands for what is left of a production cost of a locked month
+        is not sent by `sync_now`, and `set_override` with `force_enabled` or null
+        fails for it in the background job; the others go on. See **Set Sync Override**.
 
 
         **Authentication:** Requires Bearer token + `accounting.sync` permission (403
@@ -53873,6 +53906,19 @@ paths:
         is sent. SKU.io itself keeps trying to send it.
 
 
+        **When Xero is read at the same moment:** while a payment is being sent, SKU.io
+        can read the same document from Xero and find that Xero may have the payment
+        already. Then nothing is sent. If SKU.io linked it to the one in Xero, the
+        answer is `200`. If a person has to say whether it is the same payment, the
+        answer is `422` and calling again does not send it: answer it in SKU.io under
+        Accounting, Payments. Call again only when `message` says that the document
+        was read at the same moment.
+
+
+        When a payment goes to Xero in parts, `message` can say that only a part of
+        it is there; calling again sends the rest.
+
+
         **Payment runs in Xero:** when the Xero batch payment of a run is gone, syncing
         one of its payments sends what is left of the run as a new batch payment.
         For a payment made before the year-end 2026 release only a person can do that:
@@ -53980,6 +54026,12 @@ paths:
                       at once: in SKU.io under Accounting > Payments, with Sync.'
                     status: failure
                     reason: person_required
+                example-2:
+                  summary: 422 Read From Xero at the Same Moment
+                  value:
+                    message: 'Not sent: SKU.io read this document from Xero at the
+                      same moment. Press Sync to try again.'
+                    status: failure
         '502':
           description: Bad Gateway
           headers:
@@ -93326,6 +93378,14 @@ paths:
         looked like an empty one.
 
 
+        **Several accounting companies:** send `connection_id`, the accounting connection
+        whose accounts the list is matched with; `provider_account_name`, `provider_account_type`
+        and `provider_account_id` are then that company''s. With one accounting company
+        it can be left out. Without it, and with no `legal_entity_id`, the answer
+        is `422` with `code: accounting_company_not_chosen` and the companies to choose
+        from in `connections`.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.
@@ -93334,6 +93394,13 @@ paths:
         `legal_entity_id` (optional, integer): the legal entity whose books to show.
         Left out: every legal entity you may see.'
       parameters:
+      - name: connection_id
+        in: query
+        schema:
+          type: integer
+        description: The accounting connection whose accounts the list is matched
+          with. Needed when there are several accounting companies.
+        example: '5'
       - name: legal_entity_id
         in: query
         schema:
@@ -93448,6 +93515,53 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  code:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      connection:
+                        type: array
+                        items:
+                          type: string
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        name:
+                          type: string
+                        provider:
+                          type: string
+                example:
+                  message: Choose an accounting company. This account has 2.
+                  code: accounting_company_not_chosen
+                  errors:
+                    connection:
+                    - Choose an accounting company. This account has 2.
+                  connections:
+                  - id: 5
+                    name: Harbor Trading
+                    provider: Xero
+                  - id: 9
+                    name: Ridge Trading
+                    provider: QuickBooks Online
         '429': *id001
         '401': *id002
       x-required-scope: accounting:read
@@ -93478,9 +93592,18 @@ paths:
         - `nominal_code_ids` (array, **required/present** — may be empty): nominal
         code ids to earmark. Each must exist in `nominal_codes`.
 
+        - `connection_id` (integer, optional): the accounting connection whose accounts
+        the list in the answer is matched with. It does not limit what is saved: the
+        earmarked set is one for the whole account.
+
 
         Returns the same payload shape as `GET .../inventory/accounts` with `is_earmarked`
         reflecting the new set.
+
+
+        **Several accounting companies:** always send `connection_id`. Without it
+        the answer can be `422` with `code: accounting_company_not_chosen`; the set
+        of accounts was saved all the same, only the list could not be returned.
 
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
@@ -94272,6 +94395,14 @@ paths:
         :::
 
 
+        `unbilled_order_charges` (number): freight and fees on purchase orders whose
+        goods arrived and which no supplier invoice covers yet, in the account''s
+        main currency, as of `as_of_date`. It is filled in for the account for goods
+        received and not invoiced only, and is `0` for every other account. It explains
+        a gap of about that size and is not part of any other figure in the answer:
+        do not add it to `residual`.
+
+
         **Costs and margins:** Only users whose role has the **See costs and margins**
         permission (`costs.view`) can use this endpoint. Other users get `403` with
         `code: cost_visibility`.
@@ -94372,6 +94503,8 @@ paths:
                         type: integer
                       other_days_gap:
                         type: number
+                      unbilled_order_charges:
+                        type: integer
                   success:
                     type: boolean
                 example:
@@ -94413,6 +94546,7 @@ paths:
                     returned_days_count: 30
                     other_days_count: 580
                     other_days_gap: -37361.8
+                    unbilled_order_charges: 0
                   success: true
         '403':
           description: Forbidden
@@ -227930,17 +228064,21 @@ paths:
         \ `daily`, `weekly` or `monthly`.\n- `day_of_week` (optional, 1-7, ISO: 1\
         \ = Monday) for weekly; `day_of_month` (optional, 1-31; clamps to the month's\
         \ last day) for monthly.\n- `time` (optional, H:i, default 07:00) and `timezone`\
-        \ (optional, any IANA zone, default the app timezone).\n- `format` (optional):\
-        \ `csv` or `xlsx`, the attachment format for deliveries and the default for\
-        \ Export Saved Ad Report.\n- `email_recipients` (optional, nullable, ≤ 20\
-        \ emails).\n- `slack_webhook_url` (optional, nullable): a Slack incoming-webhook\
-        \ URL (`https://hooks.slack.com/services|workflows|triggers/…`). It is never\
-        \ returned; responses show `has_slack_webhook`.\n- `is_active` (optional boolean):\
-        \ pause or resume the schedule.\n\n`next_run_at` (UTC) is recomputed on every\
-        \ save; it is null when the report is inactive or has no frequency and recipients.\n\
-        \nReturns 201 with the report. The creation is logged.\n\nRequires the `advertising.manage`\
-        \ permission.\n\nAlso requires the `advertising-manager` feature (Advertising\
-        \ Manager plan); without it the endpoint returns 404."
+        \ (optional, default the app timezone): a name from the IANA time zone list.\
+        \ Older names on that list, such as `US/Pacific` or `Canada/Eastern`, are\
+        \ accepted too. `EST`, `MST` and `HST` are refused with 422, because they\
+        \ never change to summer time and the schedule would run an hour off for part\
+        \ of the year; so is an offset such as `+02:00`.\n- `format` (optional): `csv`\
+        \ or `xlsx`, the attachment format for deliveries and the default for Export\
+        \ Saved Ad Report.\n- `email_recipients` (optional, nullable, ≤ 20 emails).\n\
+        - `slack_webhook_url` (optional, nullable): a Slack incoming-webhook URL (`https://hooks.slack.com/services|workflows|triggers/…`).\
+        \ It is never returned; responses show `has_slack_webhook`.\n- `is_active`\
+        \ (optional boolean): pause or resume the schedule.\n\n`next_run_at` (UTC)\
+        \ is recomputed on every save; it is null when the report is inactive or has\
+        \ no frequency and recipients.\n\nReturns 201 with the report. The creation\
+        \ is logged.\n\nRequires the `advertising.manage` permission.\n\nAlso requires\
+        \ the `advertising-manager` feature (Advertising Manager plan); without it\
+        \ the endpoint returns 404."
       requestBody:
         content:
           application/json:
@@ -228954,8 +229092,12 @@ paths:
         - `day_of_week` (optional, 1-7, ISO: 1 = Monday) for weekly; `day_of_month`
         (optional, 1-31; clamps to the month''s last day) for monthly.
 
-        - `time` (optional, H:i, default 07:00) and `timezone` (optional, any IANA
-        zone, default the app timezone).
+        - `time` (optional, H:i, default 07:00) and `timezone` (optional, default
+        the app timezone): a name from the IANA time zone list. Older names on that
+        list, such as `US/Pacific` or `Canada/Eastern`, are accepted too. `EST`, `MST`
+        and `HST` are refused with 422, because they never change to summer time and
+        the schedule would run an hour off for part of the year; so is an offset such
+        as `+02:00`.
 
         - `format` (optional): `csv` or `xlsx`, the attachment format for deliveries
         and the default for Export Saved Ad Report.
@@ -274649,8 +274791,11 @@ paths:
         it automatically.
 
 
-        Returns 422 when the suggestion is gone, the payment is already matched to
-        another transaction, or the transaction is already matched or ignored.
+        Returns 422 when the suggestion is gone, the payment it names was deleted,
+        the payment is already matched to another transaction, or the transaction
+        is already matched or ignored. Each is checked again at the moment of saving,
+        so a change made by somebody else in between is refused too and nothing is
+        recorded. List the transactions again before you retry.
 
 
         **Costs and margins:** Only users whose role has the **See costs and margins**
@@ -274846,21 +274991,22 @@ paths:
             application/json:
               schema:
                 type: object
-                properties:
-                  message:
-                    type: string
-                  errors:
-                    type: object
-                    properties:
+              examples:
+                example-0:
+                  summary: Unprocessable Entity
+                  value:
+                    message: That suggestion is no longer available — refresh the
+                      list.
+                    errors:
                       suggestion_key:
-                        type: array
-                        items:
-                          type: string
-                example:
-                  message: That suggestion is no longer available — refresh the list.
-                  errors:
-                    suggestion_key:
-                    - That suggestion is no longer available — refresh the list.
+                      - That suggestion is no longer available — refresh the list.
+                example-1:
+                  summary: 422 Payment Deleted Meanwhile
+                  value:
+                    message: That payment was deleted — refresh the list.
+                    errors:
+                      suggestion_key:
+                      - That payment was deleted — refresh the list.
         '429': *id001
         '401': *id002
         '404': *id003
@@ -274892,6 +275038,11 @@ paths:
         decide whether it is the same transaction. API tokens cannot supply `same_as_payment_id`
         or `other_than_payment_ids` to answer the question. Doing so returns HTTP
         403 with `reason` set to `person_required`.
+
+
+        Returns 422 on `transaction` when the transaction is already matched or ignored,
+        also when somebody else did that while the request ran. Nothing is recorded
+        then.
 
 
         **Authentication:** Requires Bearer token and the Record bank transactions
@@ -275162,6 +275313,13 @@ paths:
         its `vendor_deposit_id`.
 
 
+        **Two requests at once:** when another request matched the transaction meanwhile,
+        the answer is 422 on `transaction`. When a deposit for the same amount was
+        recorded on the order meanwhile, it is 422 on `purchase_order_id`. No second
+        deposit is created in either case: list the transactions again and choose
+        the deposit.
+
+
         **Authentication:** Requires Bearer token and the Record bank transactions
         permission (`mercury.record`). It records money that has already moved, so
         it never needs the Pay with Mercury permission (`mercury.pay`); roles and
@@ -275389,6 +275547,15 @@ paths:
                         there is none. Record the deposit on the purchase order as
                         paid, with what the supplier received in CNY, then come back
                         and choose it here.
+                example-2:
+                  summary: 422 Same Deposit Just Recorded
+                  value:
+                    message: Deposit VD-1024 for the same amount was just recorded
+                      on PO-1043. Refresh the list and choose again.
+                    errors:
+                      purchase_order_id:
+                      - Deposit VD-1024 for the same amount was just recorded on PO-1043.
+                        Refresh the list and choose again.
         '429': *id001
         '401': *id002
         '404': *id003
@@ -275409,6 +275576,11 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Returns 422 on `transaction` when somebody else matched the transaction while
+        the request ran; it stays matched. A transaction that was matched before the
+        request is set aside, and the payment recorded for it stays.
 
 
         **Authentication:** Requires Bearer token and the Record bank transactions
@@ -275573,10 +275745,35 @@ paths:
                   code: cost_visibility
                   message: This page shows what products cost. Ask an admin for the
                     "See costs and margins" permission.
+        '422':
+          description: Unprocessable Entity
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: application/json
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  errors:
+                    type: object
+                    properties:
+                      transaction:
+                        type: array
+                        items:
+                          type: string
+                example:
+                  message: This transaction is already matched.
+                  errors:
+                    transaction:
+                    - This transaction is already matched.
         '429': *id001
         '401': *id002
         '404': *id003
-        '422': *id004
       x-required-scope: accounting:write
       operationId: post-api-mercury-bank-transactions-transaction-ignore
   /api/mercury/bank-transactions/{transaction}/restore:
@@ -275594,6 +275791,10 @@ paths:
         Tokens](https://app.sku.io/settings/api).
 
         :::
+
+
+        Returns 422 on `transaction` when the transaction is not ignored, also when
+        somebody else restored it while the request ran.
 
 
         **Authentication:** Requires Bearer token and the Record bank transactions
@@ -340121,13 +340322,15 @@ paths:
         \ date-times, optional; ends_at on or after starts_at). Ignored for tasks.\
         \ When ends_at is omitted it defaults to starts_at plus the account's default\
         \ visit length for a visit, or 30 minutes for a call or meeting\n- timezone\
-        \ (IANA zone, optional): defaults to the account timezone\n- all_day (boolean,\
-        \ optional): defaults to true for a task, false otherwise\n- due_on (YYYY-MM-DD,\
-        \ optional): a task's due date; defaults to today for a task\n- cancel_reason\
-        \ (string, optional, max 255): with status cancelled\n- follow_up (object,\
-        \ optional): creates a planned task linked to this activity\n  - follow_up.due_on\
-        \ (YYYY-MM-DD, required with follow_up)\n  - follow_up.subject (string, optional,\
-        \ max 255): defaults to next_step, else \"Follow up: {customer}\"\n  - follow_up.owner_user_id\
+        \ (IANA zone, optional): defaults to the account timezone. Older IANA names\
+        \ such as `US/Pacific` or `Canada/Eastern` are accepted too; an offset such\
+        \ as `+02:00` is refused with 422.\n- all_day (boolean, optional): defaults\
+        \ to true for a task, false otherwise\n- due_on (YYYY-MM-DD, optional): a\
+        \ task's due date; defaults to today for a task\n- cancel_reason (string,\
+        \ optional, max 255): with status cancelled\n- follow_up (object, optional):\
+        \ creates a planned task linked to this activity\n  - follow_up.due_on (YYYY-MM-DD,\
+        \ required with follow_up)\n  - follow_up.subject (string, optional, max 255):\
+        \ defaults to next_step, else \"Follow up: {customer}\"\n  - follow_up.owner_user_id\
         \ (integer, optional): defaults to the activity owner; another user needs\
         \ `crm_activities.assign`\n- checkin (object, optional): the check-in of a\
         \ visit, call or meeting logged after the fact\n  - checkin.lat (-90 to 90),\
@@ -436598,7 +436801,11 @@ paths:
 
         - time: HH:MM (24h format)
 
-        - timezone: valid timezone string
+        - timezone: a name from the IANA time zone list. Older names on that list,
+        such as `US/Pacific` or `Canada/Eastern`, are accepted too. `EST`, `MST` and
+        `HST` are refused with 422, because they never change to summer time and the
+        schedule would run an hour off for part of the year; so is an offset such
+        as `+02:00`.
 
         - format: csv | xlsx
 
@@ -482391,7 +482598,8 @@ paths:
         Buy Box and sales rank are reported either way.
 
         - timezone (IANA name) — schedule and week boundaries (Monday–Sunday) use
-        this timezone.
+        this timezone. Older IANA names such as `US/Pacific` are accepted too; an
+        offset such as `+02:00` is refused with 422.
 
         - weekly.enabled / weekly.day_of_week (1 = Monday … 7 = Sunday) / weekly.time
         (HH:MM)
@@ -513207,6 +513415,13 @@ paths:
         days_of_week: array of integers 0-6 (0=Sunday, 1=Monday, ..., 6=Saturday).
 
 
+        `timezone`: a name from the IANA time zone list. Older names on that list,
+        such as `US/Pacific` or `Canada/Eastern`, are accepted too. `EST`, `MST` and
+        `HST` are refused with 422, because they never change to summer time and the
+        schedule would run an hour off for part of the year; so is an offset such
+        as `+02:00`. Required.
+
+
         alert_channels: array of ''email'' and/or ''slack''.
 
 
@@ -513652,7 +513867,14 @@ paths:
         **Alert destinations:** a schedule with `email` in `alert_channels` needs
         at least one address in `alert_email_recipients`, and one with `slack` needs
         `slack_webhook_url`; a value the schedule already has counts when you leave
-        the field out. Otherwise the request is refused with 422 on that field.'
+        the field out. Otherwise the request is refused with 422 on that field.
+
+
+        `timezone`: a name from the IANA time zone list. Older names on that list,
+        such as `US/Pacific` or `Canada/Eastern`, are accepted too. `EST`, `MST` and
+        `HST` are refused with 422, because they never change to summer time and the
+        schedule would run an hour off for part of the year; so is an offset such
+        as `+02:00`.'
       requestBody:
         content:
           application/json:
@@ -998321,9 +998543,10 @@ paths:
 
         **Veracore timestamps:** set `integration_settings.provider_timezone` to the
         IANA timezone the Veracore account renders its dates in (e.g. `America/Chicago`).
-        Veracore returns ship dates with no UTC offset, so an unset or incorrect value
-        reports shipments hours away from when they actually happened. Defaults to
-        `UTC`.
+        Older IANA names such as `US/Pacific` or `Canada/Eastern` are accepted too;
+        an offset such as `+02:00` is refused with 422. Veracore returns ship dates
+        with no UTC offset, so an unset or incorrect value reports shipments hours
+        away from when they actually happened. Defaults to `UTC`.
 
 
         Requires the `integrations.create` permission.
@@ -998528,9 +998751,10 @@ paths:
 
         **Veracore timestamps:** set `integration_settings.provider_timezone` to the
         IANA timezone the Veracore account renders its dates in (e.g. `America/Chicago`).
-        Veracore returns ship dates with no UTC offset, so an unset or incorrect value
-        reports shipments hours away from when they actually happened. Defaults to
-        `UTC`.
+        Older IANA names such as `US/Pacific` or `Canada/Eastern` are accepted too;
+        an offset such as `+02:00` is refused with 422. Veracore returns ship dates
+        with no UTC offset, so an unset or incorrect value reports shipments hours
+        away from when they actually happened. Defaults to `UTC`.
 
 
         Requires the `integrations.update` permission.
@@ -1041709,19 +1041933,20 @@ paths:
         \ — string, required. HTTPS URL ending in `/api/v1/3pl`. Must resolve to a\
         \ public address: private, loopback, link-local and cloud-metadata addresses\
         \ are rejected with `422`.\n  - `api_key` — string, required. Must start with\
-        \ `3pl_`.\n- `settings` — object, optional:\n  - `timezone` — string, valid\
-        \ timezone identifier (default `America/Toronto`). The timezone Odoo 3PL's\
-        \ naive date-times are read in.\n  - `auto_create_products` — boolean (default\
-        \ false).\n  - `record_shipping_costs` — boolean (default true). Record the\
-        \ shipping fee Odoo 3PL reports on each shipment as a fulfillment cost.\n\
-        \  - `sync_start_date` — date, nullable. Anchor for `from_start_date` syncs.\n\
-        \  - `fulfillment_cost_financial_line_type_id` — integer, nullable, an existing\
-        \ financial line type ID used for recorded shipping costs.\n- `is_automatic_sync_enabled`\
-        \ — boolean, optional. Turns scheduled syncing on or off.\n\nThe response\
-        \ never returns the API key; `connection_settings.has_api_key` says whether\
-        \ one is stored. `is_sandbox` is true when the base URL points at the Odoo\
-        \ 3PL sandbox (`test.` host).\n\nRequires the `integrations.create` permission.\n\
-        \nAuthentication: Bearer token (Personal Access Token)."
+        \ `3pl_`.\n- `settings` — object, optional:\n  - `timezone` — string, IANA\
+        \ timezone name (default `America/Toronto`). Older IANA names such as `US/Pacific`\
+        \ or `Canada/Eastern` are accepted too; an offset such as `+02:00` is refused\
+        \ with 422. The timezone Odoo 3PL's naive date-times are read in.\n  - `auto_create_products`\
+        \ — boolean (default false).\n  - `record_shipping_costs` — boolean (default\
+        \ true). Record the shipping fee Odoo 3PL reports on each shipment as a fulfillment\
+        \ cost.\n  - `sync_start_date` — date, nullable. Anchor for `from_start_date`\
+        \ syncs.\n  - `fulfillment_cost_financial_line_type_id` — integer, nullable,\
+        \ an existing financial line type ID used for recorded shipping costs.\n-\
+        \ `is_automatic_sync_enabled` — boolean, optional. Turns scheduled syncing\
+        \ on or off.\n\nThe response never returns the API key; `connection_settings.has_api_key`\
+        \ says whether one is stored. `is_sandbox` is true when the base URL points\
+        \ at the Odoo 3PL sandbox (`test.` host).\n\nRequires the `integrations.create`\
+        \ permission.\n\nAuthentication: Bearer token (Personal Access Token)."
       requestBody:
         content:
           application/json:
@@ -1042059,16 +1042284,18 @@ paths:
         \ resolve to a public address: private, loopback, link-local and cloud-metadata\
         \ addresses are rejected with `422`.\n  - `api_key` — string, nullable. Must\
         \ start with `3pl_`. An empty or null value keeps the stored key.\n- `settings`\
-        \ — object, optional:\n  - `timezone` — string, valid timezone identifier\
-        \ (default `America/Toronto`). The timezone Odoo 3PL's naive date-times are\
-        \ read in.\n  - `auto_create_products` — boolean (default false).\n  - `record_shipping_costs`\
-        \ — boolean (default true). Record the shipping fee Odoo 3PL reports on each\
-        \ shipment as a fulfillment cost.\n  - `sync_start_date` — date, nullable.\
-        \ Anchor for `from_start_date` syncs.\n  - `fulfillment_cost_financial_line_type_id`\
-        \ — integer, nullable, an existing financial line type ID used for recorded\
-        \ shipping costs.\n- `is_automatic_sync_enabled` — boolean, optional. Turns\
-        \ scheduled syncing on or off.\n\nRequires the `integrations.update` permission.\n\
-        \nAuthentication: Bearer token (Personal Access Token)."
+        \ — object, optional:\n  - `timezone` — string, IANA timezone name (default\
+        \ `America/Toronto`). Older IANA names such as `US/Pacific` or `Canada/Eastern`\
+        \ are accepted too; an offset such as `+02:00` is refused with 422. The timezone\
+        \ Odoo 3PL's naive date-times are read in.\n  - `auto_create_products` — boolean\
+        \ (default false).\n  - `record_shipping_costs` — boolean (default true).\
+        \ Record the shipping fee Odoo 3PL reports on each shipment as a fulfillment\
+        \ cost.\n  - `sync_start_date` — date, nullable. Anchor for `from_start_date`\
+        \ syncs.\n  - `fulfillment_cost_financial_line_type_id` — integer, nullable,\
+        \ an existing financial line type ID used for recorded shipping costs.\n-\
+        \ `is_automatic_sync_enabled` — boolean, optional. Turns scheduled syncing\
+        \ on or off.\n\nRequires the `integrations.update` permission.\n\nAuthentication:\
+        \ Bearer token (Personal Access Token)."
       requestBody:
         content:
           application/json:
@@ -1156277,9 +1156504,11 @@ paths:
         Product Catalog replace was acknowledged.
 
         - a2x_timezone (string|null, optional): the IANA time zone the A2X organization
-        closes months in, e.g. `America/Los_Angeles`. `null` clears it, and the reconciliation
-        then uses SKU.io''s time zone. When the two differ, the reconciliation widens
-        its month-boundary window by a day and names both zones.
+        closes months in, e.g. `America/Los_Angeles`. Older IANA names such as `US/Pacific`
+        or `Canada/Eastern` are accepted too; an offset such as `+02:00` is refused
+        with 422. `null` clears it, and the reconciliation then uses SKU.io''s time
+        zone. When the two differ, the reconciliation widens its month-boundary window
+        by a day and names both zones.
 
 
         The response is the connection; `a2x_timezone` is the stored zone (null when
@@ -2159187,7 +2159416,14 @@ paths:
 
 
         Refused with 403 `qa_run_owned_elsewhere` when `template_family_id` belongs
-        to a context another feature owns.'
+        to a context another feature owns.
+
+
+        `timezone`: a name from the IANA time zone list. Older names on that list,
+        such as `US/Pacific` or `Canada/Eastern`, are accepted too. `EST`, `MST` and
+        `HST` are refused with 422, because they never change to summer time and the
+        schedule would run an hour off for part of the year; so is an offset such
+        as `+02:00`.'
       requestBody:
         content:
           application/json:
@@ -2159697,7 +2159933,14 @@ paths:
 
 
         Moving a schedule onto a `template_family_id` of a context another feature
-        owns is refused the same way.'
+        owns is refused the same way.
+
+
+        `timezone`: a name from the IANA time zone list. Older names on that list,
+        such as `US/Pacific` or `Canada/Eastern`, are accepted too. `EST`, `MST` and
+        `HST` are refused with 422, because they never change to summer time and the
+        schedule would run an hour off for part of the year; so is an offset such
+        as `+02:00`.'
       requestBody:
         content:
           application/json:
@@ -2268367,8 +2268610,8 @@ paths:
 
         Body: `name` (required, max 255), `phone` (optional, max 50), `timezone` (optional,
         IANA timezone such as America/Los_Angeles; datetimes in the portal display
-        in this zone, falling back to the supplier''s). Returns the updated current
-        user.
+        in this zone, falling back to the supplier''s; older names such as `US/Pacific`
+        are accepted too). Returns the updated current user.
 
 
         Authentication: supplier-portal bearer token. Every request re-checks the
@@ -2285943,8 +2286186,9 @@ paths:
       summary: Update Profile
       description: 'Partial update. `company_name`, `primary_contact_name`, `email`,
         `website`, `timezone` and `purchase_order_emails` (1-10 addresses) apply immediately.
-        `address` never applies directly: a different address becomes a pending change
-        the buyer confirms (a still-pending address request is replaced). Address
+        `timezone` is an IANA name; older names such as `US/Pacific` are accepted
+        too. `address` never applies directly: a different address becomes a pending
+        change the buyer confirms (a still-pending address request is replaced). Address
         requires `address1`, `city` and a 2-letter `country_code`.
 
 
